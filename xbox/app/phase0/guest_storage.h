@@ -9,6 +9,32 @@ typedef struct {
     int64_t name_max, fragment_size, flags, reserved[4];
 } startup_statfs;
 
+typedef struct {
+    uint64_t device, inode;
+    uint32_t mode, links, uid, gid;
+    uint64_t rdev, pad;
+    int64_t size;
+    int32_t block_size, pad2;
+    int64_t blocks, access_sec, access_ns, modify_sec, modify_ns, change_sec, change_ns;
+    uint32_t reserved[2];
+} startup_stat;
+
+typedef struct {
+    uint64_t inode;
+    int64_t offset;
+    uint16_t record_length;
+    uint8_t type;
+    char name[256];
+} startup_dirent;
+
+typedef struct startup_directory {
+    struct startup_directory *next;
+    HANDLE search;
+    int first;
+    WIN32_FIND_DATAW data;
+    startup_dirent entry;
+} startup_directory;
+
 static int startup_storage_error(DWORD error)
 {
     switch (error) {
@@ -88,6 +114,76 @@ static int startup_disk_stats(const wchar_t *root, const char *path, startup_sta
     out->blocks_free = free_bytes.QuadPart / block_size;
     out->blocks_available = available.QuadPart / block_size;
     out->name_max = 255;
+    return 0;
+}
+
+static void startup_file_time(FILETIME time, int64_t *seconds, int64_t *ns)
+{
+    const uint64_t raw = ((uint64_t)time.dwHighDateTime << 32) | time.dwLowDateTime;
+    if (!raw) return;
+    const int64_t ticks = (int64_t)raw - INT64_C(116444736000000000);
+    *seconds = ticks / 10000000;
+    *ns = (ticks % 10000000) * 100;
+    if (*ns < 0) {
+        --*seconds;
+        *ns += 1000000000;
+    }
+}
+
+static int startup_file_stat(const wchar_t *root, const char *path, startup_stat *out)
+{
+    wchar_t host_path[MAX_PATH];
+    const int error = startup_storage_path(root, path, host_path);
+    if (error) return error;
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    if (!GetFileAttributesExW(host_path, GetFileExInfoStandard, &info))
+        return startup_storage_error(GetLastError());
+    const int directory = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    if (!directory && path[strlen(path) - 1] == '/') return 20; /* ENOTDIR */
+    memset(out, 0, sizeof *out);
+    out->mode = directory ? 0040755 : 0100644;
+    out->links = 1;
+    out->size = (int64_t)(((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow);
+    out->block_size = 4096;
+    out->blocks = (out->size + 511) / 512;
+    startup_file_time(info.ftLastAccessTime, &out->access_sec, &out->access_ns);
+    startup_file_time(info.ftLastWriteTime, &out->modify_sec, &out->modify_ns);
+    out->change_sec = out->modify_sec;
+    out->change_ns = out->modify_ns;
+    return 0;
+}
+
+static int startup_open_readonly(const wchar_t *root, const char *path, HANDLE *out)
+{
+    wchar_t host_path[MAX_PATH];
+    const int error = startup_storage_path(root, path, host_path);
+    if (error) return error;
+    HANDLE file = CreateFile2(host_path, GENERIC_READ, FILE_SHARE_READ,
+                              OPEN_EXISTING, NULL);
+    if (file == INVALID_HANDLE_VALUE) return startup_storage_error(GetLastError());
+    *out = file;
+    return 0;
+}
+
+static int startup_seek_file(HANDLE file, int64_t offset, uint32_t whence, uint64_t *position)
+{
+    if (whence > FILE_END) return 22; /* EINVAL */
+    LARGE_INTEGER distance, result;
+    distance.QuadPart = offset;
+    if (!SetFilePointerEx(file, distance, &result, whence)) {
+        const DWORD error = GetLastError();
+        return error == ERROR_NEGATIVE_SEEK ? 22 : startup_storage_error(error);
+    }
+    *position = (uint64_t)result.QuadPart;
+    return 0;
+}
+
+static int startup_read_file(HANDLE file, void *buffer, uint64_t bytes, DWORD *read)
+{
+    const DWORD limit = 0x7ffff000; /* Linux's maximum transfer per read. */
+    *read = 0;
+    if (bytes && !ReadFile(file, buffer, bytes < limit ? (DWORD)bytes : limit, read, NULL))
+        return startup_storage_error(GetLastError());
     return 0;
 }
 

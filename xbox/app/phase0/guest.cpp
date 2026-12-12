@@ -27,6 +27,7 @@
 #include <stddef.h>
 #include <bcrypt.h>
 #include <ctype.h>
+#include <errno.h>
 #include <locale.h>
 #include <stdio.h>
 #include <string.h>
@@ -218,19 +219,9 @@ inline void cpu_u64(void *cpu, size_t offset, unsigned long long value)
  * area past the real guest's image. */
 static unsigned long long g_guest_sp;
 
-/* The call itself, in a function with nothing that needs unwinding: a fault has to be caught
- * and reported, not take the app with it. */
-int call_guest(void *fn, void *cpu, unsigned long long pc)
-{
-    __try {
-        ((void (*)(void *, unsigned long long))fn)(cpu, pc);
-        return 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 1;
-    }
-}
+#include "guest_call.h"
 
-/* Calls one guest function with its arguments in x0..xN and returns x0. */
+/* Calls one guest function with AArch64 integer arguments and returns x0. */
 int run_function(void **disp, unsigned long long lo, void *cpu, unsigned long long pc,
                  const unsigned long long *args, int nargs, int *fault)
 {
@@ -246,10 +237,17 @@ int run_function(void **disp, unsigned long long lo, void *cpu, unsigned long lo
     }
     unsigned long long *x = cpu_x(cpu);
     memset(x, 0, 32 * sizeof(unsigned long long));
-    for (int i = 0; i < nargs; ++i) x[i] = args[i];
+    const int register_args = nargs < 8 ? nargs : 8;
+    for (int i = 0; i < register_args; ++i) x[i] = args[i];
     /* the return address: the translated function's RET writes it to cpu->pc */
     x[30] = 0xDEADBEEF0ull;
     x[31] = g_guest_sp;   /* SP; zero for the arithmetic probe, set for the real guest */
+    if (nargs > register_args) {
+        const size_t bytes = (nargs - register_args) * sizeof *args;
+        x[31] -= (bytes + 15) & ~(size_t)15;
+        void *mem = *(void **)((char *)cpu + SNX_CPU_MEM);
+        memcpy((void *)((uintptr_t)mem + x[31]), args + register_args, bytes);
+    }
     cpu_u64(cpu, SNX_CPU_PC, pc);
     *fault = call_guest(fn, cpu, pc);
     return (int)((unsigned long long *)x)[0];
@@ -666,7 +664,8 @@ void guest_poll(void *cpu) { (void)cpu; }
 
 } /* namespace */
 
-void phase0_guest_image_probe(phase0_metrics *m)
+void phase0_guest_image_probe(phase0_metrics *m, HMODULE gles, void *context,
+                              int (*present)(void *, unsigned), void (*progress)(void *, const char *, unsigned long long))
 {
     HMODULE dll = LoadPackagedLibrary(L"pvz2_native.dll", 0);
     if (!dll) dll = LoadLibraryW(L"pvz2_native.dll");
@@ -837,8 +836,19 @@ void phase0_guest_image_probe(phase0_metrics *m)
 
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
     if (m->gi_ok) {
+        m->boot_attempted = 1;
+        phase0_report(m);
+        wchar_t packaged_storage_root[MAX_PATH];
+        const DWORD length = GetModuleFileNameW(nullptr, packaged_storage_root, _countof(packaged_storage_root));
+        wchar_t *separator = length && length < _countof(packaged_storage_root) ?
+            wcsrchr(packaged_storage_root, L'\\') : nullptr;
+        if (separator) *separator = L'\0';
+        const guest_startup_video video = {gles, context, present, progress};
         const auto result = startup_run(disp, lo, cpu, scratch, run_function,
-                                        phase0_local_folder(), 0);
+                                        phase0_local_folder(), separator ? packaged_storage_root : nullptr,
+                                        gles ? STARTUP_DRAW_GAME : STARTUP_BOOT_GAME,
+                                        gles ? m->angle_width : m->width, gles ? m->angle_height : m->height,
+                                        gles ? &video : nullptr);
         m->boot_attempted = result.attempted;
         m->boot_constructors = result.constructors;
         m->boot_jni_entered = result.jni_entered;
@@ -850,6 +860,13 @@ void phase0_guest_image_probe(phase0_metrics *m)
         m->boot_threads_started = result.threads_started;
         m->boot_threads_exited = result.threads_exited;
         m->boot_worker_entry = result.worker_entry;
+        m->boot_launch_step = result.launch_step;
+        m->boot_launch_natives = result.launch_natives_registered;
+        m->boot_game_initialized = result.launch_ok;
+        m->boot_will_finish = result.will_finish_ok;
+        m->boot_frames_drawn = result.frames_drawn;
+        m->boot_obb_bytes_read = result.obb_bytes_read;
+        memcpy(m->boot_detail, result.detail, sizeof m->boot_detail);
         m->boot_first_uninstalled_hook = result.first_uninstalled_hook;
         m->boot_ok = result.ok && g_guest_state.hook_miss == 0;
         m->boot_fault = result.fault;
@@ -868,6 +885,10 @@ void phase0_guest_image_probe(phase0_metrics *m)
                    result.hooks_installed, HOOK_SITES_COUNT, result.entry, result.fault,
                    result.unhandled_svc, name, m->boot_stop_pc);
         if (result.detail[0]) phase0_log("startup service argument: %s", result.detail);
+        if (result.launch_step)
+            phase0_log("first launch: step=%s initialized=%d will_finish=%d additional_natives=%u",
+                       result.launch_step, result.launch_ok, result.will_finish_ok,
+                       result.launch_natives_registered);
     }
 #endif
     VirtualFree(arena, 0, MEM_RELEASE);

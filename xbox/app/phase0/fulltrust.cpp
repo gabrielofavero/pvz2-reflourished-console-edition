@@ -111,7 +111,7 @@ int phase0_fulltrust_main(void)
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     if (!RegisterClassExW(&wc)) phase0_log("window: RegisterClassExW failed %lu", GetLastError());
 
-    HWND hwnd = CreateWindowExW(0, L"PvZ2ReflourishedPhase0", L"PvZ2 Reflourished - Phase 0",
+    HWND hwnd = CreateWindowExW(0, L"PvZ2ReflourishedPhase0", L"PvZ2 Reflourished",
                                 WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 40, 1280, 720,
                                 nullptr, nullptr, wc.hInstance, nullptr);
     phase0_log("window: %s (%p)", hwnd ? "created" : "FAILED", (void *)hwnd);
@@ -135,7 +135,7 @@ int phase0_fulltrust_main(void)
     phase0_report(&m);
 
     /* Last, because it takes everything the budget allows. */
-    phase0_memory_probe(&m);
+    phase0_memory_probe(&m, true);
     m.probe_ms = (unsigned int)((phase0_now_us() - t0) / 1000);
     phase0_report(&m);
     phase0_log("== phase0 complete: %s ==", m.dll_called ? "GATE PASS" : "GATE FAIL");

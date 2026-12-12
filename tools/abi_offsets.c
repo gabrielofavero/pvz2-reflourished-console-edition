@@ -27,6 +27,7 @@ int main(void)
     printf("#define SNX_CPU_SIZE %zu\n\n", sizeof(CPU));
     printf("#define SNX_CPU_X %zu        /* X0-X30, x[31] is SP */\n", offsetof(CPU, x));
     printf("#define SNX_CPU_PC %zu\n", offsetof(CPU, pc));
+    printf("#define SNX_CPU_V %zu        /* 32 128-bit vector registers */\n", offsetof(CPU, v));
     printf("#define SNX_CPU_TPIDR %zu      /* guest thread pointer */\n", offsetof(CPU, tpidr));
     printf("#define SNX_CPU_MEM %zu      /* host address of guest address 0 */\n", offsetof(CPU, mem));
     printf("#define SNX_CPU_DISP %zu     /* disp[(pc - code_lo) >> 2] */\n", offsetof(CPU, disp));

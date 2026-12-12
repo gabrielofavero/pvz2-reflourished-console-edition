@@ -5,6 +5,8 @@
 
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
 
+#include <math.h>
+
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "ws2_32.lib")
 
@@ -16,18 +18,31 @@ enum {
     JNI_PUSH_LOCAL_FRAME = 19,
     JNI_POP_LOCAL_FRAME = 20,
     JNI_NEW_GLOBAL_REF = 21,
+    JNI_DELETE_GLOBAL_REF = 22,
     JNI_DELETE_LOCAL_REF = 23,
+    JNI_IS_SAME_OBJECT = 24,
+    JNI_NEW_OBJECT = 28,
+    JNI_NEW_OBJECT_V = 29,
+    JNI_NEW_OBJECT_A = 30,
     JNI_GET_OBJECT_CLASS = 31,
     JNI_GET_METHOD_ID = 33,
     JNI_CALL_OBJECT_METHOD = 34,
     JNI_CALL_OBJECT_METHOD_V = 35,
+    JNI_CALL_BOOLEAN_METHOD = 37,
+    JNI_CALL_BOOLEAN_METHOD_V = 38,
     JNI_CALL_INT_METHOD = 49,
     JNI_CALL_INT_METHOD_V = 50,
+    JNI_CALL_LONG_METHOD = 52,
+    JNI_CALL_LONG_METHOD_V = 53,
+    JNI_CALL_FLOAT_METHOD = 55,
+    JNI_CALL_FLOAT_METHOD_V = 56,
     JNI_CALL_VOID_METHOD = 61,
     JNI_CALL_VOID_METHOD_V = 62,
     JNI_GET_STATIC_METHOD_ID = 113,
     JNI_CALL_STATIC_OBJECT_METHOD = 114,
     JNI_CALL_STATIC_OBJECT_METHOD_V = 115,
+    JNI_CALL_STATIC_BOOLEAN_METHOD = 117,
+    JNI_CALL_STATIC_BOOLEAN_METHOD_V = 118,
     JNI_CALL_STATIC_VOID_METHOD = 141,
     JNI_CALL_STATIC_VOID_METHOD_V = 142,
     JNI_NEW_STRING_UTF = 167,
@@ -36,12 +51,26 @@ enum {
     JNI_RELEASE_STRING_UTF_CHARS = 170,
     JNI_GET_ARRAY_LENGTH = 171,
     JNI_NEW_OBJECT_ARRAY = 172,
+    JNI_NEW_INT_ARRAY = 179,
+    JNI_NEW_LONG_ARRAY = 180,
+    JNI_GET_INT_ARRAY_ELEMENTS = 187,
+    JNI_GET_LONG_ARRAY_ELEMENTS = 188,
+    JNI_RELEASE_INT_ARRAY_ELEMENTS = 195,
+    JNI_RELEASE_LONG_ARRAY_ELEMENTS = 196,
+    JNI_GET_INT_ARRAY_REGION = 203,
+    JNI_GET_LONG_ARRAY_REGION = 204,
+    JNI_SET_INT_ARRAY_REGION = 211,
+    JNI_SET_LONG_ARRAY_REGION = 212,
     JNI_REGISTER_NATIVES = 215,
+    JNI_GET_PRIMITIVE_ARRAY_CRITICAL = 222,
+    JNI_RELEASE_PRIMITIVE_ARRAY_CRITICAL = 223,
     JNI_EXCEPTION_CHECK = 228,
     JNI_VERSION_1_4 = 0x10004,
     JNI_VERSION_1_6 = 0x10006,
     STARTUP_RANDOM_FD = 3,
     STARTUP_SOCKET_FD_BASE = 4,
+    STARTUP_SOCKET_FD_COUNT = 16,
+    STARTUP_STORAGE_FD_BASE = STARTUP_SOCKET_FD_BASE + STARTUP_SOCKET_FD_COUNT,
 };
 
 enum {
@@ -62,6 +91,8 @@ enum {
     CLASS_PLAY_ACHIEVEMENTS,
     CLASS_PLAY_LEADERBOARD,
     CLASS_NOTIFICATION,
+    CLASS_NIMBLE_UTILITY,
+    CLASS_HTTP_TRANSACTION,
     REF_CLASS_LOADER,
     METHOD_GET_CLASS_LOADER,
     METHOD_LOAD_CLASS,
@@ -70,9 +101,16 @@ enum {
     METHOD_LOG_THRESHOLD,
     METHOD_LOG_WRITE,
     METHOD_GET_UUID,
+    METHOD_DEBUG_PAUSE,
+    METHOD_NIMBLE_CALLBACK_INIT,
+    METHOD_NIMBLE_REGISTER_RECEIVER,
+    METHOD_HAS_CRASH_REPORT,
+    METHOD_MAIN_EXPANSION_PATH,
+    METHOD_GAME_BRIDGE_FIRST,
 };
 
 #define STARTUP_EXCEPTION ((DWORD)0xE0565A32)
+#define STARTUP_OBB_PATH "/sdcard/Android/obb/com.ea.game.pvz2_rfl/main.675.com.ea.game.pvz2_rfl.obb"
 
 typedef struct {
     int attempted;
@@ -93,8 +131,18 @@ typedef struct {
     const char *launch_step;
     unsigned launch_natives_registered;
     int launch_ok;
+    int will_finish_ok;
+    unsigned frames_drawn;
+    uint64_t obb_bytes_read;
     char detail[128];
 } guest_startup_result;
+
+typedef struct {
+    HMODULE gles;
+    void *context;
+    int (*present)(void *context, unsigned frames_drawn);
+    void (*progress)(void *context, const char *step, unsigned long long obb_bytes_read);
+} guest_startup_video;
 
 typedef struct startup_exit_callback {
     unsigned long long function, argument, dso;
@@ -122,6 +170,7 @@ typedef struct startup_thread {
     unsigned long long guest_errno, locale, exit_value;
     unsigned id;
     int started, exiting, finished, detached, joining, joined;
+    int running_unlocked;
     char error_text[96];
 } startup_thread;
 
@@ -129,6 +178,7 @@ typedef struct startup_condition {
     struct startup_condition *next;
     unsigned long long address;
     CONDITION_VARIABLE changed;
+    unsigned waiters;
 } startup_condition;
 
 typedef struct {
@@ -158,6 +208,8 @@ static const char *const kStartupClasses[] = {
     SEXY_FRAMEWORK "GooglePlay/GooglePlayAchievements",
     SEXY_FRAMEWORK "GooglePlay/GooglePlayLeaderboard",
     SEXY_FRAMEWORK "AndroidNotification",
+    "com/ea/nimble/Utility",
+    SEXY_FRAMEWORK "AndroidHttpTransaction",
 };
 static const struct {
     unsigned class_handle;
@@ -191,19 +243,174 @@ static const struct {
     {CLASS_SURFACE_VIEW, "Native_onSurfaceChanged", "(II)V"},
     {CLASS_SURFACE_VIEW, "Native_onSurfaceCreated", "()V"},
     {CLASS_SURFACE_VIEW, "PumpMessageQueue", "()V"},
+    {CLASS_CLOUD, "Native_CloudStateLoaded", "(Ljava/lang/String;)V"},
+    {CLASS_CLOUD, "Native_AuthStatusChanged", "(Z)V"},
+    {CLASS_HTTP_PROXY, "Native_OnConnectivityChanged", "()V"},
+    {CLASS_HTTP_TRANSACTION, "HttpReceivedResponse", "(J)V"},
+    {CLASS_HTTP_TRANSACTION, "HttpReceivedData", "(J[BI)V"},
+    {CLASS_HTTP_TRANSACTION, "HttpTransactionComplete", "(J)V"},
+    {CLASS_HTTP_TRANSACTION, "HttpTransactionError", "(J)V"},
+    {CLASS_HTTP_TRANSACTION, "HttpTransactionCleanup", "(J)V"},
+};
+
+/* Native_GameAppInitialize caches these Android methods before calling them.
+ * A known declaration can resolve independently of its host implementation. */
+static const struct {
+    unsigned class_handle;
+    const char *name;
+    const char *signature;
+    const char *string_result;
+} kGameMethods[] = {
+    {CLASS_GAME_APP, "GetBuildURL", "()Ljava/lang/String;", ""},
+    {CLASS_GAME_APP, "Config_ConfigKeyExists", "(Ljava/lang/String;)Z"},
+    {CLASS_GAME_APP, "Config_ConfigEraseKey", "(Ljava/lang/String;)V"},
+    {CLASS_GAME_APP, "Config_ConfigReadString", "(Ljava/lang/String;)Ljava/lang/String;"},
+    {CLASS_GAME_APP, "Config_ConfigReadInteger", "(Ljava/lang/String;)I"},
+    {CLASS_GAME_APP, "Config_ConfigReadBoolean", "(Ljava/lang/String;)Z"},
+    {CLASS_GAME_APP, "Config_ConfigWriteString", "(Ljava/lang/String;Ljava/lang/String;)Z"},
+    {CLASS_GAME_APP, "Config_ConfigWriteInteger", "(Ljava/lang/String;I)Z"},
+    {CLASS_GAME_APP, "Config_ConfigWriteBoolean", "(Ljava/lang/String;Z)Z"},
+    {CLASS_GAME_APP, "Info_SysGetProductVersion", "()I"},
+    {CLASS_GAME_APP, "Info_SysGetProductVersionString", "()Ljava/lang/String;", "1.4.0"},
+    {CLASS_GAME_APP, "Info_SysGetUserCurrencySymbol", "()Ljava/lang/String;", "$"},
+    {CLASS_GAME_APP, "Info_SysGetUserCurrencyCode", "()Ljava/lang/String;", "USD"},
+    {CLASS_GAME_APP, "Info_SysGetPackageName", "()Ljava/lang/String;", "com.ea.game.pvz2_rfl"},
+    {CLASS_GAME_APP, "Info_SysGetActivityName", "()Ljava/lang/String;", "com/popcap/PvZ2/PvZ2GameActivity"},
+    {CLASS_GAME_APP, "Info_SysGetIntentExtraDataString", "(Ljava/lang/String;)Ljava/lang/String;", ""},
+    {CLASS_GAME_APP, "Info_SysGetUserLocale", "()Ljava/lang/String;", "en_US"},
+    {CLASS_GAME_APP, "Info_SysGetCountryCodeString", "()Ljava/lang/String;", "US"},
+    {CLASS_GAME_APP, "Device_GetCurrentUIOrientation", "()I"},
+    {CLASS_GAME_APP, "Device_IsSupportedUIOrientation", "(I)Z"},
+    {CLASS_GAME_APP, "Device_ForceRotateToOrientation", "(I)V"},
+    {CLASS_GAME_APP, "Device_IsKeyboardShowing", "()Z"},
+    {CLASS_GAME_APP, "Device_GetDeviceName", "()Ljava/lang/String;", "Reflourished"},
+    {CLASS_GAME_APP, "Device_IsTablet", "()Z"},
+    {CLASS_GAME_APP, "Device_ShowKeyboard", "()V"},
+    {CLASS_GAME_APP, "Device_ShowNumericKeyboard", "()V"},
+    {CLASS_GAME_APP, "Device_HideKeyboard", "()V"},
+    {CLASS_GAME_APP, "Device_GetCachesDir", "()Ljava/lang/String;", "/sdcard"},
+    {CLASS_GAME_APP, "Device_ExitToHome", "()V"},
+    {CLASS_GAME_APP, "Device_KillApplication", "()V"},
+    {CLASS_GAME_APP, "UI_ProcessEvents", "(Ljava/nio/ByteBuffer;)Z"},
+    {CLASS_GAME_APP, "UI_DidRecieveFocus", "()V"},
+    {CLASS_GAME_APP, "Resources_GetResourceFolder", "()Ljava/lang/String;", "/sdcard"},
+    {CLASS_GAME_APP, "Resources_GetUserDataFolder", "()Ljava/lang/String;", "/sdcard"},
+    {CLASS_GAME_APP, "Resources_GetCacheDataFolder", "()Ljava/lang/String;", "/sdcard"},
+    {CLASS_GAME_APP, "Resources_GetAppSupportDataFolder", "()Ljava/lang/String;", "/sdcard"},
+    {CLASS_GAME_APP, "Resources_GetAssetFileSize", "(Ljava/lang/String;)J"},
+    {CLASS_GAME_APP, "Resources_GetAssetFileInfo", "(Ljava/lang/String;[J)Ljava/lang/String;"},
+    {CLASS_GAME_APP, "Resources_GetFileSystemBlockCount", "(Ljava/lang/String;)J"},
+    {CLASS_GAME_APP, "Resources_GetFileSystemBlocksFree", "(Ljava/lang/String;)J"},
+    {CLASS_GAME_APP, "Resources_GetFileSystemBlockSize", "(Ljava/lang/String;)J"},
+    {CLASS_GAME_APP, "Resources_GetExternalStorageDirectory", "()Ljava/lang/String;", "/sdcard"},
+    {CLASS_SURFACE_VIEW, "Graphics_GetGLViewSysFBO", "()I"},
+    {CLASS_SURFACE_VIEW, "Graphics_SetFramerate", "(I)V"},
+    {CLASS_SURFACE_VIEW, "Graphics_GetScreenSizeInPixels", "([I)V"},
+    {CLASS_SURFACE_VIEW, "Graphics_GetScreenSizeInPoints", "([I)V"},
+    {CLASS_SURFACE_VIEW, "Graphics_GetPointSizeInPixels", "()F"},
+    {CLASS_SURFACE_VIEW, "Graphics_GetSafeRect", "([I)V"},
+    {CLASS_SURFACE_VIEW, "Graphics_GetGLViewScaleFactor", "()F"},
+    {CLASS_SURFACE_VIEW, "Graphics_SetGLViewScaleFactor", "(F)V"},
+    {CLASS_SURFACE_VIEW, "Graphics_CanSetGLViewScaleFactor", "()Z"},
+    {CLASS_GAME_APP, "Diag_GetDeviceID", "()Ljava/lang/String;", "UNKNOWN/EMULATOR"},
+    {CLASS_GAME_APP, "Diag_GetIDForAdvertisers", "()Ljava/lang/String;"},
+    {CLASS_GAME_APP, "Diag_GetOSVersion", "()Ljava/lang/String;", "Windows"},
+    {CLASS_GAME_APP, "Diag_GetHardwareModel", "()Ljava/lang/String;", "x64"},
+    {CLASS_GAME_APP, "Diag_GetMemoryAvailable", "()J"},
+    {CLASS_GAME_APP, "Diag_GetMemoryUsed", "()J"},
+    {CLASS_GAME_APP, "Diag_GetMemoryTotal", "()J"},
+    {CLASS_GAME_APP, "isValidUrl", "(Ljava/lang/String;)Z"},
+    {CLASS_GAME_APP, "Web_SysOpenURL", "(Ljava/lang/String;)Z"},
+    {CLASS_HTTP_PROXY, "GetNetworkStatus", "()I"},
+    {CLASS_HTTP_TRANSACTION, "<init>", "(JLjava/lang/String;Ljava/lang/String;)V"},
+    {CLASS_HTTP_TRANSACTION, "SetRequestHeader", "(Ljava/lang/String;Ljava/lang/String;)V"},
+    {CLASS_HTTP_TRANSACTION, "SetRequestBody", "([B)V"},
+    {CLASS_HTTP_TRANSACTION, "GetRequestBody", "()[B"},
+    {CLASS_HTTP_TRANSACTION, "SetBasicAuth", "(Ljava/lang/String;Ljava/lang/String;)V"},
+    {CLASS_HTTP_TRANSACTION, "GetHumanReadableUrl", "()Ljava/lang/String;"},
+    {CLASS_HTTP_TRANSACTION, "SetTimeout", "(I)V"},
+    {CLASS_HTTP_TRANSACTION, "Start", "()V"},
+    {CLASS_HTTP_TRANSACTION, "GetStatusCode", "()I"},
+    {CLASS_HTTP_TRANSACTION, "GetStatusLine", "()Ljava/lang/String;"},
+    {CLASS_HTTP_TRANSACTION, "GetResponseLength", "()I"},
+    {CLASS_HTTP_TRANSACTION, "GetResponseHeader", "(Ljava/lang/String;)Ljava/lang/String;"},
+    {CLASS_HTTP_TRANSACTION, "Release", "()V"},
+    {CLASS_CLOUD, "Cloud_Connect", "()V"},
+    {CLASS_CLOUD, "Cloud_attemptSilentSync", "()V"},
+    {CLASS_CLOUD, "Cloud_SetPcpId", "(Ljava/lang/String;)V"},
+    {CLASS_CLOUD, "Cloud_GetPcpId", "()Ljava/lang/String;"},
+    {CLASS_CLOUD, "Cloud_RequestAuthCode", "(Ljava/lang/String;Lcom/popcap/SexyAppFramework/cloud/AuthCodeRequestCallback;)V"},
+    {CLASS_PLAY_CONNECT, "Play_Connect", "()V"},
+    {CLASS_PLAY_CONNECT, "Play_IsConnected", "()Z"},
+    {CLASS_PLAY_CONNECT, "Play_Connect_Silent", "()V"},
+    {CLASS_PLAY_CONNECT, "Play_Disconnect", "()V"},
+    {CLASS_PLAY_ACHIEVEMENTS, "Play_ResetAchievements", "()V"},
+    {CLASS_PLAY_ACHIEVEMENTS, "Play_QueueAchievement_Percentage", "(Ljava/lang/String;F)V"},
+    {CLASS_PLAY_ACHIEVEMENTS, "Play_ShowAchievementView", "()V"},
+    {CLASS_PLAY_LEADERBOARD, "Play_SubmitScoreToLeaderboard", "(ILjava/lang/String;)V"},
+    {CLASS_PLAY_LEADERBOARD, "Play_ShowLeaderboardView", "(Ljava/lang/String;)V"},
+    {CLASS_PLAY_LEADERBOARD, "Play_ShowLeaderboardViewAll", "()V"},
+    {CLASS_NOTIFICATION, "removeScheduledNotification", "(I)V"},
+    {CLASS_NOTIFICATION, "removeAllScheduledNotifications", "()V"},
+    {CLASS_NOTIFICATION, "removeScheduledNotificationsBySource", "(Ljava/lang/String;)V"},
+    {CLASS_NOTIFICATION, "createNotificationChannel", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"},
+    {CLASS_NOTIFICATION, "deleteNotificationChannel", "(Ljava/lang/String;)V"},
+    {CLASS_NOTIFICATION, "scheduleBasicNotification", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;IILjava/lang/String;Ljava/lang/String;)V"},
+    {CLASS_NOTIFICATION, "getScheduledLocalNotificationsData", "()Ljava/lang/String;"},
+    {CLASS_NOTIFICATION, "getTimezone", "()Ljava/lang/String;"},
+    {CLASS_NOTIFICATION, "<init>", "()V"},
 };
 
 #undef SEXY_FRAMEWORK
 
-enum { STARTUP_NATIVE_COUNT = 4 };
+enum {
+    NATIVE_GAME_INITIALIZE = 0,
+    NATIVE_LIFECYCLE_OBSERVER = 3,
+    STARTUP_NATIVE_COUNT = 4,
+    NATIVE_NOTIFY_APP_RUNNING = 4,
+    NATIVE_NOTIFY_SURFACE_CHANGE = 8,
+    NATIVE_DID_BECOME_ACTIVE = 9,
+    NATIVE_DID_FINISH_LAUNCHING = 11,
+    NATIVE_WILL_BECOME_FOREGROUND = 12,
+    NATIVE_WILL_FINISH_LAUNCHING = 13,
+    NATIVE_DRAW_FRAME = 18,
+    NATIVE_SURFACE_CHANGED = 19,
+    NATIVE_SURFACE_CREATED = 20,
+    NATIVE_PUMP_QUEUE = 21,
+    NATIVE_CLOUD_AUTH_STATUS = 23,
+    NATIVE_HTTP_ERROR = 28,
+    STARTUP_CONSTRUCTORS = 0,
+    STARTUP_INITIALIZE_GAME = 1,
+    STARTUP_BOOT_GAME = 2,
+    STARTUP_DRAW_GAME = 3,
+};
 #define GUEST_NATIVE_COUNT (sizeof kStartupNatives / sizeof *kStartupNatives)
 
 typedef struct startup_local_ref {
     struct startup_local_ref *next;
     unsigned frame;
     unsigned is_string;
+    unsigned class_handle;
+    int global;
+    int array_length;
+    unsigned element_size;
+    uint64_t identity;
+    uint64_t native_handle;
     char text[1];
 } startup_local_ref;
+
+typedef struct startup_config_entry {
+    struct startup_config_entry *next;
+    int32_t value;
+    char *string;
+    char key[1];
+} startup_config_entry;
+
+typedef struct startup_aligned_allocation {
+    struct startup_aligned_allocation *next;
+    size_t alignment, size;
+    void *bytes;
+} startup_aligned_allocation;
 
 typedef struct {
     guest_startup_result *result;
@@ -212,24 +419,37 @@ typedef struct {
     unsigned long long env;
     startup_local_ref *locals;
     unsigned jni_frame;
+    uint64_t next_identity;
+    int32_t width, height;
+    const guest_startup_video *video;
+    startup_config_entry *config;
+    startup_aligned_allocation *aligned_allocations;
+    struct startup_zlib_stream *zlib_streams;
     unsigned long long armcap_value;
     unsigned long long openssl_conf_value;
     unsigned long long guest_lconv;
     unsigned long long native_pc[GUEST_NATIVE_COUNT];
     const wchar_t *storage_root;
+    const wchar_t *packaged_storage_root;
     void **dispatch;
     unsigned long long code_lo, code_hi;
     unsigned long long maps_handle;
     unsigned long long null_handle;
+    unsigned long long standard_streams;
     size_t maps_cursor, maps_size;
     char maps[512];
     int random_open;
+    uint32_t random_state;
     int null_open, null_eof;
-    SOCKET sockets[16];
+    SOCKET sockets[STARTUP_SOCKET_FD_COUNT];
+    HANDLE storage_files[16];
+    unsigned char storage_is_obb[16];
+    struct startup_directory *directories;
     int winsock_ready;
     startup_sigaction signals[65];
     startup_exit_callback *exit_callbacks;
     _locale_t c_locale;
+    char ctime_text[26];
     CRITICAL_SECTION execution;
     CONDITION_VARIABLE thread_changed;
     startup_thread main_thread;
@@ -319,27 +539,272 @@ static startup_local_ref **startup_local(void *cpu, unsigned long long handle)
     return ref;
 }
 
-static unsigned long long startup_new_local(void *cpu, const char *text)
+static const wchar_t *startup_storage_root_for(const char *path)
 {
-    const size_t size = text ? strlen(text) + 1 : 0;
-    startup_local_ref *ref = (startup_local_ref *)HeapAlloc(startup.heap, 0, sizeof *ref + size);
+    if (startup.packaged_storage_root && !strcmp(path, STARTUP_OBB_PATH)) {
+        startup_stat file;
+        if (startup_file_stat(startup.storage_root, path, &file) == 2)
+            return startup.packaged_storage_root;
+    }
+    return startup.storage_root;
+}
+
+static unsigned long long startup_new_ref(void *cpu, const char *text, unsigned class_handle,
+                                          int global, int array_length, unsigned element_size)
+{
+    const size_t size = text ? strlen(text) + 1 :
+                        array_length > 0 ? (size_t)array_length * element_size : 0;
+    startup_local_ref *ref = (startup_local_ref *)HeapAlloc(startup.heap, HEAP_ZERO_MEMORY,
+                                                            sizeof *ref + size);
     if (!ref) return 0;
     ref->frame = startup.jni_frame;
     ref->is_string = text != NULL;
+    ref->class_handle = class_handle;
+    ref->global = global;
+    ref->array_length = array_length;
+    ref->element_size = element_size;
+    ref->identity = ++startup.next_identity;
     if (text) memcpy(ref->text, text, size);
     ref->next = startup.locals;
     startup.locals = ref;
     return startup_guest_ptr(cpu, ref);
 }
 
-/* The AArch64 va_list has three guest pointers, followed by two signed
- * offsets. The first object argument uses the GP save area if it has space. */
+static unsigned long long startup_new_local(void *cpu, const char *text)
+{
+    return startup_new_ref(cpu, text, 0, 0, -1, 0);
+}
+
+/* AArch64 va_list offsets are relative to the ends of the register save areas. */
+typedef struct {
+    uint64_t stack, gp_top, fp_top;
+    int32_t gp_offset, fp_offset;
+} startup_va_list;
+
+static uint64_t startup_va_word(void *cpu, startup_va_list *args, int floating)
+{
+    uint64_t address;
+    if (floating && args->fp_offset < 0) {
+        address = args->fp_top + args->fp_offset;
+        args->fp_offset += 16;
+    } else if (!floating && args->gp_offset < 0) {
+        address = args->gp_top + args->gp_offset;
+        args->gp_offset += 8;
+    } else {
+        address = args->stack;
+        args->stack += 8;
+    }
+    uint64_t value;
+    memcpy(&value, startup_host_ptr(cpu, address), sizeof value);
+    return value;
+}
+
 static unsigned long long startup_jni_object_arg(void *cpu, unsigned long long args)
 {
-    const unsigned long long *addresses = (const unsigned long long *)startup_host_ptr(cpu, args);
-    const int32_t gp_offset = ((const int32_t *)(addresses + 3))[0];
-    const unsigned long long next = gp_offset < 0 ? addresses[1] + gp_offset : addresses[0];
-    return *(const unsigned long long *)startup_host_ptr(cpu, next);
+    startup_va_list copy;
+    memcpy(&copy, startup_host_ptr(cpu, args), sizeof copy);
+    return startup_va_word(cpu, &copy, 0);
+}
+
+static int startup_http_transaction(void *cpu, unsigned slot, unsigned long long *x,
+                                    const startup_local_ref *receiver, const char *name)
+{
+    if (slot >= JNI_NEW_OBJECT && slot <= JNI_NEW_OBJECT_A && !strcmp(name, "<init>")) {
+        uint64_t native, url_handle;
+        if (slot == JNI_NEW_OBJECT_V) {
+            startup_va_list args;
+            memcpy(&args, startup_host_ptr(cpu, x[3]), sizeof args);
+            native = startup_va_word(cpu, &args, 0);
+            startup_va_word(cpu, &args, 0); /* HTTP method */
+            url_handle = startup_va_word(cpu, &args, 0);
+        } else if (slot == JNI_NEW_OBJECT_A) {
+            const uint64_t *args = (const uint64_t *)startup_host_ptr(cpu, x[3]);
+            native = args[0];
+            url_handle = args[2];
+        } else {
+            native = x[3];
+            url_handle = x[5];
+        }
+        const startup_local_ref *url = *startup_local(cpu, url_handle);
+        x[0] = startup_new_ref(cpu, url && url->is_string ? url->text : "",
+                               CLASS_HTTP_TRANSACTION, 0, -1, 0);
+        if (x[0]) {
+            startup.locals->is_string = 0;
+            startup.locals->native_handle = native;
+        }
+        return x[0] != 0;
+    }
+    if (!receiver) return 0;
+    if (slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V) {
+        if (!strcmp(name, "Start")) {
+            const unsigned long long entry = startup.native_pc[NATIVE_HTTP_ERROR];
+            if (!startup_has_code(entry)) return 0;
+            /* Complete the request through the guest's offline error path. */
+            const unsigned long long args[] = {startup.env, x[1], receiver->native_handle};
+            if (args[2] && startup_guest_callback(cpu, entry, args, 3)) startup_stop();
+            return 1;
+        }
+        return !strcmp(name, "Release") || !strcmp(name, "SetRequestHeader") ||
+               !strcmp(name, "SetRequestBody") || !strcmp(name, "SetBasicAuth") ||
+               !strcmp(name, "SetTimeout");
+    }
+    if ((slot == JNI_CALL_OBJECT_METHOD || slot == JNI_CALL_OBJECT_METHOD_V) &&
+        !strcmp(name, "GetHumanReadableUrl")) {
+        x[0] = startup_new_local(cpu, receiver->text);
+        return x[0] != 0;
+    }
+    if (((slot == JNI_CALL_INT_METHOD || slot == JNI_CALL_INT_METHOD_V) &&
+         (!strcmp(name, "GetStatusCode") || !strcmp(name, "GetResponseLength"))) ||
+        ((slot == JNI_CALL_OBJECT_METHOD || slot == JNI_CALL_OBJECT_METHOD_V) &&
+         (!strcmp(name, "GetResponseHeader") || !strcmp(name, "GetStatusLine")))) {
+        x[0] = 0;
+        return 1;
+    }
+    return 0;
+}
+
+static int startup_config(void *cpu, unsigned slot, unsigned long long *x, const char *name)
+{
+    const int exists = !strcmp(name, "Config_ConfigKeyExists");
+    const int write = !strcmp(name, "Config_ConfigWriteInteger") ||
+                      !strcmp(name, "Config_ConfigWriteBoolean");
+    const int read = !strcmp(name, "Config_ConfigReadInteger") ||
+                     !strcmp(name, "Config_ConfigReadBoolean");
+    const int write_string = !strcmp(name, "Config_ConfigWriteString");
+    const int read_string = !strcmp(name, "Config_ConfigReadString");
+    if (!exists && !read && !write && !write_string && !read_string) return 0;
+    const int variadic = slot == JNI_CALL_BOOLEAN_METHOD_V || slot == JNI_CALL_INT_METHOD_V ||
+                         slot == JNI_CALL_OBJECT_METHOD_V;
+    if (!variadic && slot != JNI_CALL_BOOLEAN_METHOD && slot != JNI_CALL_INT_METHOD &&
+        slot != JNI_CALL_OBJECT_METHOD) return 0;
+    startup_va_list args;
+    if (variadic) memcpy(&args, startup_host_ptr(cpu, x[3]), sizeof args);
+    const uint64_t key = variadic ? startup_va_word(cpu, &args, 0) : x[3];
+    const startup_local_ref *ref = *startup_local(cpu, key);
+    if (!ref || !ref->is_string) return 0;
+    startup_config_entry *entry = startup.config;
+    while (entry && strcmp(entry->key, ref->text)) entry = entry->next;
+    if (exists) x[0] = entry != NULL;
+    else if (read) x[0] = entry ? (uint32_t)entry->value : 0;
+    else if (read_string) {
+        x[0] = startup_new_local(cpu, entry && entry->string ? entry->string : "");
+        return x[0] != 0;
+    }
+    else {
+        const uint64_t value = variadic ? startup_va_word(cpu, &args, 0) : x[4];
+        char *string = NULL;
+        if (write_string) {
+            const startup_local_ref *source = *startup_local(cpu, value);
+            if (!source || !source->is_string) return 0;
+            const size_t length = strlen(source->text) + 1;
+            string = (char *)HeapAlloc(startup.heap, 0, length);
+            if (!string) { x[0] = 0; return 1; }
+            memcpy(string, source->text, length);
+        }
+        if (!entry) {
+            const size_t length = strlen(ref->text) + 1;
+            entry = (startup_config_entry *)HeapAlloc(startup.heap, HEAP_ZERO_MEMORY, sizeof *entry + length);
+            if (!entry) {
+                if (string) HeapFree(startup.heap, 0, string);
+                x[0] = 0;
+                return 1;
+            }
+            memcpy(entry->key, ref->text, length);
+            entry->next = startup.config;
+            startup.config = entry;
+        }
+        if (entry->string) HeapFree(startup.heap, 0, entry->string);
+        entry->string = string;
+        entry->value = write_string ? 0 : (int32_t)value;
+        x[0] = 1;
+    }
+    return 1;
+}
+
+/* Decode only directives whose arguments can be forwarded with the correct ABI. */
+static int startup_format(void *cpu, char *dest, size_t size, const char *format,
+                          startup_va_list *args, size_t *length)
+{
+    size_t total = 0;
+    while (*format) {
+        char number[96];
+        const char *text = format;
+        size_t count = 1;
+        if (*format++ == '%') {
+            const char *modifiers = format;
+            while (*format && strchr("-+ #0", *format)) ++format;
+            while (*format >= '0' && *format <= '9') ++format;
+            int precision_arg = 0;
+            if (*format == '.') {
+                ++format;
+                precision_arg = *format == '*';
+                if (precision_arg) ++format;
+                else while (*format >= '0' && *format <= '9') ++format;
+            }
+            const size_t modifier_count = (size_t)(format - modifiers);
+            int wide = 0;
+            if (*format == 'l') {
+                wide = 1; /* Android AArch64 uses LP64. */
+                ++format;
+                if (*format == 'l') ++format;
+            }
+            const char type = *format++;
+            const int floating = type && strchr("feg", type) != NULL;
+            if (!type || (type != '%' && (!args || !strchr("diuxXsfcge", type)))) return 0;
+            if (precision_arg && !floating) return 0;
+            if (wide && !strchr("diuxX", type)) return 0;
+            if (modifier_count && strchr("%sc", type)) return 0;
+            if (type == '%') {
+                text = "%";
+            } else {
+                const int precision = precision_arg ? (int32_t)startup_va_word(cpu, args, 0) : -1;
+                const uint64_t value = startup_va_word(cpu, args, floating);
+                if (type == 's') {
+                    text = value ? (const char *)startup_host_ptr(cpu, value) : "(null)";
+                    count = strlen(text);
+                } else {
+                    char directive[32];
+                    if (modifier_count > sizeof directive - 5) return 0;
+                    directive[0] = '%';
+                    memcpy(directive + 1, modifiers, modifier_count);
+                    size_t end = modifier_count + 1;
+                    if (wide) {
+                        directive[end++] = 'l';
+                        directive[end++] = 'l';
+                    }
+                    directive[end++] = type;
+                    directive[end] = '\0';
+                    int written;
+                    if (floating) {
+                        double real;
+                        memcpy(&real, &value, sizeof real);
+                        written = precision_arg ? snprintf(number, sizeof number, directive, precision, real) :
+                                                  snprintf(number, sizeof number, directive, real);
+                    } else if (type == 'd' || type == 'i') {
+                        written = wide ? snprintf(number, sizeof number, directive, (long long)value) :
+                                         snprintf(number, sizeof number, directive, (int32_t)value);
+                    } else if (type == 'c') {
+                        number[0] = (char)value;
+                        written = 1;
+                    } else {
+                        written = wide ? snprintf(number, sizeof number, directive, (unsigned long long)value) :
+                                         snprintf(number, sizeof number, directive, (uint32_t)value);
+                    }
+                    if (written < 0 || (size_t)written >= sizeof number) return 0;
+                    text = number;
+                    count = (size_t)written;
+                }
+            }
+        }
+        if (size && total < size - 1) {
+            const size_t left = size - 1 - total;
+            memcpy(dest + total, text, count < left ? count : left);
+        }
+        total += count;
+    }
+    if (size) dest[total < size ? total : size - 1] = 0;
+    *length = total;
+    return 1;
 }
 
 static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
@@ -357,8 +822,27 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
         snprintf(startup.result->detail, sizeof startup.result->detail, "%.127s", name);
     }
     /* The class handles are immutable and live for the entire guest startup. */
-    if (slot == JNI_NEW_GLOBAL_REF && x[1] <= REF_CLASS_LOADER) {
-        x[0] = x[1];
+    if (slot == JNI_NEW_GLOBAL_REF) {
+        if (x[1] <= REF_CLASS_LOADER) {
+            x[0] = x[1];
+            return 1;
+        }
+        const startup_local_ref *ref = *startup_local(cpu, x[1]);
+        if (ref && ref->array_length < 0) {
+            const char *text = ref->is_string || ref->class_handle == CLASS_HTTP_TRANSACTION ? ref->text : NULL;
+            x[0] = startup_new_ref(cpu, text, ref->class_handle, 1, -1, 0);
+            if (x[0]) {
+                startup.locals->identity = ref->identity;
+                startup.locals->is_string = ref->is_string;
+                startup.locals->native_handle = ref->native_handle;
+            }
+            return 1;
+        }
+    }
+    if (slot == JNI_IS_SAME_OBJECT) {
+        const startup_local_ref *left = *startup_local(cpu, x[1]);
+        const startup_local_ref *right = *startup_local(cpu, x[2]);
+        x[0] = x[1] == x[2] || (left && right && left->identity == right->identity);
         return 1;
     }
     /* Class handles are stable. Temporary objects belong to a local frame. */
@@ -373,7 +857,7 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
         startup_local_ref **ref = &startup.locals;
         while (*ref) {
             startup_local_ref *local = *ref;
-            if (local->frame != startup.jni_frame) {
+            if (local->global || local->frame != startup.jni_frame) {
                 ref = &local->next;
             } else if (local == keep) {
                 --local->frame;
@@ -387,20 +871,27 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
         x[0] = x[1];
         return 1;
     }
-    if (slot == JNI_DELETE_LOCAL_REF) {
+    if (slot == JNI_DELETE_LOCAL_REF || slot == JNI_DELETE_GLOBAL_REF) {
         if (x[1] <= REF_CLASS_LOADER) return 1;
         startup_local_ref **ref = startup_local(cpu, x[1]);
-        if (*ref) {
+        if (*ref && (*ref)->global == (slot == JNI_DELETE_GLOBAL_REF)) {
             startup_local_ref *local = *ref;
             *ref = local->next;
             HeapFree(startup.heap, 0, local);
             return 1;
         }
     }
-    if (slot == JNI_GET_OBJECT_CLASS && x[1] && x[1] < class_count) {
+    if (slot == JNI_GET_OBJECT_CLASS && x[1]) {
         /* Driver service objects use their class handle as object identity. */
-        x[0] = x[1];
-        return 1;
+        if (x[1] < class_count) {
+            x[0] = x[1];
+            return 1;
+        }
+        const startup_local_ref *ref = *startup_local(cpu, x[1]);
+        if (ref && ref->class_handle) {
+            x[0] = ref->class_handle;
+            return 1;
+        }
     }
     if (slot == JNI_GET_METHOD_ID && x[1] && x[1] < class_count && x[2] && x[3]) {
         const char *name = (const char *)startup_host_ptr(cpu, x[2]);
@@ -419,6 +910,10 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
             x[0] = METHOD_LOG_THRESHOLD;
             return 1;
         }
+        if (x[1] == CLASS_NIMBLE_CALLBACK && !strcmp(name, "<init>") && !strcmp(sig, "(I)V")) {
+            x[0] = METHOD_NIMBLE_CALLBACK_INIT;
+            return 1;
+        }
         if (x[1] == CLASS_NIMBLE_ILOG && !strcmp(name, "writeWithTitle") &&
             !strcmp(sig, "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V")) {
             x[0] = METHOD_LOG_WRITE;
@@ -428,6 +923,18 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
             !strcmp(sig, "()Ljava/lang/String;")) {
             x[0] = METHOD_GET_UUID;
             return 1;
+        }
+        if (x[1] == CLASS_GAME_APP && !strcmp(name, "DEBUG_PauseInJava") &&
+            !strcmp(sig, "(Ljava/lang/String;I)V")) {
+            x[0] = METHOD_DEBUG_PAUSE;
+            return 1;
+        }
+        for (size_t i = 0; i < sizeof kGameMethods / sizeof *kGameMethods; ++i) {
+            if (x[1] == kGameMethods[i].class_handle && !strcmp(name, kGameMethods[i].name) &&
+                !strcmp(sig, kGameMethods[i].signature)) {
+                x[0] = METHOD_GAME_BRIDGE_FIRST + i;
+                return 1;
+            }
         }
         snprintf(startup.result->detail, sizeof startup.result->detail, "%.48s.%.30s %.40s",
                  kStartupClasses[x[1]], name, sig);
@@ -445,13 +952,48 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
             x[0] = METHOD_LOG_COMPONENT;
             return 1;
         }
+        if (x[1] == CLASS_NIMBLE_UTILITY && !strcmp(name, "registerReceiver") &&
+            !strcmp(sig, "(Ljava/lang/String;Landroid/content/BroadcastReceiver;)V")) {
+            x[0] = METHOD_NIMBLE_REGISTER_RECEIVER;
+            return 1;
+        }
+        if (x[1] == CLASS_ACTIVITY && !strcmp(name, "getHasCrashReport") && !strcmp(sig, "()Z")) {
+            x[0] = METHOD_HAS_CRASH_REPORT;
+            return 1;
+        }
+        if ((x[1] == CLASS_ACTIVITY || x[1] == CLASS_GAME_APP) &&
+            !strcmp(name, "FrameworkInfo_SysGetMainExpansionFilePath") &&
+            !strcmp(sig, "()Ljava/lang/String;")) {
+            x[0] = METHOD_MAIN_EXPANSION_PATH;
+            return 1;
+        }
         snprintf(startup.result->detail, sizeof startup.result->detail, "%.56s.%.24s %.44s",
                  kStartupClasses[x[1]], name, sig);
+    }
+    if ((slot == JNI_CALL_STATIC_BOOLEAN_METHOD || slot == JNI_CALL_STATIC_BOOLEAN_METHOD_V) &&
+        x[1] == CLASS_ACTIVITY && x[2] == METHOD_HAS_CRASH_REPORT) {
+        x[0] = 0;
+        return 1;
+    }
+    if ((slot == JNI_CALL_STATIC_OBJECT_METHOD || slot == JNI_CALL_STATIC_OBJECT_METHOD_V) &&
+        (x[1] == CLASS_ACTIVITY || x[1] == CLASS_GAME_APP) && x[2] == METHOD_MAIN_EXPANSION_PATH) {
+        x[0] = startup_new_local(cpu, STARTUP_OBB_PATH);
+        return x[0] != 0;
     }
     if ((slot == JNI_CALL_STATIC_OBJECT_METHOD || slot == JNI_CALL_STATIC_OBJECT_METHOD_V) &&
         x[1] == CLASS_NIMBLE_LOG && x[2] == METHOD_LOG_COMPONENT) {
         x[0] = CLASS_NIMBLE_ILOG;
         return 1;
+    }
+    if ((slot == JNI_CALL_STATIC_VOID_METHOD || slot == JNI_CALL_STATIC_VOID_METHOD_V) &&
+        x[1] == CLASS_NIMBLE_UTILITY && x[2] == METHOD_NIMBLE_REGISTER_RECEIVER) {
+        /* The offline startup host has no Android broadcast source. */
+        return 1;
+    }
+    if (slot >= JNI_NEW_OBJECT && slot <= JNI_NEW_OBJECT_A &&
+        x[1] == CLASS_NIMBLE_CALLBACK && x[2] == METHOD_NIMBLE_CALLBACK_INIT) {
+        x[0] = startup_new_ref(cpu, NULL, CLASS_NIMBLE_CALLBACK, 0, -1, 0);
+        return x[0] != 0;
     }
     if ((slot == JNI_CALL_INT_METHOD || slot == JNI_CALL_INT_METHOD_V) &&
         x[1] == CLASS_NIMBLE_ILOG && x[2] == METHOD_LOG_THRESHOLD) {
@@ -461,6 +1003,127 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
     }
     if ((slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V) &&
         x[1] == CLASS_NIMBLE_ILOG && x[2] == METHOD_LOG_WRITE) return 1;
+    if ((slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V) &&
+        x[1] == CLASS_GAME_APP && x[2] == METHOD_DEBUG_PAUSE) {
+        /* The console host has no Java debugger to pause. */
+        return 1;
+    }
+    if (((slot >= JNI_NEW_OBJECT && slot <= JNI_NEW_OBJECT_A) ||
+         (slot >= JNI_CALL_OBJECT_METHOD && slot <= JNI_CALL_VOID_METHOD_V)) &&
+        x[2] >= METHOD_GAME_BRIDGE_FIRST &&
+        x[2] - METHOD_GAME_BRIDGE_FIRST < sizeof kGameMethods / sizeof *kGameMethods) {
+        const size_t i = (size_t)(x[2] - METHOD_GAME_BRIDGE_FIRST);
+        const startup_local_ref *receiver = *startup_local(cpu, x[1]);
+        const unsigned long long class_handle = receiver ? receiver->class_handle : x[1];
+        if (class_handle == kGameMethods[i].class_handle) {
+            const char *name = kGameMethods[i].name;
+            if (class_handle == CLASS_HTTP_TRANSACTION &&
+                startup_http_transaction(cpu, slot, x, receiver, name)) return 1;
+            if (class_handle == CLASS_GAME_APP && !strncmp(name, "Config_", 7) &&
+                startup_config(cpu, slot, x, name)) return 1;
+            if ((slot == JNI_CALL_OBJECT_METHOD || slot == JNI_CALL_OBJECT_METHOD_V) &&
+                kGameMethods[i].string_result) {
+                x[0] = startup_new_local(cpu, kGameMethods[i].string_result);
+                return x[0] != 0;
+            }
+            if (slot >= JNI_NEW_OBJECT && slot <= JNI_NEW_OBJECT_A &&
+                x[1] == CLASS_NOTIFICATION && !strcmp(name, "<init>")) {
+                x[0] = startup_new_ref(cpu, NULL, CLASS_NOTIFICATION, 0, -1, 0);
+                return x[0] != 0;
+            }
+            if ((slot == JNI_CALL_INT_METHOD || slot == JNI_CALL_INT_METHOD_V) &&
+                class_handle == CLASS_HTTP_PROXY && !strcmp(name, "GetNetworkStatus")) {
+                x[0] = 0; /* No HTTP transport is attached to this host. */
+                return 1;
+            }
+            if ((slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V) &&
+                class_handle == CLASS_CLOUD && !strcmp(name, "Cloud_attemptSilentSync")) {
+                const unsigned long long entry = startup.native_pc[NATIVE_CLOUD_AUTH_STATUS];
+                if (!startup_has_code(entry)) return 0;
+                /* Report the offline account state through the game's native callback. */
+                const unsigned long long args[] = {startup.env, x[1], 0};
+                if (startup_guest_callback(cpu, entry, args, 3)) startup_stop();
+                return 1;
+            }
+            if ((slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V) &&
+                class_handle == CLASS_NOTIFICATION &&
+                (!strcmp(name, "createNotificationChannel") || !strcmp(name, "deleteNotificationChannel"))) {
+                /* The Xbox host has no platform reminder channels. */
+                return 1;
+            }
+            if ((slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V) &&
+                class_handle == CLASS_GAME_APP && (!strcmp(name, "Device_IsTablet") ||
+                                                   !strcmp(name, "Device_IsKeyboardShowing"))) {
+                x[0] = 0;
+                return 1;
+            }
+            if ((slot == JNI_CALL_LONG_METHOD || slot == JNI_CALL_LONG_METHOD_V) &&
+                class_handle == CLASS_GAME_APP && !strcmp(name, "Resources_GetAssetFileSize")) {
+                const uint64_t handle = slot == JNI_CALL_LONG_METHOD_V ?
+                    startup_jni_object_arg(cpu, x[3]) : x[3];
+                const startup_local_ref *path = *startup_local(cpu, handle);
+                startup_stat file;
+                x[0] = path && path->is_string &&
+                       !startup_file_stat(startup_storage_root_for(path->text), path->text, &file) &&
+                       (file.mode & 0100000) ? (uint64_t)file.size : UINT64_MAX;
+                return 1;
+            }
+            if ((slot == JNI_CALL_OBJECT_METHOD || slot == JNI_CALL_OBJECT_METHOD_V) &&
+                class_handle == CLASS_GAME_APP && !strcmp(name, "Resources_GetAssetFileInfo")) {
+                x[0] = 0; /* Let the engine open external storage directly. */
+                return 1;
+            }
+            if ((slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V) &&
+                class_handle == CLASS_SURFACE_VIEW) {
+                /* The EGL surface is paced by the display and uses native pixels. */
+                if (!strcmp(name, "Graphics_SetFramerate") || !strcmp(name, "Graphics_SetGLViewScaleFactor")) return 1;
+                const int screen_size = !strcmp(name, "Graphics_GetScreenSizeInPixels") ||
+                                        !strcmp(name, "Graphics_GetScreenSizeInPoints");
+                if (screen_size || !strcmp(name, "Graphics_GetSafeRect")) {
+                    const unsigned long long handle = slot == JNI_CALL_VOID_METHOD_V ?
+                        startup_jni_object_arg(cpu, x[3]) : x[3];
+                    startup_local_ref *array = *startup_local(cpu, handle);
+                    if (!array || array->element_size != sizeof(int32_t) ||
+                        array->array_length < (screen_size ? 2 : 4)) return 0;
+                    const int32_t values[4] = {
+                        screen_size ? startup.width : 0, screen_size ? startup.height : 0, 0, 0};
+                    memcpy(array->text, values, (screen_size ? 2 : 4) * sizeof values[0]);
+                    return 1;
+                }
+            }
+            if (class_handle == CLASS_SURFACE_VIEW) {
+                if ((slot == JNI_CALL_INT_METHOD || slot == JNI_CALL_INT_METHOD_V) &&
+                    !strcmp(name, "Graphics_GetGLViewSysFBO")) {
+                    x[0] = 0; /* The EGL default framebuffer. */
+                    return 1;
+                }
+                if ((slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V) &&
+                    !strcmp(name, "Graphics_CanSetGLViewScaleFactor")) {
+                    x[0] = 0;
+                    return 1;
+                }
+                if ((slot == JNI_CALL_FLOAT_METHOD || slot == JNI_CALL_FLOAT_METHOD_V) &&
+                    (!strcmp(name, "Graphics_GetGLViewScaleFactor") || !strcmp(name, "Graphics_GetPointSizeInPixels"))) {
+                    const float scale = 1.0f;
+                    memcpy((char *)cpu + SNX_CPU_V, &scale, sizeof scale);
+                    return 1;
+                }
+            }
+            if ((slot == JNI_CALL_INT_METHOD || slot == JNI_CALL_INT_METHOD_V) &&
+                class_handle == CLASS_GAME_APP) {
+                if (!strcmp(name, "Info_SysGetProductVersion")) {
+                    x[0] = 675;
+                    return 1;
+                }
+                if (!strcmp(name, "Device_GetCurrentUIOrientation")) {
+                    x[0] = 4; /* Landscape right. */
+                    return 1;
+                }
+            }
+            snprintf(startup.result->detail, sizeof startup.result->detail, "%.46s.%.40s %.37s",
+                     kStartupClasses[class_handle], name, kGameMethods[i].signature);
+        }
+    }
     if ((slot == JNI_CALL_OBJECT_METHOD || slot == JNI_CALL_OBJECT_METHOD_V) &&
         x[1] == CLASS_GAME_APP && x[2] == METHOD_GET_UUID) {
         unsigned char uuid[16];
@@ -539,10 +1202,49 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
     }
     if (slot == JNI_GET_ARRAY_LENGTH) {
         const startup_local_ref *array = *startup_local(cpu, x[1]);
-        if (array && !array->is_string) {
-            x[0] = 0;
+        if (array && !array->is_string && !array->class_handle) {
+            x[0] = array->array_length >= 0 ? (uint32_t)array->array_length : 0;
             return 1;
         }
+    }
+    if ((slot == JNI_NEW_INT_ARRAY || slot == JNI_NEW_LONG_ARRAY) && (int32_t)x[1] >= 0) {
+        const unsigned element_size = slot == JNI_NEW_INT_ARRAY ? sizeof(int32_t) : sizeof(int64_t);
+        x[0] = startup_new_ref(cpu, NULL, 0, 0, (int32_t)x[1], element_size);
+        return x[0] != 0;
+    }
+    const int get_elements = slot == JNI_GET_INT_ARRAY_ELEMENTS ||
+                             slot == JNI_GET_LONG_ARRAY_ELEMENTS ||
+                             slot == JNI_GET_PRIMITIVE_ARRAY_CRITICAL;
+    const int release_elements = slot == JNI_RELEASE_INT_ARRAY_ELEMENTS ||
+                                 slot == JNI_RELEASE_LONG_ARRAY_ELEMENTS ||
+                                 slot == JNI_RELEASE_PRIMITIVE_ARRAY_CRITICAL;
+    const int get_region = slot == JNI_GET_INT_ARRAY_REGION || slot == JNI_GET_LONG_ARRAY_REGION;
+    const int set_region = slot == JNI_SET_INT_ARRAY_REGION || slot == JNI_SET_LONG_ARRAY_REGION;
+    if (get_elements || release_elements || get_region || set_region) {
+        startup_local_ref *array = *startup_local(cpu, x[1]);
+        if (!array || !array->element_size) return 0;
+        const int critical = slot == JNI_GET_PRIMITIVE_ARRAY_CRITICAL || slot == JNI_RELEASE_PRIMITIVE_ARRAY_CRITICAL;
+        const int long_array = slot == JNI_GET_LONG_ARRAY_ELEMENTS || slot == JNI_RELEASE_LONG_ARRAY_ELEMENTS ||
+                               slot == JNI_GET_LONG_ARRAY_REGION || slot == JNI_SET_LONG_ARRAY_REGION;
+        if (!critical && array->element_size != (long_array ? sizeof(int64_t) : sizeof(int32_t))) return 0;
+        if (get_elements) {
+            if (x[2]) *(uint8_t *)startup_host_ptr(cpu, x[2]) = 0;
+            x[0] = startup_guest_ptr(cpu, array->text);
+            return 1;
+        }
+        if (release_elements)
+            return x[2] == startup_guest_ptr(cpu, array->text);
+        const int32_t start = (int32_t)x[2], length = (int32_t)x[3];
+        if (start < 0 || length < 0 || start > array->array_length ||
+            length > array->array_length - start || (!x[4] && length)) return 0;
+        if (length) {
+            void *guest = startup_host_ptr(cpu, x[4]);
+            char *elements = array->text + (size_t)start * array->element_size;
+            const size_t bytes = (size_t)length * array->element_size;
+            if (get_region) memcpy(guest, elements, bytes);
+            else memcpy(elements, guest, bytes);
+        }
+        return 1;
     }
     if (slot == JNI_REGISTER_NATIVES && x[1] && x[1] < class_count && x[2]) {
         const size_t allowed = startup.result->launch_step ? GUEST_NATIVE_COUNT : (size_t)STARTUP_NATIVE_COUNT;
@@ -739,7 +1441,175 @@ static int startup_socket_svc(void *cpu, const char *name, unsigned long long *x
     return 0;
 }
 
-static void startup_svc(void *cpu, uint32_t imm)
+static void *startup_alloc_aligned(size_t alignment, size_t size)
+{
+    const size_t overhead = sizeof(startup_aligned_allocation) + alignment - 1;
+    if (overhead < alignment || size > SIZE_MAX - overhead) return NULL;
+    startup_aligned_allocation *block = (startup_aligned_allocation *)HeapAlloc(startup.heap, 0,
+                                                                    overhead + (size ? size : 1));
+    if (!block) return NULL;
+    block->alignment = alignment;
+    block->size = size;
+    block->bytes = (void *)(((uintptr_t)(block + 1) + alignment - 1) & ~(alignment - 1));
+    block->next = startup.aligned_allocations;
+    startup.aligned_allocations = block;
+    return block->bytes;
+}
+
+static startup_aligned_allocation **startup_aligned_block(const void *bytes)
+{
+    startup_aligned_allocation **link = &startup.aligned_allocations;
+    while (*link && (*link)->bytes != bytes) link = &(*link)->next;
+    return link;
+}
+
+static int startup_directory_svc(void *cpu, const char *name, unsigned long long *x)
+{
+    if (!strcmp(name, "opendir")) {
+        wchar_t path[MAX_PATH];
+        int error = x[0] ? startup_storage_path(startup.storage_root,
+            (const char *)startup_host_ptr(cpu, x[0]), path) : 14;
+        startup_directory *dir = NULL;
+        if (!error) {
+            const size_t length = wcslen(path);
+            if (length + 3 > MAX_PATH) error = 36;
+            else {
+                WIN32_FILE_ATTRIBUTE_DATA info;
+                if (!GetFileAttributesExW(path, GetFileExInfoStandard, &info))
+                    error = startup_storage_error(GetLastError());
+                else if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) error = 20;
+                else {
+                    dir = (startup_directory *)HeapAlloc(startup.heap, HEAP_ZERO_MEMORY, sizeof *dir);
+                    if (!dir) error = 12;
+                    else {
+                        const size_t wildcard = length + (path[length - 1] != L'\\');
+                        if (wildcard != length) path[length] = L'\\';
+                        path[wildcard] = L'*';
+                        path[wildcard + 1] = 0;
+                        dir->search = FindFirstFileExW(path, FindExInfoBasic, &dir->data, FindExSearchNameMatch, NULL, 0);
+                        dir->first = dir->search != INVALID_HANDLE_VALUE;
+                        if (!dir->first && GetLastError() != ERROR_FILE_NOT_FOUND)
+                            error = startup_storage_error(GetLastError());
+                    }
+                }
+            }
+        }
+        if (error) {
+            if (dir) HeapFree(startup.heap, 0, dir);
+            startup_set_errno(cpu, error);
+            x[0] = 0;
+        } else {
+            dir->next = startup.directories;
+            startup.directories = dir;
+            x[0] = startup_guest_ptr(cpu, dir);
+        }
+        return 1;
+    }
+    const int read = !strcmp(name, "readdir");
+    if (!read && strcmp(name, "closedir")) return 0;
+    startup_directory **link = &startup.directories;
+    while (*link && startup_guest_ptr(cpu, *link) != x[0]) link = &(*link)->next;
+    startup_directory *dir = *link;
+    if (!dir) {
+        startup_set_errno(cpu, 9);
+        x[0] = read ? 0 : UINT64_MAX;
+    } else if (!read) {
+        if (dir->search != INVALID_HANDLE_VALUE) FindClose(dir->search);
+        *link = dir->next;
+        HeapFree(startup.heap, 0, dir);
+        x[0] = 0;
+    } else {
+        x[0] = 0;
+        if (dir->search == INVALID_HANDLE_VALUE) return 1;
+        if (!dir->first && !FindNextFileW(dir->search, &dir->data)) {
+            const DWORD error = GetLastError();
+            if (error != ERROR_NO_MORE_FILES) startup_set_errno(cpu, startup_storage_error(error));
+            return 1;
+        }
+        dir->first = 0;
+        if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, dir->data.cFileName, -1,
+                                 dir->entry.name, sizeof dir->entry.name, NULL, NULL)) {
+            startup_set_errno(cpu, GetLastError() == ERROR_INSUFFICIENT_BUFFER ? 36 : 84);
+            return 1;
+        }
+        dir->entry.inode = ++dir->entry.offset;
+        dir->entry.record_length = sizeof dir->entry;
+        dir->entry.type = (dir->data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 4 : 8;
+        x[0] = startup_guest_ptr(cpu, &dir->entry);
+    }
+    return 1;
+}
+
+static int startup_storage_svc(void *cpu, const char *name, unsigned long long *x)
+{
+    const size_t count = sizeof startup.storage_files / sizeof *startup.storage_files;
+    int error = 0;
+    uint64_t value = 0;
+    if (!strcmp(name, "mkdir") && x[0]) {
+        wchar_t path[MAX_PATH];
+        error = startup_storage_path(startup.storage_root, (const char *)startup_host_ptr(cpu, x[0]), path);
+        if (!error && !CreateDirectoryW(path, NULL)) {
+            const DWORD last_error = GetLastError();
+            error = last_error == ERROR_ALREADY_EXISTS ? 17 : startup_storage_error(last_error);
+        }
+    } else if ((!strcmp(name, "open") || !strcmp(name, "__open_2")) && x[0]) {
+        const char *path = (const char *)startup_host_ptr(cpu, x[0]);
+        if (!*path) error = 2; /* ENOENT for an empty pathname. */
+        else {
+            snprintf(startup.result->detail, sizeof startup.result->detail, "%.100s (flags 0x%x)", path, (uint32_t)x[1]);
+            if (strncmp(path, "/sdcard", 7) || (path[7] && path[7] != '/')) return 0;
+            /* Allow O_CLOEXEC and O_LARGEFILE on Bionic's read-only descriptors. */
+            if ((uint32_t)x[1] & ~UINT32_C(0x88000)) return 0;
+            size_t slot = 0;
+            while (slot < count && startup.storage_files[slot]) ++slot;
+            if (slot == count) error = 24; /* EMFILE */
+            else {
+                error = startup_open_readonly(startup_storage_root_for(path), path, &startup.storage_files[slot]);
+                if (!error) startup.storage_is_obb[slot] = !strcmp(path, STARTUP_OBB_PATH);
+            }
+            value = STARTUP_STORAGE_FD_BASE + slot;
+            startup.result->detail[0] = 0;
+        }
+    } else {
+        const uint32_t slot = (uint32_t)x[0] - STARTUP_STORAGE_FD_BASE;
+        if (slot >= count) return 0;
+        const HANDLE file = startup.storage_files[slot];
+        if (!strcmp(name, "read") || !strcmp(name, "__read_chk")) {
+            DWORD bytes = 0;
+            if (!file) error = 9; /* EBADF */
+            else if ((!x[1] && x[2]) || (!strcmp(name, "__read_chk") && x[2] > x[3])) error = 14; /* EFAULT */
+            else error = startup_read_file(file, startup_host_ptr(cpu, x[1]), x[2], &bytes);
+            value = bytes;
+            if (startup.storage_is_obb[slot] && bytes) {
+                const uint64_t before = startup.result->obb_bytes_read;
+                startup.result->obb_bytes_read += bytes;
+                if ((!before || (before >> 22) != (startup.result->obb_bytes_read >> 22)) &&
+                    startup.video && startup.video->progress)
+                    startup.video->progress(startup.video->context, "read main expansion file",
+                                            startup.result->obb_bytes_read);
+            }
+        } else if (!strcmp(name, "lseek") || !strcmp(name, "lseek64")) {
+            error = file ? startup_seek_file(file, (int64_t)x[1], (uint32_t)x[2], &value) : 9;
+        } else if (!strcmp(name, "close")) {
+            if (!file) error = 9;
+            else if (!CloseHandle(file)) error = startup_storage_error(GetLastError());
+            else startup.storage_files[slot] = NULL;
+        } else {
+            return 0;
+        }
+    }
+    if (error) startup_set_errno(cpu, error);
+    x[0] = error ? UINT64_MAX : value;
+    return 1;
+}
+
+#include "guest_gles.h"
+#include "guest_math.h"
+#ifdef PVZ2_GUEST_ZLIB
+#include "guest_zlib.h"
+#endif
+
+static void startup_svc_locked(void *cpu, uint32_t imm)
 {
     unsigned long long *x = cpu_x(cpu);
     const char *name = imm < SNX_GUEST_STUB_COUNT ? kStubSymbols[imm] : NULL;
@@ -759,14 +1629,61 @@ static void startup_svc(void *cpu, uint32_t imm)
     if (imm >= STARTUP_JNI_BASE && imm < STARTUP_JNI_BASE + STARTUP_JNI_SLOTS &&
         startup_jni(cpu, imm - STARTUP_JNI_BASE, x)) return;
 #ifdef PVZ2_GUEST_ZLIB
-    if (name && !strcmp(name, "zlibVersion")) {
-        x[0] = startup_guest_ptr(cpu, zlibVersion());
+    if (name && startup_zlib_svc(cpu, name, x)) return;
+#endif
+    if (name && startup_gles(cpu, name, x)) return;
+    if (name && startup_math(cpu, name, x)) return;
+    if (name && !strcmp(name, "slCreateEngine") && x[0]) {
+        *(uint64_t *)startup_host_ptr(cpu, x[0]) = 0;
+        x[0] = 4; /* SL_RESULT_RESOURCE_ERROR until the console audio backend is attached. */
         return;
     }
-#endif
+    if (name && !strcmp(name, "dlopen") && x[0] &&
+        !strcmp((const char *)startup_host_ptr(cpu, x[0]), "libcrashlytics.so")) {
+        x[0] = 0; /* The host has no Android Crashlytics library. */
+        return;
+    }
     if (name && startup_maps(cpu, name, x)) return;
     if (name && startup_null_file(cpu, name, x)) return;
     if (name && startup_socket_svc(cpu, name, x)) return;
+    if (name && startup_directory_svc(cpu, name, x)) return;
+    if (name && startup_storage_svc(cpu, name, x)) return;
+    if (name && (!strcmp(name, "setjmp") || !strcmp(name, "_setjmp")) && x[0]) {
+        /* Save x19 through x30, SP, and the low lanes of v8 through v15.
+         * The paired longjmp will need to resume from the saved guest LR. */
+        uint64_t *state = (uint64_t *)startup_host_ptr(cpu, x[0]);
+        memcpy(state, x + 19, 13 * sizeof *state);
+        for (unsigned i = 0; i < 8; ++i)
+            memcpy(state + 13 + i, (char *)cpu + SNX_CPU_V + 16 * (8 + i), sizeof *state);
+        x[0] = 0;
+        return;
+    }
+    if (name && (!strcmp(name, "__android_log_write") || !strcmp(name, "__android_log_print"))) {
+        const char *tag = x[1] ? (const char *)startup_host_ptr(cpu, x[1]) : "?";
+        const char *text = x[2] ? (const char *)startup_host_ptr(cpu, x[2]) : "";
+        char message[256];
+        /* Keep printf templates verbatim until the AArch64 variadic bridge is available. */
+        snprintf(message, sizeof message, "Android [%d/%.32s] %.200s\n", (int32_t)x[0], tag, text);
+        OutputDebugStringA(message);
+        x[0] = 1;
+        return;
+    }
+    if (name && !strcmp(name, "fwrite") && startup.standard_streams &&
+        (x[3] == startup.standard_streams + 152 || x[3] == startup.standard_streams + 304)) {
+        /* Bionic's LP64 stdout and stderr are __sF[1] and __sF[2]. */
+        if (x[1] && x[2] && x[2] <= SIZE_MAX / x[1]) {
+            const size_t bytes = (size_t)(x[1] * x[2]);
+            char message[256];
+            const size_t count = bytes < sizeof message ? bytes : sizeof message - 1;
+            memcpy(message, startup_host_ptr(cpu, x[0]), count);
+            message[count] = '\0';
+            OutputDebugStringA(message);
+            x[0] = x[2];
+        } else {
+            x[0] = 0;
+        }
+        return;
+    }
     if (name && !strcmp(name, "fopen") && x[0] && x[1]) {
         snprintf(startup.result->detail, sizeof startup.result->detail, "%.108s (%.12s)",
                  (const char *)startup_host_ptr(cpu, x[0]), (const char *)startup_host_ptr(cpu, x[1]));
@@ -786,6 +1703,15 @@ static void startup_svc(void *cpu, uint32_t imm)
             (const char *)startup_host_ptr(cpu, x[0]), &stats) : 14; /* EFAULT */
         if (error) startup_set_errno(cpu, error);
         else memcpy(startup_host_ptr(cpu, x[1]), &stats, sizeof stats);
+        x[0] = error ? (uint32_t)-1 : 0;
+        return;
+    }
+    if (name && (!strcmp(name, "stat") || !strcmp(name, "stat64"))) {
+        startup_stat file;
+        const char *path = x[0] ? (const char *)startup_host_ptr(cpu, x[0]) : NULL;
+        const int error = path && x[1] ? startup_file_stat(startup_storage_root_for(path), path, &file) : 14;
+        if (error) startup_set_errno(cpu, error);
+        else memcpy(startup_host_ptr(cpu, x[1]), &file, sizeof file);
         x[0] = error ? (uint32_t)-1 : 0;
         return;
     }
@@ -837,6 +1763,16 @@ static void startup_svc(void *cpu, uint32_t imm)
         x[0] = 0;
         return;
     }
+    if (name && !strcmp(name, "srand")) {
+        startup.random_state = (uint32_t)x[0];
+        return;
+    }
+    if (name && !strcmp(name, "rand")) {
+        /* Keep the process-wide seed and Bionic's 31-bit result range. */
+        startup.random_state = startup.random_state * UINT32_C(1664525) + UINT32_C(1013904223);
+        x[0] = startup.random_state >> 1;
+        return;
+    }
     if (name && !strcmp(name, "strstr")) {
         const char *haystack = (const char *)startup_host_ptr(cpu, x[0]);
         const char *needle = (const char *)startup_host_ptr(cpu, x[1]);
@@ -850,6 +1786,78 @@ static void startup_svc(void *cpu, uint32_t imm)
         x[0] = found ? startup_guest_ptr(cpu, found) : 0;
         return;
     }
+    if (name && !strcmp(name, "memchr")) {
+        const void *start = startup_host_ptr(cpu, x[0]);
+        const void *found = memchr(start, (int)x[1], (size_t)x[2]);
+        x[0] = found ? startup_guest_ptr(cpu, found) : 0;
+        return;
+    }
+    if (name && (!strcmp(name, "strcasecmp") || !strcmp(name, "strncasecmp"))) {
+        const char *left = (const char *)startup_host_ptr(cpu, x[0]);
+        const char *right = (const char *)startup_host_ptr(cpu, x[1]);
+        x[0] = (uint32_t)(name[3] == 'n' ? _strnicmp(left, right, (size_t)x[2]) : _stricmp(left, right));
+        return;
+    }
+    if (name && !strncmp(name, "is", 2)) {
+        /* The guest uses the C locale. Windows wchar_t is too narrow for a
+         * direct cast, so test the ASCII range for both character widths. */
+        static const struct { const char *property; int (*test)(int); } classes[] = {
+            {"alnum", isalnum}, {"alpha", isalpha}, {"blank", isblank}, {"cntrl", iscntrl},
+            {"digit", isdigit}, {"lower", islower}, {"print", isprint}, {"punct", ispunct},
+            {"space", isspace}, {"upper", isupper}, {"xdigit", isxdigit},
+        };
+        const char *property = name + (name[2] == 'w' ? 3 : 2);
+        const size_t length = strcspn(property, "_");
+        if (!property[length] || (!strcmp(property + length, "_l") && x[1] == (uintptr_t)startup.c_locale)) {
+            for (size_t i = 0; i < sizeof classes / sizeof *classes; ++i) {
+                if (strlen(classes[i].property) != length || strncmp(property, classes[i].property, length)) continue;
+                const uint32_t ch = (uint32_t)x[0];
+                x[0] = ch < 128 && classes[i].test((int)ch);
+                return;
+            }
+        }
+    }
+    if (name && !strcmp(name, "wmemcmp")) {
+        /* Android wchar_t is 32 bits. */
+        const uint32_t *left = (const uint32_t *)startup_host_ptr(cpu, x[0]);
+        const uint32_t *right = (const uint32_t *)startup_host_ptr(cpu, x[1]);
+        const size_t length = (size_t)x[2];
+        x[0] = 0;
+        for (size_t i = 0; i < length; ++i) {
+            if (left[i] == right[i]) continue;
+            x[0] = left[i] < right[i] ? UINT32_MAX : 1;
+            break;
+        }
+        return;
+    }
+    if (name && !strcmp(name, "wmemchr")) {
+        const uint32_t *start = (const uint32_t *)startup_host_ptr(cpu, x[0]);
+        const uint32_t ch = (uint32_t)x[1];
+        const size_t length = (size_t)x[2];
+        for (size_t i = 0; i < length; ++i) {
+            if (start[i] != ch) continue;
+            x[0] = startup_guest_ptr(cpu, start + i);
+            return;
+        }
+        x[0] = 0;
+        return;
+    }
+    if (name && (!strcmp(name, "wmemcpy") || !strcmp(name, "wmemmove"))) {
+        memmove(startup_host_ptr(cpu, x[0]), startup_host_ptr(cpu, x[1]), (size_t)x[2] * sizeof(uint32_t));
+        return;
+    }
+    if (name && !strcmp(name, "wmemset")) {
+        uint32_t *dest = (uint32_t *)startup_host_ptr(cpu, x[0]);
+        for (size_t i = 0; i < (size_t)x[2]; ++i) dest[i] = (uint32_t)x[1];
+        return;
+    }
+    if (name && !strcmp(name, "wcslen")) {
+        const uint32_t *start = (const uint32_t *)startup_host_ptr(cpu, x[0]);
+        const uint32_t *end = start;
+        while (*end) ++end;
+        x[0] = (size_t)(end - start);
+        return;
+    }
     if (name && (!strcmp(name, "malloc") || !strcmp(name, "calloc"))) {
         const int zero = name[0] == 'c';
         size_t bytes = (size_t)x[0];
@@ -861,15 +1869,48 @@ static void startup_svc(void *cpu, uint32_t imm)
         x[0] = ptr ? (uintptr_t)ptr - (uintptr_t)startup_host_ptr(cpu, 0) : 0;
         return;
     }
+    if (name && !strcmp(name, "memalign")) {
+        const size_t alignment = (size_t)x[0];
+        if (!alignment || (alignment & (alignment - 1))) {
+            startup_set_errno(cpu, 22); /* EINVAL */
+            x[0] = 0;
+            return;
+        }
+        void *ptr = startup_alloc_aligned(alignment, (size_t)x[1]);
+        if (!ptr) startup_set_errno(cpu, 12); /* ENOMEM */
+        x[0] = ptr ? startup_guest_ptr(cpu, ptr) : 0;
+        return;
+    }
     if (name && !strcmp(name, "free")) {
-        if (x[0]) HeapFree(startup.heap, 0, startup_host_ptr(cpu, x[0]));
+        if (x[0]) {
+            void *ptr = startup_host_ptr(cpu, x[0]);
+            startup_aligned_allocation **link = startup_aligned_block(ptr);
+            if (*link) {
+                startup_aligned_allocation *block = *link;
+                *link = block->next;
+                ptr = block;
+            }
+            HeapFree(startup.heap, 0, ptr);
+        }
         return;
     }
     if (name && !strcmp(name, "realloc")) {
         void *old = x[0] ? startup_host_ptr(cpu, x[0]) : NULL;
         const size_t bytes = (size_t)x[1];
         void *next = NULL;
-        if (!old) next = HeapAlloc(startup.heap, 0, bytes ? bytes : 1);
+        startup_aligned_allocation **link = startup_aligned_block(old);
+        if (*link) {
+            startup_aligned_allocation *block = *link;
+            if (bytes) {
+                next = startup_alloc_aligned(block->alignment, bytes);
+                if (next) memcpy(next, old, bytes < block->size ? bytes : block->size);
+            }
+            if (next || !bytes) {
+                /* Allocation inserts at the head, which may have moved this link. */
+                *startup_aligned_block(old) = block->next;
+                HeapFree(startup.heap, 0, block);
+            }
+        } else if (!old) next = HeapAlloc(startup.heap, 0, bytes ? bytes : 1);
         else if (bytes) next = HeapReAlloc(startup.heap, 0, old, bytes);
         else HeapFree(startup.heap, 0, old);
         if (!next && (!old || bytes)) startup_set_errno(cpu, 12); /* ENOMEM */
@@ -946,6 +1987,16 @@ static void startup_svc(void *cpu, uint32_t imm)
         x[0] = startup.guest_lconv;
         return;
     }
+    if (name && (!strcmp(name, "tolower") || !strcmp(name, "towlower"))) {
+        const int32_t c = (int32_t)x[0];
+        x[0] = (uint32_t)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+        return;
+    }
+    if (name && (!strcmp(name, "toupper") || !strcmp(name, "towupper"))) {
+        const int32_t c = (int32_t)x[0];
+        x[0] = (uint32_t)(c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c);
+        return;
+    }
     if (name && x[1] == (uintptr_t)startup.c_locale) {
         if (!strcmp(name, "toupper_l")) {
             x[0] = (uint32_t)_toupper_l((int)x[0], startup.c_locale);
@@ -953,14 +2004,6 @@ static void startup_svc(void *cpu, uint32_t imm)
         }
         if (!strcmp(name, "tolower_l")) {
             x[0] = (uint32_t)_tolower_l((int)x[0], startup.c_locale);
-            return;
-        }
-        if (!strcmp(name, "iswspace_l")) {
-            x[0] = x[0] < 128 ? (uint32_t)_isspace_l((int)x[0], startup.c_locale) : 0;
-            return;
-        }
-        if (!strcmp(name, "iswdigit_l")) {
-            x[0] = x[0] >= '0' && x[0] <= '9';
             return;
         }
         if (!strcmp(name, "towupper_l")) {
@@ -985,6 +2028,55 @@ static void startup_svc(void *cpu, uint32_t imm)
         tv[0] = (int64_t)(ticks / 10000000);
         tv[1] = (int64_t)(ticks % 10000000 / 10);
         x[0] = 0;
+        return;
+    }
+    if (name && !strcmp(name, "time")) {
+        const uint64_t seconds = startup_unix_ticks() / 10000000;
+        if (x[0]) *(uint64_t *)startup_host_ptr(cpu, x[0]) = seconds;
+        x[0] = seconds;
+        return;
+    }
+    if (name && !strcmp(name, "clock")) {
+        FILETIME created, exited, kernel, user;
+        if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+            const uint64_t kernel_ticks = ((uint64_t)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime;
+            const uint64_t user_ticks = ((uint64_t)user.dwHighDateTime << 32) | user.dwLowDateTime;
+            /* Bionic CLOCKS_PER_SEC is 1,000,000. FILETIME counts 100 ns ticks. */
+            x[0] = (kernel_ticks + user_ticks) / 10;
+        } else {
+            x[0] = UINT64_MAX;
+        }
+        return;
+    }
+    if (name && !strcmp(name, "clock_gettime") && x[1]) {
+        int64_t *out = (int64_t *)startup_host_ptr(cpu, x[1]);
+        const uint32_t clock = (uint32_t)x[0];
+        if (clock == 0 || clock == 5) { /* realtime, realtime coarse */
+            const uint64_t ticks = startup_unix_ticks();
+            out[0] = (int64_t)(ticks / 10000000);
+            out[1] = (int64_t)(ticks % 10000000) * 100;
+        } else if (clock == 1 || clock == 4 || clock == 6) { /* monotonic clocks */
+            LARGE_INTEGER counter, frequency;
+            QueryPerformanceCounter(&counter);
+            QueryPerformanceFrequency(&frequency);
+            out[0] = counter.QuadPart / frequency.QuadPart;
+            out[1] = (int64_t)((double)(counter.QuadPart % frequency.QuadPart) * 1e9 / frequency.QuadPart);
+        } else {
+            startup_set_errno(cpu, 22); /* EINVAL */
+            x[0] = UINT64_MAX;
+            return;
+        }
+        x[0] = 0;
+        return;
+    }
+    if (name && !strcmp(name, "ctime") && x[0]) {
+        const __time64_t seconds = *(const __time64_t *)startup_host_ptr(cpu, x[0]);
+        if (_ctime64_s(startup.ctime_text, sizeof startup.ctime_text, &seconds)) {
+            startup_set_errno(cpu, 75); /* EOVERFLOW */
+            x[0] = 0;
+        } else {
+            x[0] = startup_guest_ptr(cpu, startup.ctime_text);
+        }
         return;
     }
     if (name && !strcmp(name, "wcslen")) {
@@ -1016,9 +2108,27 @@ static void startup_svc(void *cpu, uint32_t imm)
         memcpy(startup_host_ptr(cpu, x[0]), source, strlen(source) + 1);
         return;
     }
+    if (name && !strcmp(name, "strncpy")) {
+        char *dest = (char *)startup_host_ptr(cpu, x[0]);
+        const char *src = (const char *)startup_host_ptr(cpu, x[1]);
+        const size_t count = (size_t)x[2], length = strnlen(src, count);
+        memcpy(dest, src, length);
+        memset(dest + length, 0, count - length);
+        return;
+    }
     if (name && !strcmp(name, "strcmp")) {
         x[0] = (uint32_t)strcmp((const char *)startup_host_ptr(cpu, x[0]),
                                (const char *)startup_host_ptr(cpu, x[1]));
+        return;
+    }
+    if (name && !strcmp(name, "strncmp")) {
+        x[0] = (uint32_t)strncmp((const char *)startup_host_ptr(cpu, x[0]),
+                                (const char *)startup_host_ptr(cpu, x[1]), (size_t)x[2]);
+        return;
+    }
+    if (name && !strcmp(name, "strcasecmp")) {
+        x[0] = (uint32_t)_stricmp((const char *)startup_host_ptr(cpu, x[0]),
+                                 (const char *)startup_host_ptr(cpu, x[1]));
         return;
     }
     if (name && !strcmp(name, "strerror")) {
@@ -1054,13 +2164,75 @@ static void startup_svc(void *cpu, uint32_t imm)
         else x[0] = 0;
         return;
     }
-    if (name && (!strcmp(name, "strtoul") || !strcmp(name, "strtoull"))) {
-        const char *start = (const char *)startup_host_ptr(cpu, x[0]);
-        char *end;
-        const unsigned long long value = _strtoui64(start, &end, (int)x[2]);
-        if (x[1]) *(unsigned long long *)startup_host_ptr(cpu, x[1]) = x[0] + (end - start);
-        x[0] = value;
+    if (name && !strncmp(name, "strto", 5)) {
+        const int signed_locale = !strcmp(name, "strtoll_l");
+        const int unsigned_locale = !strcmp(name, "strtoull_l");
+        const int signed_value = signed_locale || !strcmp(name, "strtol") || !strcmp(name, "strtoll");
+        const int unsigned_value = unsigned_locale || !strcmp(name, "strtoul") || !strcmp(name, "strtoull");
+        const int double_value = !strcmp(name, "strtod");
+        const int float_value = !strcmp(name, "strtof");
+        const int localized = signed_locale || unsigned_locale;
+        if ((signed_value || unsigned_value || double_value || float_value) &&
+            (!localized || x[3] == (uintptr_t)startup.c_locale)) {
+            const char *start = (const char *)startup_host_ptr(cpu, x[0]);
+            _locale_t locale = localized ? startup.c_locale : NULL;
+            char *end = (char *)start;
+            const int old_errno = errno;
+            errno = 0;
+            if (double_value) {
+                const double value = strtod(start, &end);
+                memcpy((char *)cpu + SNX_CPU_V, &value, sizeof value);
+            } else if (float_value) {
+                const float value = strtof(start, &end);
+                memcpy((char *)cpu + SNX_CPU_V, &value, sizeof value);
+            } else if (signed_value) {
+                x[0] = (uint64_t)_strtoi64_l(start, &end, (int)x[2], locale);
+            } else {
+                x[0] = _strtoui64_l(start, &end, (int)x[2], locale);
+            }
+            if (errno == ERANGE) startup_set_errno(cpu, 34);
+            else if (errno == EINVAL) startup_set_errno(cpu, 22);
+            errno = old_errno;
+            if (x[1]) *(unsigned long long *)startup_host_ptr(cpu, x[1]) = startup_guest_ptr(cpu, end);
+            return;
+        }
+    }
+    if (name && !strcmp(name, "atoi")) {
+        x[0] = (uint32_t)atoi((const char *)startup_host_ptr(cpu, x[0]));
         return;
+    }
+    if (name && !strcmp(name, "atof")) {
+        const double value = strtod((const char *)startup_host_ptr(cpu, x[0]), NULL);
+        memcpy((char *)cpu + SNX_CPU_V, &value, sizeof value);
+        return;
+    }
+    if (name && (!strcmp(name, "snprintf") || !strcmp(name, "vsnprintf") ||
+                 !strcmp(name, "sprintf") || !strcmp(name, "vsprintf"))) {
+        const int bounded = strstr(name, "snprintf") != NULL;
+        const unsigned format_index = bounded ? 2 : 1;
+        const unsigned first_arg = format_index + 1;
+        const size_t capacity = bounded ? (size_t)x[1] : SIZE_MAX;
+        const char *format = (const char *)startup_host_ptr(cpu, x[format_index]);
+        char *dest = x[0] ? (char *)startup_host_ptr(cpu, x[0]) : NULL;
+        startup_va_list args = {0};
+        startup_va_list *arguments = &args;
+        if (name[0] == 's') {
+            args.stack = x[31];
+            args.gp_top = startup_guest_ptr(cpu, x + 8);
+            args.fp_top = startup_guest_ptr(cpu, (const char *)cpu + SNX_CPU_V + 8 * 16);
+            args.gp_offset = ((int)first_arg - 8) * 8;
+            args.fp_offset = -8 * 16;
+        } else if (x[first_arg]) {
+            memcpy(&args, startup_host_ptr(cpu, x[first_arg]), sizeof args);
+        } else {
+            arguments = NULL;
+        }
+        size_t length;
+        if (x[format_index] && (!capacity || dest) && startup_format(cpu, dest, capacity, format, arguments, &length)) {
+            x[0] = length;
+            return;
+        }
+        if (x[format_index]) snprintf(startup.result->detail, sizeof startup.result->detail, "%.127s", format);
     }
     if (name && !strcmp(name, "getauxval")) {
         switch (x[0]) {
@@ -1106,16 +2278,26 @@ static void startup_svc(void *cpu, uint32_t imm)
         x[0] = 0;
         return;
     }
-    if (name && !strcmp(name, "pthread_mutex_lock")) {
+    if (name && (!strcmp(name, "pthread_mutex_lock") || !strcmp(name, "pthread_mutex_trylock"))) {
         uint32_t *mutex = (uint32_t *)startup_host_ptr(cpu, x[0]);
-        x[0] = startup_mutex_lock(cpu, mutex);
+        x[0] = startup_mutex_lock(cpu, mutex, !strcmp(name, "pthread_mutex_trylock"));
         return;
     }
     if (name && !strcmp(name, "pthread_mutex_unlock")) {
         x[0] = startup_mutex_unlock(cpu, (uint32_t *)startup_host_ptr(cpu, x[0]));
         return;
     }
-    if (name && !strcmp(name, "pthread_cond_init") && !x[1]) {
+    if (name && !strcmp(name, "pthread_condattr_init") && x[0]) {
+        *(uint64_t *)startup_host_ptr(cpu, x[0]) = 0; /* Bionic LP64 pthread_condattr_t */
+        x[0] = 0;
+        return;
+    }
+    if (name && !strcmp(name, "pthread_condattr_destroy") && x[0]) {
+        x[0] = 0;
+        return;
+    }
+    if (name && !strcmp(name, "pthread_cond_init") && x[0] &&
+        (!x[1] || !*(const uint64_t *)startup_host_ptr(cpu, x[1]))) {
         memset(startup_host_ptr(cpu, x[0]), 0, 48); /* Bionic LP64 pthread_cond_t */
         x[0] = 0;
         return;
@@ -1149,6 +2331,25 @@ static void startup_svc(void *cpu, uint32_t imm)
         x[0] = x[1] >= 16384 ? 0 : 22; /* EINVAL */
         return;
     }
+    if (name && !strcmp(name, "pthread_attr_getschedparam") && x[0] && x[1]) {
+        const startup_thread_attr *attr = (const startup_thread_attr *)startup_host_ptr(cpu, x[0]);
+        *(int32_t *)startup_host_ptr(cpu, x[1]) = attr->priority;
+        x[0] = 0;
+        return;
+    }
+    if (name && !strcmp(name, "pthread_attr_setschedparam") && x[0] && x[1]) {
+        startup_thread_attr *attr = (startup_thread_attr *)startup_host_ptr(cpu, x[0]);
+        attr->priority = *(const int32_t *)startup_host_ptr(cpu, x[1]);
+        x[0] = 0;
+        return;
+    }
+    if (name && !strcmp(name, "pthread_attr_setschedpolicy") && x[0]) {
+        startup_thread_attr *attr = (startup_thread_attr *)startup_host_ptr(cpu, x[0]);
+        const uint32_t policy = (uint32_t)x[1];
+        if (policy <= 2) attr->policy = (int32_t)policy;
+        x[0] = policy <= 2 ? 0 : 22; /* EINVAL */
+        return;
+    }
     if (name && !strcmp(name, "pthread_create")) {
         if (startup_create_thread(cpu, x)) return;
         snprintf(startup.result->detail, sizeof startup.result->detail,
@@ -1159,12 +2360,25 @@ static void startup_svc(void *cpu, uint32_t imm)
         x[0] = startup_current_thread(cpu)->id;
         return;
     }
-    if (name && (!strcmp(name, "sched_get_priority_min") || !strcmp(name, "sched_get_priority_max")) &&
-        (uint32_t)x[0] == 0) return; /* SCHED_OTHER has priority 0 */
-    if (name && !strcmp(name, "pthread_setschedparam") && (uint32_t)x[1] == 0 &&
-        x[2] && *(const int32_t *)startup_host_ptr(cpu, x[2]) == 0) {
+    if (name && (!strcmp(name, "sched_get_priority_min") || !strcmp(name, "sched_get_priority_max"))) {
+        switch ((uint32_t)x[0]) {
+        case 0: case 3: case 5: case 6: x[0] = 0; break;
+        case 1: case 2: x[0] = !strcmp(name, "sched_get_priority_max") ? 99 : 1; break;
+        default:
+            startup_set_errno(cpu, 22); /* EINVAL */
+            x[0] = UINT64_MAX;
+            break;
+        }
+        return;
+    }
+    if (name && !strcmp(name, "pthread_setschedparam") && x[2]) {
         const startup_thread *thread = startup_find_worker(x[0]);
-        x[0] = thread || x[0] == startup.main_thread.id ? 0 : 3; /* ESRCH */
+        const uint32_t policy = (uint32_t)x[1];
+        const int32_t priority = *(const int32_t *)startup_host_ptr(cpu, x[2]);
+        if (!thread && x[0] != startup.main_thread.id) x[0] = 3; /* ESRCH */
+        else if (!policy && !priority) x[0] = 0;
+        else if ((policy == 1 || policy == 2) && priority >= 1 && priority <= 99) x[0] = 1; /* EPERM */
+        else x[0] = 22; /* EINVAL */
         return;
     }
     if (name && !strcmp(name, "pthread_exit") && startup_current_thread(cpu) != &startup.main_thread) {
@@ -1174,17 +2388,75 @@ static void startup_svc(void *cpu, uint32_t imm)
         startup_stop();
     }
     if (name && startup_thread_key_svc(cpu, name, x)) return;
+    if (name && !startup.result->detail[0]) {
+        snprintf(startup.result->detail, sizeof startup.result->detail,
+                 "x0=0x%llx x1=0x%llx x2=0x%llx x3=0x%llx lr=0x%llx",
+                 x[0], x[1], x[2], x[3], x[30]);
+    }
     startup.result->unhandled_svc = (int)imm;
     startup_stop();
+}
+
+static void startup_svc(void *cpu, uint32_t imm)
+{
+    startup_thread *thread = startup_current_thread(cpu);
+    if (!thread->running_unlocked) {
+        startup_svc_locked(cpu, imm);
+        return;
+    }
+    EnterCriticalSection(&startup.execution);
+    thread->running_unlocked = 0;
+    __try {
+        if (startup.stopping || startup.worker_fault) startup_stop();
+        startup_svc_locked(cpu, imm);
+    } __finally {
+        thread->running_unlocked = 1;
+        LeaveCriticalSection(&startup.execution);
+    }
 }
 
 typedef int (*startup_call)(void **disp, unsigned long long lo, void *cpu,
                             unsigned long long pc, const unsigned long long *args,
                             int nargs, int *fault);
 
+static int startup_launch_native(void *cpu, startup_call call, unsigned native,
+                                 uint64_t arg1, uint64_t arg2, int extra_args)
+{
+    guest_startup_result *result = startup.result;
+    result->launch_step = kStartupNatives[native].name;
+    result->detail[0] = '\0';
+    result->entry = startup.native_pc[native];
+    if (startup.video && startup.video->progress && native != NATIVE_DRAW_FRAME && native != NATIVE_PUMP_QUEUE)
+        startup.video->progress(startup.video->context, result->launch_step, result->obb_bytes_read);
+    if (!result->entry) {
+        result->fault = 2;
+        return 0;
+    }
+    const unsigned long long args[] = {startup.env, kStartupNatives[native].class_handle, arg1, arg2};
+    /* The surface callbacks can poll for completion of a guest asset job.
+     * Give workers the execution lock while the main CPU runs translated code.
+     * Main-thread services acquire the lock when they touch host state. */
+    const int parallel = native >= NATIVE_DRAW_FRAME && native <= NATIVE_PUMP_QUEUE;
+    if (parallel) {
+        startup.main_thread.running_unlocked = 1;
+        LeaveCriticalSection(&startup.execution);
+    }
+    call(startup.dispatch, startup.code_lo, cpu, result->entry, args, 2 + extra_args, &result->fault);
+    if (parallel) {
+        EnterCriticalSection(&startup.execution);
+        startup.main_thread.running_unlocked = 0;
+        if (startup.worker_fault) result->fault = 1;
+    }
+    if (result->fault) return 0;
+    result->entry = 0;
+    return 1;
+}
+
 static guest_startup_result startup_run(void **disp, unsigned long long lo, void *cpu,
                                         unsigned long long scratch, startup_call call,
-                                        const wchar_t *storage_root, int launch)
+                                        const wchar_t *storage_root, const wchar_t *packaged_storage_root,
+                                        int launch, int width, int height,
+                                        const guest_startup_video *video)
 {
     guest_startup_result result = {0};
     result.attempted = 1;
@@ -1200,12 +2472,23 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     }
     startup.result = &result;
     startup.storage_root = storage_root;
+    startup.packaged_storage_root = packaged_storage_root;
+    startup.width = width;
+    startup.height = height;
+    startup.video = video;
     startup.dispatch = disp;
     startup.code_lo = lo;
     startup.code_hi = *(const unsigned long long *)((char *)cpu + SNX_CPU_CODE_HI);
     startup.maps_handle = scratch + 0x130;
     startup.null_handle = scratch + 0x140;
+    for (size_t i = 0; i < SNX_GUEST_STUB_COUNT; ++i) {
+        if (kStubSymbols[i] && !strcmp(kStubSymbols[i], "__sF")) {
+            startup.standard_streams = SNX_GUEST_STUB_BASE + 8ull * i;
+            break;
+        }
+    }
     InitializeCriticalSection(&startup.execution);
+    startup.random_state = 1;
     InitializeConditionVariable(&startup.thread_changed);
     EnterCriticalSection(&startup.execution);
     startup.main_thread.id = 1;
@@ -1283,24 +2566,54 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
         ++result.constructors;
     }
 
-    if (launch && !result.entry && !result.fault) {
+    if (launch >= STARTUP_INITIALIZE_GAME && !result.entry && !result.fault) {
         result.launch_step = "Nimble onApplicationLaunch";
         result.entry = SNX_GUEST_NIMBLE_LAUNCH_PC;
         const unsigned long long launch_args[] = {startup.env, 0, 0};
         call(disp, lo, cpu, result.entry, launch_args, 3, &result.fault);
         if (!result.fault) {
             result.launch_step = "Native_GameAppInitialize";
-            result.entry = startup.native_pc[0];
+            result.entry = startup.native_pc[NATIVE_GAME_INITIALIZE];
             const unsigned long long init_args[] = {startup.env, CLASS_GAME_APP,
                 CLASS_SURFACE_VIEW, CLASS_HTTP_PROXY, CLASS_CLOUD, CLASS_PLAY_CONNECT,
                 CLASS_PLAY_ACHIEVEMENTS, CLASS_PLAY_LEADERBOARD, CLASS_NOTIFICATION};
             result.launch_ok = (uint8_t)call(disp, lo, cpu, result.entry, init_args, 9,
                                              &result.fault) != 0 && !result.fault;
             if (result.launch_ok) result.entry = 0;
-            for (size_t n = STARTUP_NATIVE_COUNT; n < GUEST_NATIVE_COUNT; ++n)
-                result.launch_natives_registered += startup.native_pc[n] != 0;
         }
     }
+    if (launch >= STARTUP_BOOT_GAME && result.launch_ok) {
+        if (startup_launch_native(cpu, call, NATIVE_LIFECYCLE_OBSERVER, 0, 0, 0)) {
+            const unsigned long long empty = startup_new_local(cpu, "");
+            result.will_finish_ok = startup_launch_native(cpu, call, NATIVE_WILL_FINISH_LAUNCHING, empty, 0, 1);
+        }
+    }
+    if (launch >= STARTUP_DRAW_GAME && result.will_finish_ok &&
+        startup_launch_native(cpu, call, NATIVE_DID_FINISH_LAUNCHING, 0, 0, 0) &&
+        startup_launch_native(cpu, call, NATIVE_NOTIFY_APP_RUNNING, 1, 0, 1) &&
+        startup_launch_native(cpu, call, NATIVE_WILL_BECOME_FOREGROUND, 0, 0, 0) &&
+        startup_launch_native(cpu, call, NATIVE_NOTIFY_SURFACE_CHANGE, 1, 0, 1) &&
+        startup_launch_native(cpu, call, NATIVE_DID_BECOME_ACTIVE, 0, 0, 0) &&
+        startup_launch_native(cpu, call, NATIVE_SURFACE_CREATED, 0, 0, 0) &&
+        startup_launch_native(cpu, call, NATIVE_SURFACE_CHANGED, width, height, 2)) {
+        if (video && video->progress) video->progress(video->context, "first guest draw", result.obb_bytes_read);
+        while (startup_launch_native(cpu, call, NATIVE_PUMP_QUEUE, 0, 0, 0) &&
+               startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0)) {
+            ++result.frames_drawn;
+            if (!video || !video->present) break;
+            LeaveCriticalSection(&startup.execution);
+            const int next = video->present(video->context, result.frames_drawn);
+            EnterCriticalSection(&startup.execution);
+            if (startup.worker_fault) {
+                result.fault = 1;
+                break;
+            }
+            if (next < 0) result.fault = 4;
+            if (next <= 0) break;
+        }
+    }
+    for (size_t n = STARTUP_NATIVE_COUNT; n < GUEST_NATIVE_COUNT; ++n)
+        result.launch_natives_registered += startup.native_pc[n] != 0;
 
     for (size_t n = 0; n < HOOK_SITES_COUNT; ++n) {
         const unsigned long long replacement =
@@ -1319,6 +2632,14 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             if (startup.sockets[i] != INVALID_SOCKET) closesocket(startup.sockets[i]);
         WSACleanup();
     }
+    for (size_t i = 0; i < sizeof startup.storage_files / sizeof *startup.storage_files; ++i)
+        if (startup.storage_files[i]) CloseHandle(startup.storage_files[i]);
+    for (startup_directory *dir = startup.directories; dir; dir = dir->next)
+        if (dir->search != INVALID_HANDLE_VALUE) FindClose(dir->search);
+#if defined(PVZ2_GUEST_ZLIB) && defined(PVZ2_GUEST_ZSTD)
+    for (startup_zlib_stream *stream = startup.zlib_streams; stream; stream = stream->next)
+        startup_zstd_close(stream);
+#endif
     HeapDestroy(startup.heap);
     memset(&startup, 0, sizeof startup);
     return result;

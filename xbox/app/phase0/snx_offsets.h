@@ -11,6 +11,7 @@
 
 #define SNX_CPU_X 0        /* X0-X30, x[31] is SP */
 #define SNX_CPU_PC 256
+#define SNX_CPU_V 280        /* 32 128-bit vector registers */
 #define SNX_CPU_TPIDR 800      /* guest thread pointer */
 #define SNX_CPU_MEM 848      /* host address of guest address 0 */
 #define SNX_CPU_DISP 856     /* disp[(pc - code_lo) >> 2] */

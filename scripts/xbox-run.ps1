@@ -1,15 +1,4 @@
-# One command for the whole console round trip: deploy the newest package, launch
-# it, and pull the answer back.
-#
-# The Device Portal details this encodes (learned the hard way):
-#   * every mutating call needs the CSRF-Token cookie echoed as X-CSRF-Token,
-#   * app install is POST /api/app/packagemanager/package?package=<file name> with
-#     the package as a multipart file part,
-#   * task manager identifiers are base64 (the docs' "hex64"),
-#   * on this SystemOS build the task manager cannot start apps at all
-#     (0x8D160120 for every app, system ones included), so -Launch reports the
-#     failure and stops; launch from the dashboard instead.
-#
+# Deploy the Xbox package, launch it, and read the live report.
 # SPDX-License-Identifier: MIT
 [CmdletBinding()]
 param(
@@ -28,75 +17,95 @@ if (-not ($Deploy -or $Launch -or $Report)) { $Deploy = $true; $Launch = $true; 
 
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $api = "https://${ConsoleIp}:${Port}/api"
+$appId = "${Pfn}!${Praid}"
 
-function B64([string]$s) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s)) }
-
-function New-Csrf {
-    $hdr = curl.exe -k -s -D - -o NUL --max-time 20 "$api/os/info"
-    $m = $hdr | Select-String -Pattern "^Set-Cookie: CSRF-Token=(.+)$"
-    if (-not $m) { throw "the portal did not return a CSRF token; is the console awake?" }
-    return $m.Matches[0].Groups[1].Value.Trim()
+function Encode-Id([string]$id) {
+    [uri]::EscapeDataString([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($id)))
 }
 
-function Get-State {
-    for ($i = 0; $i -lt 90; $i++) {
-        $body = curl.exe -k -s --max-time 20 "$api/app/packagemanager/state"
-        if ($body -match '"Success"') { return $body }
-        Start-Sleep -Seconds 2
+function Get-InstalledApp {
+    $body = curl.exe -kfSs --connect-timeout 5 --max-time 15 "$api/app/packagemanager/packages"
+    if ($LASTEXITCODE -ne 0) { throw "could not list Device Portal packages" }
+    ($body | ConvertFrom-Json).InstalledPackages |
+        Where-Object PackageRelativeId -eq $appId |
+        Sort-Object { [version]"$($_.Version.Major).$($_.Version.Minor).$($_.Version.Build).$($_.Version.Revision)" } -Descending |
+        Select-Object -First 1
+}
+
+function Get-CsrfToken {
+    $header = curl.exe -kfSs -D - -o NUL --connect-timeout 5 --max-time 15 "$api/os/info"
+    $field = $header | Select-String '^Set-Cookie: CSRF-Token=([^;]+)'
+    if ($LASTEXITCODE -ne 0 -or -not $field) { throw "Device Portal did not return a CSRF token" }
+    $field.Matches[0].Groups[1].Value.Trim()
+}
+
+function Read-TcpReport {
+    $client = [Net.Sockets.TcpClient]::new([Net.Sockets.AddressFamily]::InterNetwork)
+    try {
+        if (-not $client.ConnectAsync($ConsoleIp, 27500).Wait(5000)) { return }
+        $client.ReceiveTimeout = 5000
+        $reader = [IO.StreamReader]::new($client.GetStream())
+        $reader.ReadToEnd()
+    } catch [System.AggregateException], [System.IO.IOException], [Net.Sockets.SocketException] {
+        # The app may still be starting its listener.
+    } finally {
+        $client.Dispose()
     }
-    return "timed out waiting for the install"
 }
 
-if (-not $Package) {
-    $Package = Get-ChildItem (Join-Path $root "out") -Filter "PvZ2Reflourished.Phase0_*" |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -Expand FullName
-    if (-not $Package) { throw "no package in out/; run scripts/build-phase0.ps1 first" }
-}
-$Package = (Resolve-Path $Package).Path
-$token = New-Csrf
+if ($Deploy -or $Launch) { $token = Get-CsrfToken }
 
 if ($Deploy) {
+    if (-not $Package) {
+        $Package = Get-ChildItem (Join-Path $root "out") -Filter "PvZ2Reflourished.Phase0_*.appx" -File |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $Package) { throw "no package in out/; run scripts/build-phase0.ps1 first" }
+    }
+    $Package = (Resolve-Path -LiteralPath $Package).Path
     $name = Split-Path $Package -Leaf
     Write-Host "== deploy $name =="
     Push-Location (Split-Path $Package -Parent)
     try {
-        curl.exe -k -s -S --max-time 600 -H "X-CSRF-Token: $token" -b "CSRF-Token=$token" `
+        curl.exe -ksS --fail-with-body --max-time 600 -H "X-CSRF-Token: $token" -b "CSRF-Token=$token" `
             -F "file=@$name;type=application/octet-stream" `
-            "https://${ConsoleIp}:${Port}/api/app/packagemanager/package?package=$name" | Out-Host
+            "$api/app/packagemanager/package?package=$([uri]::EscapeDataString($name))" | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Device Portal package upload failed" }
     } finally { Pop-Location }
-    Write-Host (Get-State)
+    $state = ""
+    $deployment = $null
+    for ($attempt = 0; $attempt -lt 90; ++$attempt) {
+        $state = curl.exe -ksS --max-time 15 "$api/app/packagemanager/state"
+        $deployment = $state | ConvertFrom-Json -ErrorAction SilentlyContinue
+        if ($deployment.Success -is [bool]) { break }
+        Start-Sleep -Seconds 2
+    }
+    if ($deployment.Success -ne $true) { throw "Device Portal did not confirm installation. Last state: $state" }
+    Write-Host $state
 }
 
 if ($Launch) {
-    Write-Host "== launch (${Pfn}!${Praid}) =="
-    $resp = curl.exe -k -s --max-time 30 -H "X-CSRF-Token: $token" -b "CSRF-Token=$token" -X POST -d "" `
-        "https://${ConsoleIp}:${Port}/api/taskmanager/app?appid=$(B64 $Praid)&package=$(B64 $Pfn)"
-    if ($resp) {
-        Write-Host $resp
-        Write-Warning "The console refused the launch. On this SystemOS build the portal cannot start any app - launch it from the dashboard, then run this script with -Report."
-    }
+    $installed = Get-InstalledApp
+    if (-not $installed) { throw "$appId is not installed on the console" }
+    Write-Host "== launch $($installed.PackageFullName) =="
+    $app = Encode-Id $installed.PackageRelativeId
+    $full = Encode-Id $installed.PackageFullName
+    curl.exe -ksS --fail-with-body --max-time 20 -H "X-CSRF-Token: $token" -b "CSRF-Token=$token" `
+        -X POST -d "" "$api/taskmanager/app?appid=$app&package=$full" | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Device Portal did not launch $appId" }
 }
 
 if ($Report) {
-    Write-Host "== read the answer =="
-    $full = (curl.exe -k -s --max-time 30 "$api/app/packagemanager/packages" | ConvertFrom-Json).InstalledPackages |
-        Where-Object { $_.PackageFullName -like "PvZ2Reflourished.Phase0_*" } |
-        Sort-Object { [version]"$($_.Version.Major).$($_.Version.Minor).$($_.Version.Build).$($_.Version.Revision)" } -Descending |
-        Select-Object -First 1
-    if ($full) { $fullName = $full.PackageFullName } else { $fullName = "PvZ2Reflourished.Phase0_0.1.0.4_x64__1c7sm03v380bp" }
-
+    Write-Host "== read TCP report =="
+    $body = ""
+    for ($attempt = 0; $attempt -lt 10; ++$attempt) {
+        $body = Read-TcpReport
+        if ($body) { break }
+        Start-Sleep -Seconds 1
+    }
+    if (-not $body) { throw "no TCP report from the console on port 27500" }
+    $body | ConvertFrom-Json | Out-Null
     $outDir = Join-Path $root "out\console"
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
-    $found = $false
-    foreach ($file in @("phase0-report.json", "phase0.log")) {
-        $dest = Join-Path $outDir $file
-        curl.exe -k -s --max-time 30 -o $dest `
-            "$api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=$([uri]::EscapeDataString($fullName))&filename=$file&path=LocalState"
-        if ((Test-Path $dest) -and (Get-Item $dest).Length -gt 0) {
-            Write-Host "   $file -> $dest"
-            if ($file -like "*.json") { $found = $true }
-        } else { Write-Host "   $file : not there yet" }
-    }
-    if ($found) { Write-Host ""; Get-Content (Join-Path $outDir "phase0-report.json") -Raw | Out-Host }
-    else { Write-Warning "no report: the app has not run yet. Launch 'PvZ2 Phase 0' on the console." }
+    Set-Content -LiteralPath (Join-Path $outDir "phase0-report.json") -Value $body
+    $body | Out-Host
 }

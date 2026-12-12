@@ -57,12 +57,68 @@ strict hook gate reported `ok: 0` with `first_uninstalled_hook: 0x5a0000b9a944`
 (`libPVZ2 + 0x9de944`). The APK's `libRFLib.so` identifies itself as `1.5.0-BASE`.
 Darwin's `docs/GAME-NOTES.md` records 452 hooks for BASE and 453 for R00 through R02.
 
-**Desktop first-launch probe:** `launch` returns from Nimble's `onApplicationLaunch`
-and enters `Native_GameAppInitialize`. The game registers 14 additional lifecycle
-natives and calls `Util_GetUUIDString`. It stops while resolving
-`AndroidGameApp.DEBUG_PauseInJava(Ljava/lang/String;I)V`. The probe still records
-452 installed hooks and zero AOT dispatch misses. The strict startup gate expects
-all 453 baked slots.
+**Xbox startup (0.12.0.0):** the TCP report recorded 1,087 constructors, four native
+registrations, and 452 hooks. The host used an 8×8 diagnostic swapchain and reported
+an app memory limit of 1,024 MB.
+
+**Desktop first launch (0.13.0.0):** `launch` completes `Native_GameAppInitialize`.
+`lifecycle` completes the activity observer and `Native_applicationWillFinishLaunching`
+with 21 additional native registrations, 452 installed hooks, and zero dispatch misses.
+The strict startup gate continues to report the extra baked slot. The file metadata
+check measured the local OBB at 1,435,484,160 bytes through the guest storage mapping.
+
+**Xbox first launch (0.13.0.0):** the TCP report matches both Windows callbacks and
+the 21 additional registrations, with no startup fault, unsupported service, or
+dispatch miss. The diagnostic swapchain reports 1920×1080 at 59.94 fps. Dev Home's
+Game classification reports a 5,120 MB memory limit.
+
+The Windows storage check opened the OBB, matched a 4 KiB range against a direct file
+read at offset 1,300,000,003, and verified a short read and EOF. The standalone EGL
+check cleared, read back, and presented a D3D11-backed Windows surface.
+
+**Xbox first launch (0.15.0.0):** Device Portal launched the installed app using
+its `PackageRelativeId` and `PackageFullName`. The TCP report confirmed 1,087
+constructors and both first-launch callbacks. This package had no ANGLE DLLs.
+
+The pinned ANGLE revision `a9d273575638975f4f31aff9523c5194f36ecb61` built both
+x64 AppContainer DLLs with Windows SDK 10.0.26100.0. The local GN build selected
+`target_os = "winuwp"`, the D3D11 backend, `use_custom_libcxx = false`, and
+`angle_enable_perfetto = false`. The UWP toolchain used the checkout's `clang-cl`
+and passed the Store CRT and SDK library directories as explicit `/LIBPATH` options
+to `lld-link`. The package also stages the x64 SDK redistributable
+`d3dcompiler_47.dll`, which `libGLESv2.dll` imports.
+
+**Xbox graphics (0.16.0.0):** the signed private package installed and launched
+through Device Portal. ANGLE cleared, read back, and presented a 1920×1080
+CoreWindow surface. The guest entered `Native_onSurfaceCreated`. The report
+showed a 1,024 MB memory limit after the update and zero guest frames.
+
+**Windows expansion loading:** translated asset workers can run while the
+surface callback polls for their results. The desktop AOT probe reads the
+player-supplied OBB and can decode its Zstandard resource frames through the
+guest zlib interface. The resource parser read 12,754,944 bytes with zero AOT
+dispatch misses. With numeric parsing, formatting, and offline sign-in bridged,
+startup reached `JNI.FindClass` for `AndroidHttpTransaction`. The title screen
+and a playable level are still pending.
+
+**Xbox expansion loading (0.16.1.0):** the console read 12,754,944 bytes from the
+packaged OBB and reported zero AOT dispatch misses. The guest stopped in
+`Native_onSurfaceCreated` at `strtoll_l`, with zero game frames drawn. The console
+reported the 1,024 MB App memory budget after installation.
+
+Device Portal installed and launched **Xbox build 0.16.2.0**. The guest read
+12,754,944 expansion bytes, passed `strtoll_l`,
+and reached `atof` during surface creation. ANGLE presented its 1920×1080
+diagnostic frame. The report recorded zero guest frames and zero dispatch misses.
+
+On **Xbox build 0.16.3.0**, the guest passed numeric parsing, offline sign-in
+and HTTP transaction initialization. It started six threads, read 12,976,128
+expansion bytes and faulted in the worker that entered at `0x5a0001a61564`.
+The Windows probe captured an access violation from the same worker during
+`Native_onSurfaceCreated`. The translated instruction at guest PC
+`0x5a0001a02cd0` dereferenced an invalid virtual method table. The Xbox report
+recorded zero guest frames and zero dispatch misses. The host reports audio
+unavailable through OpenSL ES while the console audio backend is pending.
 
 ## What to run
 
@@ -97,14 +153,14 @@ d:\snx\aot-probe\aotprobe.exe probe <probe.dll> <probe.img>
 d:\snx\aot-probe\aotprobe.exe guest <pvz2_native.dll> <pvz2_guest.img>
 d:\snx\aot-probe\aotprobe.exe startup <pvz2_native.dll> <pvz2_guest.img>
 d:\snx\aot-probe\aotprobe.exe launch <pvz2_native.dll> <pvz2_guest.img>
+d:\snx\aot-probe\aotprobe.exe lifecycle <pvz2_native.dll> <pvz2_guest.img>
 
 # package and deploy
 .\scripts\build-phase0.ps1 -Version X.Y.Z.0 -AotDll <image.dll> -AotExecDll <probe.dll> `
     -GuestImage <probe.img> -RealGuestImage <pvz2_guest.img>
-.\scripts\xbox-run.ps1 -Deploy
-# the console cannot be launched through the portal on this build: start it from the dashboard,
-# then read the report
-$c = New-Object Net.Sockets.TcpClient; $c.Connect('xbox', 27500); ...
+.\scripts\xbox-run.ps1 -Deploy -Launch -Report
+# Reconnect for a later report while the app is running.
+.\scripts\xbox-run.ps1 -Report
 ```
 
 The desktop host (which runs the real game on a PC, the instrument the coverage loop needs):
@@ -183,7 +239,7 @@ The desktop host (which runs the real game on a PC, the instrument the coverage 
    with the desktop miss hints applied. The shared startup host now reports measured disk
    capacity with the Bionic layout and maps `/sdcard` to the Xbox `LocalFolder` or the
    desktop probe's working directory. Windows checks covered directories, files, UTF-8
-   paths, and missing paths. A real OBB range read and the Xbox storage check are pending.
+   paths, and missing paths. The Windows range checks and the Xbox 0.16.1.0 expansion read passed.
 
 7. **Then Phase 2** (see the plan): real bodies for the numbered host calls (bionic, JNI,
    EGL, OpenSL — `kStubSymbols` is the work list, `JNI_OnLoad` the first caller), files,
@@ -193,9 +249,9 @@ The desktop host (which runs the real game on a PC, the instrument the coverage 
 
 - **Nothing may generate code at run time.** ASTC/DEX/dynarmic are all out; every hook site
   must be a stub in the image (`codegen` in the report proves it).
-- **The portal cannot launch apps** on this console build (`0x8D160120`, system apps too), and
-  it refuses to read or write a sideloaded app's files ("File access is only allowed for
-  developer packages"). Hence the TCP report on port 27500.
+- **Device Portal launch identifiers** are the installed app's `PackageRelativeId` and
+  `PackageFullName`. A request using only the manifest ID returned `0x8D160120`.
+  Read reports over TCP 27500 because Device Portal rejected file access for sideloaded apps.
 - **Paths.** The checkout lives under a folder with an accent and a space. The runtime's build
   scripts do not quote their paths (build from an ASCII copy), MSYS2 tools need LF (a
   `core.autocrlf=false` clone), and a Windows console program's `fopen` reads ANSI while the
@@ -235,3 +291,7 @@ hooks, the constructor count, and the number of guest workers started and exited
 `first_uninstalled_hook` names the first baked slot without a translated replacement.
 `service` names the first unsupported host call. If translation stops first, use
 `stop_pc` with the coverage loop.
+
+`game_launch` records which lifecycle call was attempted, whether native game
+initialization and the will-finish callback completed, and any service arguments
+recorded at the stop.

@@ -161,6 +161,8 @@ int phase0_render_create(void *core_window, phase0_metrics *m)
     }
 
     DXGI_SWAP_CHAIN_DESC1 desc = {};
+    desc.Width = (UINT)m->width;
+    desc.Height = (UINT)m->height;
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -261,18 +263,21 @@ int phase0_render_create_hwnd(void *hwnd, phase0_metrics *m)
     return 1;
 }
 
-void phase0_render_resize(int w, int h)
+void phase0_render_resize(int w, int h, phase0_metrics *m)
 {
-    if (!g_swapchain) return;
+    if (!g_swapchain || (w == g_width && h == g_height)) return;
     g_rtv.Reset();
     g_d2d_target.Reset();
     HRESULT hr = g_swapchain->ResizeBuffers(0, (UINT)w, (UINT)h, DXGI_FORMAT_UNKNOWN, 0);
     if (FAILED(hr)) {
         phase0_log("dxgi: ResizeBuffers(%d,%d) failed hr=0x%08lx", w, h, (unsigned long)hr);
-        return;
     }
-    make_rtv();
+    if (make_rtv()) {
+        m->width = g_width;
+        m->height = g_height;
+    }
     make_d2d_target();
+    m->d2d_ok = g_d2d_target ? 1 : 0;
 }
 
 void phase0_render_frame(float seconds, const phase0_metrics *m, const char *footer)
@@ -288,7 +293,7 @@ void phase0_render_frame(float seconds, const phase0_metrics *m, const char *foo
 
     char lines[1400];
     snprintf(lines, sizeof lines,
-             "PvZ2 Reflourished - Phase 0 - %ls  (family %ls)\n"
+             "PvZ2 Reflourished - %ls  (family %ls)\n"
              "1 packaged dll : %s  value=%d  build=\"%s\"\n"
              "2 memory       : usage %llu MB / limit %llu MB   ceiling %llu MB%s\n"
              "3 present      : FL 0x%x  %dx%d  d2d %s\n"
@@ -311,7 +316,7 @@ void phase0_render_frame(float seconds, const phase0_metrics *m, const char *foo
 
     g_d2d_target->BeginDraw();
     D2D1_SIZE_F size = g_d2d_target->GetSize();
-    D2D1_RECT_F panel = D2D1::RectF(24.0f, 24.0f, size.width - 24.0f, 24.0f + 230.0f);
+    D2D1_RECT_F panel = D2D1::RectF(24.0f, 24.0f, size.width - 24.0f, 24.0f + 320.0f);
     ComPtr<ID2D1SolidColorBrush> brush;
     if (SUCCEEDED(g_d2d_target->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.55f),
                                                       brush.GetAddressOf())))
@@ -359,6 +364,10 @@ void phase0_render_destroy(void)
     g_d2d.Reset();
     g_rtv.Reset();
     g_swapchain.Reset();
+    if (g_context) {
+        g_context->ClearState();
+        g_context->Flush();
+    }
     g_context.Reset();
     g_device.Reset();
 }

@@ -234,11 +234,12 @@ int phase0_load_probe_dll(phase0_metrics *m)
     return 1;
 }
 
-void phase0_memory_probe(phase0_metrics *m)
+void phase0_memory_probe(phase0_metrics *m, bool measure_ceiling)
 {
     read_memory_numbers(&m->mem_usage, &m->mem_limit);
     phase0_log("memory: AppMemoryUsage=%llu MB  AppMemoryUsageLimit=%llu MB",
                m->mem_usage / (1024 * 1024), m->mem_limit / (1024 * 1024));
+    if (!measure_ceiling) return;
 
     /* Commit and touch until the allocation fails. Real pages, not reservations:
      * a reservation would succeed against a limit it can never back. */
@@ -335,6 +336,19 @@ void phase0_report(const phase0_metrics *m)
 
 void phase0_report_text(const phase0_metrics *m, char *out, size_t cap)
 {
+    const char hex[] = "0123456789abcdef";
+    char detail[6 * sizeof m->boot_detail + 1];
+    char *escaped = detail;
+    for (const unsigned char *p = (const unsigned char *)m->boot_detail; *p; ++p) {
+        if (*p < 32) {
+            *escaped++ = '\\'; *escaped++ = 'u'; *escaped++ = '0'; *escaped++ = '0';
+            *escaped++ = hex[*p >> 4]; *escaped++ = hex[*p & 15];
+        } else {
+            if (*p == '"' || *p == '\\') *escaped++ = '\\';
+            *escaped++ = (char)*p;
+        }
+    }
+    *escaped = 0;
     snprintf(out, cap,
              "{\n"
              "  \"app_version\": \"%s\",\n"
@@ -366,6 +380,11 @@ void phase0_report_text(const phase0_metrics *m, char *out, size_t cap)
              "\"threads_started\": %u, \"threads_exited\": %u, \"worker_entry\": %llu, "
              "\"first_uninstalled_hook\": %llu, "
              "\"fault\": %d, \"unhandled_svc\": %d, \"service\": \"%s\", \"entry\": %llu, \"stop_pc\": %llu, \"ok\": %d},\n"
+             "  \"game_launch\": {\"step\": \"%s\", \"initialized\": %d, \"will_finish\": %d, "
+             "\"additional_natives\": %u, \"frames_drawn\": %u, \"frames_presented\": %u, "
+             "\"obb_bytes_read\": %llu, \"detail\": \"%s\"},\n"
+             "  \"angle\": {\"loaded\": %d, \"step\": \"%s\", \"w\": %d, \"h\": %d, "
+             "\"presented\": %d, \"load_error\": %lu, \"egl_error\": %d},\n"
              "  \"run\": {\"frames\": %u, \"ms\": %u, \"probe_ms\": %u}\n"
              "}\n",
              phase0_utf8(m->app_version), phase0_utf8(m->family),
@@ -398,6 +417,11 @@ void phase0_report_text(const phase0_metrics *m, char *out, size_t cap)
              m->boot_first_uninstalled_hook,
              m->boot_fault, m->boot_unhandled_svc, m->boot_service ? m->boot_service : "",
              m->boot_entry, m->boot_stop_pc, m->boot_ok,
+             m->boot_launch_step ? m->boot_launch_step : "", m->boot_game_initialized,
+             m->boot_will_finish, m->boot_launch_natives, m->boot_frames_drawn, m->boot_frames_presented,
+             m->boot_obb_bytes_read, detail,
+             m->angle_loaded, m->angle_step ? m->angle_step : "", m->angle_width, m->angle_height,
+             m->angle_presented, m->angle_load_error, m->angle_egl_error,
              m->frames, m->run_ms, m->probe_ms);
 }
 

@@ -9,10 +9,12 @@ An in-development port of *Plants vs. Zombies 2: Reflourished* 1.5.0 for Xbox De
 - **Xbox:** the UWP host, packaged translated code, guest memory, host-call dispatch, and a baked-hook self-test have passed on console. [Console bring-up](docs/PHASE0.md) · [AOT testing](docs/PHASE1.md)
 - **Startup on Windows and Xbox (0.10.0.0):** Nimble and the game return JNI 1.6 and 1.4, respectively. The game registers four natives, and 398 baked hook slots resolve to translated replacements before a mod constructor reaches `pthread_create`. [Handoff and measured results](docs/HANDOFF.md)
 - **Startup on Windows and Xbox (0.11.0.0):** all 1,087 constructors complete with a guest worker and zero AOT dispatch misses. The BASE mod installs 452 of the 453 baked hooks. [Handoff and measured results](docs/HANDOFF.md)
+- **First launch on Windows and Xbox (0.13.0.0):** the translated game completes `Native_GameAppInitialize` and `Native_applicationWillFinishLaunching` with 21 additional registered natives and zero AOT dispatch misses. Xbox presents the startup diagnostics at 1920×1080. [Handoff](docs/HANDOFF.md)
+- In **Xbox build 0.16.3.0**, ANGLE presents a 1920×1080 diagnostic frame and the translated guest reads 12,976,128 bytes from the packaged OBB. A guest worker faults during surface creation before the first game frame. [Handoff](docs/HANDOFF.md)
 
 ## Remaining work
 
-1. **Trace first launch.** Follow the first lifecycle calls and track the extra hook in the baked table.
+1. **Continue first launch.** Set up the graphics context and service the surface lifecycle calls. The BASE mod uses 452 hooks.
 2. **Reach the title screen on Xbox.** Wire the game driver to an Xbox-compatible ANGLE build and the CoreWindow surface. Make the player's OBB readable and track translation misses until the guest reaches `Native_onDrawFrame` and renders the title screen.
 3. **Make gameplay usable.** Add controller navigation and gameplay inputs, implement audio and network services, and verify save persistence and suspend/resume through a full level on console.
 4. **Prepare a release.** Validate clean builds and sideloading, document how players supply their game files, and automate the build and packaging checks.
@@ -57,7 +59,7 @@ $zlib = Join-Path $work 'zdeps\zlib-1.3.1'
 .\scripts\build-guest.ps1 -Layout $layout -Msys2Root $msys -WorkRoot $work `
     -Hooks .\deps\reflourished-darwin\data\hooks-1.5.0.json
 .\scripts\build-aot-probe.ps1 -Msys2Root $msys -WorkRoot $work -ZlibSource $zlib
-.\scripts\build-phase0.ps1 -Version 0.11.0.0 -ZlibSource $zlib `
+.\scripts\build-phase0.ps1 -Version 0.15.0.0 -ZlibSource $zlib `
     -AotDll "$guest\pvz2_native.dll" -RealGuestImage "$guest\pvz2_guest.img" `
     -AotExecDll "$probe\snx_probe_image.dll" -GuestImage "$probe\snx_probe.img"
 ```
@@ -67,9 +69,14 @@ $zlib = Join-Path $work 'zdeps\zlib-1.3.1'
 ```powershell
 & "$probe\aotprobe.exe" startup "$guest\pvz2_native.dll" "$guest\pvz2_guest.img"
 & "$probe\aotprobe.exe" launch "$guest\pvz2_native.dll" "$guest\pvz2_guest.img"
+& "$probe\aotprobe.exe" lifecycle "$guest\pvz2_native.dll" "$guest\pvz2_guest.img"
 ```
 
-`launch` continues into Nimble's launch callback and attempts `Native_GameAppInitialize`. It reports the first unsupported Android service or untranslated address.
+`launch` checks Nimble's launch callback and `Native_GameAppInitialize`. `lifecycle` also invokes the activity lifecycle observer and `Native_applicationWillFinishLaunching`. Both report the first unsupported Android service or untranslated address. The probe's working directory serves as guest `/sdcard`.
+
+The Windows probe's `draw` mode continues through the foreground and surface callbacks using a D3D11-backed EGL pbuffer. Put the desktop ANGLE DLLs on `PATH` and run `draw` from the directory that contains `Android\obb\com.ea.game.pvz2_rfl\main.675.com.ea.game.pvz2_rfl.obb`.
+
+For Xbox rendering, pass `-AngleDir` to `build-phase0.ps1` with the x64 UWP builds of `libEGL.dll` and `libGLESv2.dll`. For a private development package, `-Obb` takes your local expansion file so the guest can read it from the installed package. Keep that package private. The `angle` report records the diagnostic clear and present. `game_launch` counts guest draw callbacks and their successful presents.
 
 ### Install and read the Xbox report
 
@@ -77,11 +84,11 @@ Install the development certificate if your Xbox does not already trust it. Set 
 
 ```powershell
 $console = '<Xbox IPv4 address>'
-.\scripts\xbox-run.ps1 -ConsoleIp $console -Deploy `
-    -Package .\out\PvZ2Reflourished.Phase0_0.11.0.0_x64.appx
+.\scripts\xbox-run.ps1 -ConsoleIp $console -Deploy -Launch -Report `
+    -Package .\out\PvZ2Reflourished.Phase0_0.15.0.0_x64.appx
 ```
 
-Launch **PvZ2 Phase 0** from Dev Home. The tested Device Portal build refused remote launch and file access for sideloaded apps. While the app is open, read its JSON report over TCP port 27500. An early report may precede the startup check. Reconnect after the probes finish and inspect `guest_image` and `game_startup`.
+The script uses the installed package's app identifier and full package name to launch it. It reads the JSON report over TCP port 27500. You can also launch **PvZ2 Reflourished** from Dev Home. An early report may precede the startup check. Run `xbox-run.ps1 -Report` again and inspect `guest_image`, `game_startup`, and `game_launch`.
 
 ```powershell
 $client = [System.Net.Sockets.TcpClient]::new($console, 27500)

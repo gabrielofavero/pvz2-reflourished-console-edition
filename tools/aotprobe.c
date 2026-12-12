@@ -37,6 +37,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <ctype.h>
+#include <errno.h>
 #include <locale.h>
 #include <time.h>
 #ifdef PVZ2_GUEST_ZLIB
@@ -96,17 +97,7 @@ typedef struct {
     long long (*slot[16])(void);
 } rt_table;
 
-/* A call into translated code, in a function with nothing that needs unwinding: a fault
- * has to be caught and reported, not take the tool with it. */
-static int call_guest(void *fn, void *cpu, unsigned long long pc)
-{
-    __try {
-        ((void (*)(void *, unsigned long long))fn)(cpu, pc);
-        return 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 1;
-    }
-}
+#include "../xbox/app/phase0/guest_call.h"
 
 /* The guest stack pointer translated code sees. Zero for anything that does not use one;
  * the real guest's runner sets it to the scratch area past its image. */
@@ -441,6 +432,16 @@ typedef struct {
 static guest_answers *g_guest;
 
 #include "../xbox/app/phase0/guest_startup.h"
+#include "../xbox/app/phase0/angle_surface.h"
+
+static void desktop_draw_progress(void *context, const char *step, unsigned long long obb_bytes_read)
+{
+    (void)context;
+    printf("guest lifecycle: %s", step);
+    if (obb_bytes_read) printf(" (OBB bytes read: %llu)", obb_bytes_read);
+    putchar('\n');
+    fflush(stdout);
+}
 
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
 static int call_startup_entry(void **disp, unsigned long long lo, void *cpu,
@@ -731,11 +732,30 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
     if (!check_startup || !a->ok) return a->ok;
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
     guest_answers stops = {0};
+    HMODULE egl = NULL, gles = NULL;
+    angle_surface surface = {0};
+    guest_startup_video video = {0};
+    if (check_startup == 4) {
+        egl = LoadLibraryW(L"libEGL.dll");
+        gles = LoadLibraryW(L"libGLESv2.dll");
+        if (!egl || !gles || !angle_surface_open(&surface, egl, NULL, 1280, 720)) {
+            fprintf(stderr, "aotprobe: ANGLE setup failed at %s (Win32 %lu, EGL 0x%x)\n",
+                    surface.step ? surface.step : "load EGL and GLES DLLs", GetLastError(), surface.error);
+            if (gles) FreeLibrary(gles);
+            if (egl) FreeLibrary(egl);
+            return 0;
+        }
+        video.gles = gles;
+        video.progress = desktop_draw_progress;
+    }
     g_guest = &stops;
-    const int launch = check_startup == 2;
     const guest_startup_result result = startup_run(disp, lo, cpu, scratch,
-                                                    call_startup_entry, L".", launch);
+                                                    call_startup_entry, L".", NULL, check_startup - 1, 1280, 720,
+                                                    gles ? &video : NULL);
     g_guest = NULL;
+    angle_surface_close(&surface);
+    if (gles) FreeLibrary(gles);
+    if (egl) FreeLibrary(egl);
     printf("Nimble JNI version: 0x%x\n", result.nimble_jni_version);
     printf("guest threads: started=%u exited=%u worker stop entry=0x%llx\n",
            result.threads_started, result.threads_exited, result.worker_entry);
@@ -747,11 +767,16 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
     if (result.first_uninstalled_hook)
         printf("first uninstalled baked hook: 0x%llx\n", result.first_uninstalled_hook);
     if (result.launch_step)
-        printf("first launch: %s (%s), additional natives registered=%u\n", result.launch_step,
-               result.launch_ok ? "passed" : "stopped", result.launch_natives_registered);
+        printf("first launch: step=%s initialized=%d will_finish=%d additional_natives=%u\n",
+               result.launch_step, result.launch_ok, result.will_finish_ok, result.launch_natives_registered);
+    if (check_startup == 4) printf("guest draw callbacks completed: %u, OBB bytes read: %llu\n",
+                                  result.frames_drawn, (unsigned long long)result.obb_bytes_read);
     printf("startup stops: miss=0x%llx undef=0x%llx brk=0x%llx\n",
            stops.miss_pc, stops.undef_pc, stops.brk_pc);
-    return (launch ? result.launch_ok : result.ok) && !stops.hook_miss;
+    if (stops.hook_miss || result.fault) return 0;
+    if (check_startup == 4) return result.frames_drawn != 0;
+    if (check_startup == 3) return result.will_finish_ok;
+    return check_startup == 2 ? result.launch_ok : result.ok;
 #else
     fprintf(stderr, "aotprobe: rebuild the guest to generate its startup entries\n");
     return 0;
@@ -781,6 +806,8 @@ static int mode_guest(const char *dll_path, const char *img_path, int check_star
     printf("%s\n", a.ok ? "GUEST PASS" : "GUEST FAIL");
     if (check_startup == 1) printf("%s\n", ok ? "STARTUP PASS" : "STARTUP INCOMPLETE");
     if (check_startup == 2) printf("%s\n", ok ? "LAUNCH PASS" : "LAUNCH INCOMPLETE");
+    if (check_startup == 3) printf("%s\n", ok ? "LIFECYCLE PASS" : "LIFECYCLE INCOMPLETE");
+    if (check_startup == 4) printf("%s\n", ok ? "DRAW PASS" : "DRAW INCOMPLETE");
     return ok ? 0 : 1;
 #else
     (void)dll_path;
@@ -797,8 +824,10 @@ int main(int argc, char **argv)
     if (argc == 4 && !strcmp(argv[1], "guest")) return mode_guest(argv[2], argv[3], 0);
     if (argc == 4 && !strcmp(argv[1], "startup")) return mode_guest(argv[2], argv[3], 1);
     if (argc == 4 && !strcmp(argv[1], "launch")) return mode_guest(argv[2], argv[3], 2);
+    if (argc == 4 && !strcmp(argv[1], "lifecycle")) return mode_guest(argv[2], argv[3], 3);
+    if (argc == 4 && !strcmp(argv[1], "draw")) return mode_guest(argv[2], argv[3], 4);
     fprintf(stderr,
             "usage: aotprobe probe <probe.dll> <probe.img>\n"
-            "       aotprobe guest|startup|launch <pvz2_native.dll> <pvz2_guest.img>\n");
+            "       aotprobe guest|startup|launch|lifecycle|draw <pvz2_native.dll> <pvz2_guest.img>\n");
     return 2;
 }

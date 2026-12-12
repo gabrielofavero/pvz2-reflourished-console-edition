@@ -1,9 +1,8 @@
 /* Guest pthreads for the startup probe. Included by guest_startup.h.
  * SPDX-License-Identifier: MIT */
 
-/* One translated thread runs at a time. A wait drops the execution lock so
- * another guest thread can change the condition it is waiting for. This also
- * keeps the existing startup services and the first-stop report serialized. */
+/* Guest host services use the execution lock. A wait drops it so another
+ * guest thread can change the condition it is waiting for. */
 static unsigned startup_wait_until(void *cpu, CONDITION_VARIABLE *changed, DWORD timeout)
 {
     const int main_thread = startup_current_thread(cpu) == &startup.main_thread;
@@ -26,7 +25,7 @@ static void startup_wait(void *cpu, CONDITION_VARIABLE *changed)
     startup_wait_until(cpu, changed, INFINITE);
 }
 
-static unsigned startup_mutex_lock(void *cpu, uint32_t *mutex)
+static unsigned startup_mutex_lock(void *cpu, uint32_t *mutex, int nonblocking)
 {
     const unsigned owner = startup_current_thread(cpu)->id;
     while (mutex[1]) {
@@ -36,8 +35,9 @@ static unsigned startup_mutex_lock(void *cpu, uint32_t *mutex)
                 ++mutex[1];
                 return 0;
             }
-            if (type == 2) return 35; /* EDEADLK */
+            if (type == 2 && !nonblocking) return 35; /* EDEADLK */
         }
+        if (nonblocking) return 16; /* EBUSY */
         startup_wait(cpu, &startup.thread_changed);
     }
     mutex[1] = 1;
@@ -61,10 +61,24 @@ static int startup_condition_svc(void *cpu, const char *name, unsigned long long
     const int wait = timed || !strcmp(name, "pthread_cond_wait");
     const int signal = !strcmp(name, "pthread_cond_signal");
     const int broadcast = !strcmp(name, "pthread_cond_broadcast");
-    if (!wait && !signal && !broadcast) return 0;
+    const int destroy = !strcmp(name, "pthread_cond_destroy");
+    if (!wait && !signal && !broadcast && !destroy) return 0;
 
-    startup_condition *condition = startup.conditions;
-    while (condition && condition->address != x[0]) condition = condition->next;
+    startup_condition **link = &startup.conditions;
+    while (*link && (*link)->address != x[0]) link = &(*link)->next;
+    startup_condition *condition = *link;
+    if (destroy) {
+        if (condition && condition->waiters) {
+            x[0] = 16; /* EBUSY */
+            return 1;
+        }
+        if (condition) {
+            *link = condition->next;
+            HeapFree(startup.heap, 0, condition);
+        }
+        x[0] = 0;
+        return 1;
+    }
     if (wait) {
         DWORD timeout = INFINITE;
         if (timed) {
@@ -88,7 +102,7 @@ static int startup_condition_svc(void *cpu, const char *name, unsigned long long
             return 1;
         }
         if (!condition) {
-            condition = (startup_condition *)HeapAlloc(startup.heap, 0, sizeof *condition);
+            condition = (startup_condition *)HeapAlloc(startup.heap, HEAP_ZERO_MEMORY, sizeof *condition);
             if (!condition) {
                 x[0] = 12; /* ENOMEM */
                 return 1;
@@ -98,9 +112,11 @@ static int startup_condition_svc(void *cpu, const char *name, unsigned long long
             condition->next = startup.conditions;
             startup.conditions = condition;
         }
+        ++condition->waiters;
         startup_mutex_unlock(cpu, mutex);
         const unsigned status = startup_wait_until(cpu, &condition->changed, timeout);
-        const unsigned locked = startup_mutex_lock(cpu, mutex);
+        --condition->waiters;
+        const unsigned locked = startup_mutex_lock(cpu, mutex, 0);
         x[0] = locked ? locked : status;
         return 1;
     }
@@ -119,19 +135,26 @@ static void startup_wake_workers(void)
         WakeAllConditionVariable(&condition->changed);
 }
 
+static int startup_guest_callback(void *cpu, unsigned long long entry,
+                                  const unsigned long long *args, unsigned count)
+{
+    __declspec(align(16)) unsigned char callback_cpu[SNX_CPU_SIZE];
+    memcpy(callback_cpu, cpu, sizeof callback_cpu);
+    unsigned long long *x = cpu_x(callback_cpu);
+    for (unsigned i = 0; i < count; ++i) x[i] = args[i];
+    x[30] = 0xDEADBEEF0ull;
+    cpu_u64(callback_cpu, SNX_CPU_PC, entry);
+    return call_guest(startup.dispatch[(entry - startup.code_lo) >> 2], callback_cpu, entry);
+}
+
 static int startup_once(void *cpu, unsigned long long *x)
 {
     if (!x[0] || !startup_has_code(x[1])) return 0;
     uint32_t *state = (uint32_t *)startup_host_ptr(cpu, x[0]);
     while (*state == 1) startup_wait(cpu, &startup.thread_changed);
     if (*state == 0) {
-        const unsigned long long entry = x[1];
-        __declspec(align(16)) unsigned char callback_cpu[SNX_CPU_SIZE];
-        memcpy(callback_cpu, cpu, sizeof callback_cpu);
-        cpu_x(callback_cpu)[30] = 0xDEADBEEF0ull;
-        cpu_u64(callback_cpu, SNX_CPU_PC, entry);
         *state = 1;
-        const int fault = call_guest(startup.dispatch[(entry - startup.code_lo) >> 2], callback_cpu, entry);
+        const int fault = startup_guest_callback(cpu, x[1], NULL, 0);
         *state = fault ? 0 : 2;
         WakeAllConditionVariable(&startup.thread_changed);
         if (fault) startup_stop();
@@ -294,12 +317,34 @@ static DWORD WINAPI startup_worker(void *argument)
         x[31] = thread->stack_top;
         cpu_u64(thread->cpu, SNX_CPU_PC, thread->entry);
         void *fn = startup.dispatch[(thread->entry - startup.code_lo) >> 2];
+        /* Asset workers can queue work on other workers while the surface loads.
+         * The host services still serialize their own state. */
+        if (startup.video) {
+            thread->running_unlocked = 1;
+            LeaveCriticalSection(&startup.execution);
+        }
         const int fault = call_guest(fn, thread->cpu, thread->entry);
+        if (thread->running_unlocked) {
+            EnterCriticalSection(&startup.execution);
+            thread->running_unlocked = 0;
+        }
         const int normal_exit = !fault || thread->exiting;
         if (!fault) thread->exit_value = x[0];
         if (normal_exit && startup_thread_destructors(thread)) {
             ++startup.result->threads_exited;
         } else if (!startup.stopping && !startup.worker_fault) {
+            if (fault && !startup.result->detail[0] && last_guest_call_fault.code != STARTUP_EXCEPTION) {
+                const unsigned long long guest_pc = *(const uint64_t *)((const char *)thread->cpu + SNX_CPU_PC);
+                const unsigned long long access = last_guest_call_fault.access ?
+                    startup_guest_ptr(thread->cpu, (const void *)last_guest_call_fault.access) : 0;
+                MEMORY_BASIC_INFORMATION region;
+                const uintptr_t fault_pc = last_guest_call_fault.address;
+                const uintptr_t base = VirtualQuery((const void *)fault_pc, &region, sizeof region) ?
+                    (uintptr_t)region.AllocationBase : 0;
+                snprintf(startup.result->detail, sizeof startup.result->detail,
+                         "worker exception 0x%08lx, host RVA 0x%llx, guest PC 0x%llx LR 0x%llx, access 0x%llx",
+                         last_guest_call_fault.code, (unsigned long long)(fault_pc - base), guest_pc, x[30], access);
+            }
             startup.worker_fault = 1;
             startup.result->worker_entry = thread->entry;
         }

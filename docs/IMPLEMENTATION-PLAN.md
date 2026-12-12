@@ -16,12 +16,16 @@ Xbox Series is the measured target. Validate Xbox One separately before listing 
 | 0.9.0.0 on Xbox | The guest and baked-hook probes passed. Startup matched the Windows result and stopped at `JNI.FindClass`. [Handoff](HANDOFF.md) |
 | 0.10.0.0 on Windows and Xbox | Nimble returned JNI 1.6 and the game returned JNI 1.4. Both hosts verified four registrations and 398 of 453 baked hook slots before the mod reached `pthread_create` after 1,070 constructors. [Handoff](HANDOFF.md) |
 | 0.11.0.0 on Windows and Xbox | A guest worker started and all 1,087 constructors completed with zero dispatch misses. The strict hook check recorded 452 of 453 hooks installed. [Handoff](HANDOFF.md) |
+| 0.13.0.0 on Windows and Xbox | The AOT guest completed game initialization and the will-finish-launching callback, with 21 additional native registrations and zero dispatch misses. Xbox presented diagnostics at 1920×1080. [Handoff](HANDOFF.md) |
+| 0.16.1.0 on Xbox | The app presented a 1920×1080 ANGLE diagnostic frame and the translated guest read 12,754,944 bytes from the packaged OBB. It stopped during surface creation at `strtoll_l`, with zero dispatch misses. [Handoff](HANDOFF.md) |
+| 0.16.2.0 on Xbox | Surface creation passed the `strtoll_l` call and reached `atof`. ANGLE presentation and the expansion read matched 0.16.1.0. [Handoff](HANDOFF.md) |
+| 0.16.3.0 on Xbox | The guest started six threads and read 12,976,128 bytes from the packaged OBB. The same worker faults on Windows and Xbox during surface creation, before `Native_onDrawFrame`. [Handoff](HANDOFF.md) |
 
 ### Xbox constraints that affect the design
 
 - Package the host for `Windows.Xbox` and load the translated DLL with `LoadPackagedLibrary` inside AppContainer. The tested Xbox rejected runtime executable memory, so translate the game and bake its hooks before packaging. [Phase 0 results](PHASE0.md) · [Phase 1 results](PHASE1.md)
 - Set **App type → Game** in Dev Home. The measured memory limit was 5,120 MB in that configuration. An app classified as **App** has a 1,024 MB budget. Measure the working set again with real textures, OBB reads, and the game heap. [Phase 0 results](PHASE0.md)
-- Launch from Dev Home and read the JSON over TCP 27500. The tested Device Portal accepted installation and rejected remote launch and sideloaded app file access. [Build and reporting commands](../README.md#install-and-read-the-xbox-report)
+- Device Portal can install and launch the game using the identifiers from its installed app list. Read the JSON over TCP 27500. Dev Home can also launch the game. [Build and reporting commands](../README.md#install-and-read-the-xbox-report)
 
 ## Build and runtime architecture
 
@@ -47,8 +51,8 @@ The pinned Reflourished-Darwin checkout supplies the driver, Java contract, star
 |---|---|---|
 | 0. UWP bring-up | Passed | Packaged DLL executes and memory, presentation, and pad probes report on Xbox. |
 | 1. Translated guest and hooks | Passed for the diagnostic path | The console maps the guest assets, dispatches host calls, and passes the hook self-test. |
-| 2A. Complete native startup | In progress | `JNI_OnLoad` returns its JNI version, required natives register, and `libRFLib` initializes with its expected hooks. Record the result on Windows and Xbox. |
-| 2B. First game frame and title screen | Pending | The guest calls `Native_onDrawFrame`, Xbox presents a frame from the game, and it reaches the title screen with a player-supplied OBB. |
+| 2A. Complete native startup | Verified for BASE | `JNI_OnLoad` returns its JNI version, required natives register, and `libRFLib` initializes with its expected 452 hooks on Windows and Xbox. |
+| 2B. First game frame and title screen | In progress | The guest calls `Native_onDrawFrame`, Xbox presents a frame from the game, and it reaches the title screen with a player-supplied OBB. |
 | 3. Playable level and lifecycle | Pending | Complete a full level with a controller, hear game audio, and verify saves survive suspend/resume and a relaunch. |
 | 4. Sideloadable release | Pending | A clean checkout can build a signed package, and another tester can install it, provide the game files, and complete the smoke test. |
 
@@ -56,12 +60,12 @@ The pinned Reflourished-Darwin checkout supplies the driver, Java contract, star
 
 1. The startup probe now follows Reflourished-Darwin's JNI load order and verifies the three classes and four native signatures used by the game. It also services Nimble's class loader calls.
 2. The startup probe runs guest pthreads with a separate CPU, stack, and thread-local state and waits for them to stop before releasing the shared image. With zlib linked, the full constructor sequence completes on Windows and Xbox.
-3. Trace the remaining baked hook at `0x5a0000b9a944` as the driver takes the guest through first launch. The APK contains the BASE mod, and the pinned Darwin notes record one additional hook in revisions R00 through R02.
+3. The APK contains the BASE mod, and the pinned Darwin notes record one additional hook in revisions R00 through R02. The strict startup gate still reports the unused baked slot at `0x5a0000b9a944`.
 
 ### 2B. Render the first frame and title screen
 
 - Bring up an x64 UWP build of ANGLE from the revision pinned by Reflourished-Darwin. A packaged EGL clear-and-present probe can run while JNI work continues. Wait for usable CoreWindow dimensions before creating the game surface, then verify a resize on the console.
-- The guest `statfs` service maps `/sdcard` to the app's `LocalFolder` on Xbox and the probe's working directory on Windows. Use that mapping to open and read ranges from a locally supplied OBB so download and recovery work can follow once rendering is verified.
+- Guest filesystem calls map `/sdcard` to the app's `LocalFolder` on Xbox and the probe's working directory on Windows. Windows checks cover OBB metadata, a 4 KiB range read, and EOF. Verify the same path on Xbox before wiring the game asset request to it.
 - Connect the upstream driver to the guest JNI/native entry points and the UWP display. Verify a real draw and present, then the title screen. Include any audio or networking calls that block this path, and leave in-game service behavior to milestone 3.
 - Use the desktop runtime's miss recorder and `close-loop.ps1` to feed additional PCs to `build-guest.ps1 -Hints`. The translator already seeds from `.eh_frame_hdr`, symbols, and relocated constructors. Repeat against the console path until the title-screen smoke test reports zero dispatch misses. [Coverage loop](HANDOFF.md#what-to-run)
 
@@ -82,7 +86,7 @@ The pinned Reflourished-Darwin checkout supplies the driver, Java contract, star
 | Area | Test or decision |
 |---|---|
 | Guest artifacts | Build the DLL and image together. Run the `probe`, `guest`, and `startup` modes of `aotprobe` and record the first unsupported call until startup passes. |
-| Console evidence | Verify the installed package version, launch it manually, and capture `guest_image` and `game_startup` over TCP. Confirm the displayed title screen separately from the draw callback. |
+| Console evidence | Verify the installed package version and capture `guest_image`, `game_startup`, and `game_launch` over TCP after launch. Confirm the displayed title screen separately from the draw callback. |
 | Rendering and input | Validate ANGLE imports, surface recreation, and a representative shader-heavy level on the actual Xbox. Measure input and frame times with the game running. |
 | Storage and memory | Check where the user can place the OBB, test interrupted setup and saved progress, and record peak memory in the title-screen and full-level tests. |
 | Console compatibility | A Series result establishes the Series baseline. Run the packaged renderer and full gameplay smoke test on Xbox One before advertising support there. |

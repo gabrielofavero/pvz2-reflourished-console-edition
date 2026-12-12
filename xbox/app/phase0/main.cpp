@@ -87,6 +87,23 @@ void pump(ICoreDispatcher *dispatcher)
     if (dispatcher) dispatcher->ProcessEvents(CoreProcessEventsOption_ProcessAllIfPresent);
 }
 
+bool window_size(ICoreWindow *window, int *width, int *height)
+{
+    ABI::Windows::Foundation::Rect bounds = {};
+    if (!window || FAILED(window->get_Bounds(&bounds)) || bounds.Width < 64 || bounds.Height < 64)
+        return false;
+    *width = (int)bounds.Width;
+    *height = (int)bounds.Height;
+    return true;
+}
+
+void sync_render_size(ICoreWindow *window, phase0_metrics *m)
+{
+    int width, height;
+    if (window_size(window, &width, &height))
+        phase0_render_resize(width, height, m);
+}
+
 struct frame_stats {
     double fps;
     double p50_ms;
@@ -113,17 +130,8 @@ frame_stats measure(ICoreWindow *window, ICoreDispatcher *dispatcher, phase0_met
     unsigned long long last = start;
 
     for (int i = 0; i < frames; i++) {
-        ABI::Windows::Foundation::Rect bounds = {};
-        if (SUCCEEDED(window->get_Bounds(&bounds))) {
-            static float last_w = 0.0f, last_h = 0.0f;
-            if (bounds.Width != last_w || bounds.Height != last_h) {
-                last_w = bounds.Width;
-                last_h = bounds.Height;
-                phase0_render_resize(0, 0);   /* 0,0 = the window's own size */
-            }
-        }
-
         pump(dispatcher);
+        sync_render_size(window, m);
         phase0_render_frame(g_seconds, m, "measuring...");
         if (phase0_render_present(vsync) < 0) break;
 
@@ -198,7 +206,11 @@ public:
         }
 
         /* Gate 3 needs a device; when there is none the other gates still run. */
-        if (m.has_d3d11 && m.has_dxgi) {
+        if (window_ && m.has_d3d11 && m.has_dxgi) {
+            pump(dispatcher.Get());
+            m.width = 1280;
+            m.height = 720;
+            window_size(window_.Get(), &m.width, &m.height);
             phase0_render_create(window_.Get(), &m);
         } else {
             phase0_log("present: skipped, d3d11/dxgi not available on this system");
@@ -221,9 +233,7 @@ public:
         m.run_ms = (unsigned int)(phase0_now_us() / 1000);   /* UWP: adjusted below */
         phase0_report(&m);
 
-        /* Gate 2 last: it takes everything the budget allows, then gives it back. */
-        phase0_memory_probe(&m);
-        m.probe_ms = (unsigned int)(phase0_now_us() / 1000);
+        phase0_memory_probe(&m, false);
         phase0_report(&m);
         phase0_log("== phase0 complete: %s ==", m.dll_called ? "GATE PASS" : "GATE FAIL");
 
@@ -248,24 +258,36 @@ public:
 
         /* The real guest: its four libraries' memory, the translated image, and the host's
          * side of the calls they make. Largest first, since it is the one that needs room. */
-        phase0_guest_image_probe(&m);
+        phase0_render_frame(g_seconds, &m, "Checking translated game startup...");
+        phase0_render_present(1);
+        if (window_) {
+            phase0_angle_run(window_.Get(), &m, [](void *context) -> int {
+                pump(static_cast<ICoreDispatcher *>(context));
+                return !g_closed;
+            }, dispatcher.Get());
+        } else {
+            phase0_guest_image_probe(&m, nullptr, nullptr, nullptr, nullptr);
+        }
+        if (!m.gi_loaded) phase0_memory_probe(&m, true);
+        m.probe_ms = (unsigned int)(phase0_now_us() / 1000);
         phase0_report(&m);
         phase0_log("== guest image probe complete ==");
 
         /* Stay up: the screenshot is the human-readable copy of the report. */
         while (!g_closed) {
-            ABI::Windows::Foundation::Rect bounds = {};
-            if (window_ && SUCCEEDED(window_->get_Bounds(&bounds))) {
-                static float last_w = 0.0f, last_h = 0.0f;
-                if (bounds.Width != last_w || bounds.Height != last_h) {
-                    last_w = bounds.Width;
-                    last_h = bounds.Height;
-                    phase0_render_resize(0, 0);
-                }
-            }
             pump(dispatcher.Get());
-            phase0_render_frame(g_seconds, &m,
-                                "PHASE 0 COMPLETE - copy LocalState\\phase0-report.json off the console");
+            sync_render_size(window_.Get(), &m);
+            char status[512];
+            if (m.boot_launch_step) {
+                snprintf(status, sizeof status, "%s\n%s%s%s",
+                         m.boot_game_initialized ? "Native game initialization complete" : "Native game initialization stopped",
+                         m.boot_fault ? m.boot_launch_step : "Launch callback complete",
+                         m.boot_detail[0] ? "\n" : "", m.boot_detail);
+            } else {
+                snprintf(status, sizeof status, "%s", m.boot_attempted ?
+                         "Native startup stopped before game initialization" : "Host diagnostics complete");
+            }
+            phase0_render_frame(g_seconds, &m, status);
             if (phase0_render_present(1) < 0) break;
             g_seconds += 1.0f / 60.0f;
 

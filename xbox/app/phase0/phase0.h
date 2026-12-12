@@ -167,6 +167,15 @@ typedef struct phase0_metrics {
     unsigned boot_constructors;
     unsigned boot_natives_registered, boot_hooks_installed, boot_hooks_baked;
     unsigned boot_threads_started, boot_threads_exited;
+    const char *boot_launch_step;
+    unsigned boot_launch_natives;
+    int boot_game_initialized, boot_will_finish;
+    unsigned boot_frames_drawn, boot_frames_presented;
+    unsigned long long boot_obb_bytes_read;
+    char boot_detail[128];
+    const char *angle_step;
+    DWORD angle_load_error;
+    int angle_loaded, angle_presented, angle_width, angle_height, angle_egl_error;
     int boot_ok;
     unsigned long long boot_entry, boot_stop_pc, boot_worker_entry, boot_first_uninstalled_hook;
 } phase0_metrics;
@@ -190,7 +199,7 @@ void phase0_net_publish(const char* text, size_t len);
 
 /* ---- probes ------------------------------------------------------------- */
 int  phase0_load_probe_dll(phase0_metrics* m);          /* gate 1 */
-void phase0_memory_probe(phase0_metrics* m);            /* gate 2 */
+void phase0_memory_probe(phase0_metrics* m, bool measure_ceiling); /* gate 2 */
 int  phase0_pad_poll(phase0_pad* out);                  /* gate 4; 1 when a pad was read */
 void phase0_identity(phase0_metrics* m);                /* package version and family */
 /* Which graphics modules this SystemOS has. Every one of them is delay-loaded,
@@ -203,12 +212,14 @@ void phase0_guest_probe(phase0_metrics* m);
 void phase0_aot_probe(phase0_metrics* m);
 void phase0_exec_probe(phase0_metrics* m);
 /* The real guest: its translated image, its memory image, and calls through host stubs. */
-void phase0_guest_image_probe(phase0_metrics* m);
+void phase0_guest_image_probe(phase0_metrics* m, HMODULE gles, void* context,
+                              int (*present)(void*, unsigned), void (*progress)(void*, const char*, unsigned long long));
 
 /* ---- rendering ---------------------------------------------------------- */
 int  phase0_render_create(void* core_window, phase0_metrics* m);  /* IDXGI core window */
 int  phase0_render_create_hwnd(void* hwnd, phase0_metrics* m);    /* full-trust window */
-void phase0_render_resize(int w, int h);
+void phase0_render_resize(int w, int h, phase0_metrics* m);
+void phase0_angle_run(void* core_window, phase0_metrics* m, int (*pump_window)(void*), void* window_context);
 void phase0_render_frame(float seconds, const phase0_metrics* m, const char* footer);
 int  phase0_render_present(int vsync);
 void phase0_render_destroy(void);

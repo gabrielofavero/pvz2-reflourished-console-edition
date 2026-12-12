@@ -1,4 +1,4 @@
-# Builds the Phase 0 package: two binaries, the manifest, the tiles, an MSIX, and
+# Builds the Xbox package: binaries, manifest, cover tiles, APPX, and
 # (unless -NoSign) a self-signed dev certificate for it.
 #
 # No MSBuild and no UWP workload: cl/link drive the build, MakeAppx packs it. That
@@ -24,6 +24,10 @@ param(
     [string]$RealGuestImage = "",
     # Optional source directory from Darwin's fetch-zlib.sh, e.g. zdeps\zlib-1.3.1.
     [string]$ZlibSource = "",
+    # Optional x64 UWP ANGLE build for the EGL/CoreWindow presentation probe.
+    [string]$AngleDir = "",
+    # Optional player-supplied expansion file for a private development package.
+    [string]$Obb = "",
     [switch]$NoSign,
     [switch]$Timestamp
 )
@@ -66,28 +70,45 @@ New-Item -ItemType Directory -Path (Join-Path $stage "Assets") | Out-Null
 
 $exeName = "PvZ2Reflourished.Phase0.exe"
 
-# Tiles: drawn here so the repo carries no binary art.
-Write-Host "   generating tile images"
+# Size the supplied square and wide covers for the shell.
+Write-Host "   generating cover tiles"
 Add-Type -AssemblyName System.Drawing
-function New-Tile([string]$path, [int]$w, [int]$h, [string]$label) {
-    $bmp = New-Object System.Drawing.Bitmap $w, $h
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.Clear([System.Drawing.Color]::FromArgb(11, 20, 11))
-    $font = New-Object System.Drawing.Font "Segoe UI", ([math]::Max(10, [int]($h * 0.16))), ([System.Drawing.FontStyle]::Bold)
-    $brush = [System.Drawing.Brushes]::White
-    $sf = New-Object System.Drawing.StringFormat
-    $sf.Alignment = [System.Drawing.StringAlignment]::Center
-    $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-    $rect = New-Object System.Drawing.RectangleF 0, 0, $w, $h
-    $g.DrawString($label, $font, $brush, $rect, $sf)
-    $g.Dispose()
-    $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
-    $bmp.Dispose()
+function Save-CoverTile([System.Drawing.Image]$cover, [string]$name, [int]$width, [int]$height = $width) {
+    $tile = [System.Drawing.Bitmap]::new($width, $height)
+    try {
+        $graphics = [System.Drawing.Graphics]::FromImage($tile)
+        try {
+            $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $cropHeight = [single]($cover.Width * $height / $width)
+            $cropTop = [single](($cover.Height - $cropHeight) / 2)
+            $bounds = [System.Drawing.Rectangle]::new(0, 0, $width, $height)
+            $graphics.DrawImage($cover, $bounds, [single]0, $cropTop, [single]$cover.Width,
+                               $cropHeight, [System.Drawing.GraphicsUnit]::Pixel)
+        } finally { $graphics.Dispose() }
+        $tile.Save((Join-Path $stage "Assets\$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally { $tile.Dispose() }
 }
-New-Tile (Join-Path $stage "Assets\StoreLogo.png") 50 50 "P0"
-New-Tile (Join-Path $stage "Assets\Square44x44Logo.png") 44 44 "P0"
-New-Tile (Join-Path $stage "Assets\Square150x150Logo.png") 150 150 "PHASE 0"
-New-Tile (Join-Path $stage "Assets\Wide310x150Logo.png") 310 150 "PvZ2 Phase 0"
+
+$cover = [System.Drawing.Image]::FromFile((Join-Path $app "Assets\reflourished-tile-ensemble.png"))
+try {
+    Save-CoverTile $cover "StoreLogo" 50
+    Save-CoverTile $cover "Square44x44Logo" 44
+    Save-CoverTile $cover "Square44x44Logo.scale-200" 88
+    Save-CoverTile $cover "Square150x150Logo" 150
+    Save-CoverTile $cover "Square150x150Logo.scale-200" 300
+    Save-CoverTile $cover "Square310x310Logo" 310
+    Save-CoverTile $cover "Square310x310Logo.scale-200" 620
+} finally {
+    $cover.Dispose()
+}
+
+$wideCover = [System.Drawing.Image]::FromFile((Join-Path $app "Assets\reflourished-tile-wide.png"))
+try {
+    Save-CoverTile $wideCover "Wide310x150Logo" 310 150
+    Save-CoverTile $wideCover "Wide310x150Logo.scale-200" 620 300
+} finally {
+    $wideCover.Dispose()
+}
 
 # Manifest with this build's identity.
 $manifest = Get-Content (Join-Path $app "Package.appxmanifest") -Raw
@@ -98,20 +119,32 @@ Set-Content -Path (Join-Path $stage "AppxManifest.xml") -Value $manifest -Encodi
 
 Write-Host "== compiling =="
 # The working copy may live under a non-ASCII path ("Área de Trabalho"), and a
-# .cmd file is read with the console code page. So the batch only ever spells
-# relative, ASCII paths, and changes into its own folder at run time.
-$rel = "..\xbox\app\phase0"
+# .cmd file is read with the console code page. Pass the source path in the
+# environment and start the batch in its output directory.
+$rel = '%PVZ2_PHASE0_REPO%\xbox\app\phase0'
 $zlibFlags = ""
 $zlibObject = ""
 $zlibCompile = ""
 if ($ZlibSource) {
     $zlibDir = New-Item -ItemType Directory -Path (Join-Path $obj "zlib")
-    foreach ($file in @("zutil.c", "zutil.h", "zlib.h", "zconf.h")) {
+    $zlibSources = @("adler32", "crc32", "deflate", "trees", "inflate", "inffast", "inftrees", "zutil")
+    $zlibHeaders = @("crc32.h", "deflate.h", "trees.h", "inflate.h", "inffast.h", "inffixed.h", "inftrees.h",
+        "zutil.h", "zlib.h", "zconf.h")
+    foreach ($file in ($zlibHeaders + ($zlibSources | ForEach-Object { "$_.c" }))) {
         Copy-Item -LiteralPath (Join-Path $ZlibSource $file) -Destination $zlibDir.FullName
     }
     $zlibFlags = "/DPVZ2_GUEST_ZLIB /DZ_SOLO /Iobj\zlib"
-    $zlibObject = "obj\zutil.obj"
-    $zlibCompile = "cl /nologo /c /MD /O2 /W3 /DZ_SOLO /DWINAPI_FAMILY=WINAPI_FAMILY_APP /Fo$zlibObject obj\zlib\zutil.c`r`nif errorlevel 1 exit /b 1"
+    $zstdDir = Join-Path $root 'deps\reflourished-darwin\runtime\tools\vendor\zstd'
+    $zstdDecoder = Join-Path $zstdDir 'zstddeclib.c'
+    if (Test-Path -LiteralPath $zstdDecoder) {
+        Copy-Item -LiteralPath $zstdDecoder -Destination $zlibDir.FullName
+        Copy-Item -LiteralPath (Join-Path $zstdDir 'LICENSE') -Destination (Join-Path $stage 'Zstandard-LICENSE.txt')
+        $zlibSources += 'zstddeclib'
+        $zlibFlags += ' /DPVZ2_GUEST_ZSTD'
+    }
+    $zlibObject = ($zlibSources | ForEach-Object { "obj\$_.obj" }) -join " "
+    $zlibInputs = ($zlibSources | ForEach-Object { "obj\zlib\$_.c" }) -join " "
+    $zlibCompile = "cl /nologo /c /MD /O2 /W3 /DZ_SOLO /DWINAPI_FAMILY=WINAPI_FAMILY_APP /Foobj\ $zlibInputs`r`nif errorlevel 1 exit /b 1"
 }
 
 $cmd = @"
@@ -122,16 +155,16 @@ if errorlevel 1 exit /b 1
 cd /d "%~dp0"
 if errorlevel 1 exit /b 1
 $zlibCompile
-cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 $zlibFlags /Foobj\ /Fdobj\phase0.pdb $rel\main.cpp $rel\platform.cpp $rel\render.cpp $rel\net.cpp $rel\guest.cpp $rel\fulltrust_stub.cpp
+cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 $zlibFlags /Foobj\ /Fdobj\phase0.pdb "$rel\main.cpp" "$rel\platform.cpp" "$rel\render.cpp" "$rel\angle.cpp" "$rel\net.cpp" "$rel\guest.cpp" "$rel\fulltrust_stub.cpp"
 if errorlevel 1 exit /b 1
-link /nologo /OUT:stage\$exeName /SUBSYSTEM:WINDOWS /APPCONTAINER /ENTRY:wWinMainCRTStartup /PDB:obj\phase0-link.pdb /IMPLIB:obj\phase0.lib obj\main.obj obj\platform.obj obj\render.obj obj\net.obj obj\guest.obj obj\fulltrust_stub.obj $zlibObject WindowsApp.lib d3d11.lib ws2_32.lib
+link /nologo /OUT:stage\$exeName /SUBSYSTEM:WINDOWS /APPCONTAINER /ENTRY:wWinMainCRTStartup /PDB:obj\phase0-link.pdb /IMPLIB:obj\phase0.lib obj\main.obj obj\platform.obj obj\render.obj obj\angle.obj obj\net.obj obj\guest.obj obj\fulltrust_stub.obj $zlibObject WindowsApp.lib d3d11.lib ws2_32.lib
 if errorlevel 1 exit /b 1
-cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\probe\ /Fdobj\probe.pdb $rel\probe\phase0_probe.cpp
+cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\probe\ /Fdobj\probe.pdb "$rel\probe\phase0_probe.cpp"
 if errorlevel 1 exit /b 1
 link /nologo /DLL /OUT:stage\phase0_probe.dll /IMPLIB:obj\probe\phase0_probe.lib /PDB:obj\probe\phase0_probe.pdb obj\probe\phase0_probe.obj WindowsApp.lib
 if errorlevel 1 exit /b 1
 rem The guest image. A stand-in today; the build-time translation replaces it.
-cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\guest\ /Fdobj\guest.pdb ..\xbox\guest\guest_stub.cpp
+cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\guest\ /Fdobj\guest.pdb "%PVZ2_PHASE0_REPO%\xbox\guest\guest_stub.cpp"
 if errorlevel 1 exit /b 1
 link /nologo /DLL /OUT:stage\pvz2_guest.dll /IMPLIB:obj\guest\pvz2_guest.lib /PDB:obj\guest\pvz2_guest.pdb obj\guest\guest_stub.obj WindowsApp.lib
 if errorlevel 1 exit /b 1
@@ -141,7 +174,11 @@ $cmdPath = Join-Path $OutDir "build.cmd"
 New-Item -ItemType Directory -Path (Join-Path $obj "probe") -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $obj "guest") -Force | Out-Null
 Set-Content -Path $cmdPath -Value $cmd -Encoding ASCII
-& cmd.exe /c "`"$cmdPath`""
+$previousSource = $env:PVZ2_PHASE0_REPO
+try {
+    $env:PVZ2_PHASE0_REPO = $root.Path
+    & cmd.exe /c "`"$cmdPath`""
+} finally { $env:PVZ2_PHASE0_REPO = $previousSource }
 if ($LASTEXITCODE -ne 0) { throw "compile/link failed (exit $LASTEXITCODE); see $cmdPath" }
 
 # The translated image, when one was given. It is not built here: it comes from the
@@ -181,6 +218,21 @@ if ($RealGuestImage) {
 }
 
 # The probe's object files must not reach the exe's link line.
+if ($AngleDir) {
+    foreach ($file in @("libEGL.dll", "libGLESv2.dll")) {
+        Copy-Item -LiteralPath (Join-Path $AngleDir $file) -Destination $stage
+    }
+    $compiler = Join-Path $AngleDir "d3dcompiler_47.dll"
+    if (Test-Path -LiteralPath $compiler) { Copy-Item -LiteralPath $compiler -Destination $stage }
+}
+if ($Obb) {
+    $sourceObb = Get-Item -LiteralPath $Obb
+    if ($sourceObb.PSIsContainer -or $sourceObb.Length -eq 0) { throw "provide a nonempty OBB file" }
+    $obbDir = Join-Path $stage "Android\obb\com.ea.game.pvz2_rfl"
+    New-Item -ItemType Directory -Path $obbDir -Force | Out-Null
+    Copy-Item -LiteralPath $sourceObb.FullName -Destination (Join-Path $obbDir "main.675.com.ea.game.pvz2_rfl.obb")
+}
+
 Write-Host "== packaging =="
 $msix = Join-Path $OutDir "PvZ2Reflourished.Phase0_${Version}_x64.appx"
 & $makeappx pack /d $stage /p $msix /o /h SHA256 | Out-Host
@@ -194,7 +246,7 @@ if (-not $NoSign) {
     if (-not $cert) {
         Write-Host "   creating a self-signed dev certificate for $Publisher"
         $cert = New-SelfSignedCertificate -Type Custom -Subject $Publisher -KeyUsage DigitalSignature `
-            -FriendlyName "PvZ2 Reflourished Phase 0 (dev)" -CertStoreLocation "Cert:\CurrentUser\My" `
+            -FriendlyName "PvZ2 Reflourished (dev)" -CertStoreLocation "Cert:\CurrentUser\My" `
             -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
     }
     $cer = Join-Path $OutDir "PvZ2Reflourished.Phase0.cer"
