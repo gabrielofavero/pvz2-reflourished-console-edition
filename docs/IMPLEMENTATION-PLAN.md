@@ -35,7 +35,7 @@ flowchart LR
     Hooks["Pinned layout and hook table"] --> Build
     Build --> DLL["pvz2_native.dll<br/>x64 code and dispatch descriptor"]
     Build --> IMG["pvz2_guest.img<br/>Relocated guest memory and SVC stubs"]
-    DLL --> Package["build-phase0.ps1<br/>Signed Xbox APPX"]
+    DLL --> Package["build-xbox-package.ps1<br/>Signed Xbox APPX"]
     IMG --> Package
     Package --> Host["UWP host<br/>ScarletNX ABI and guest host calls"]
     Host --> Report["TCP startup report"]

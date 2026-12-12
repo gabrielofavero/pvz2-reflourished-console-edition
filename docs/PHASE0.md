@@ -60,8 +60,8 @@ attempted: no game code, no translation, no controller logic.
 ## Build
 
 ```powershell
-.\scripts\build-phase0.ps1                 # MSIX, signed, plus a dev certificate
-.\scripts\build-phase0.ps1 -NoSign         # MSIX only
+.\scripts\build-xbox-package.ps1                 # MSIX, signed, plus a dev certificate
+.\scripts\build-xbox-package.ps1 -NoSign         # MSIX only
 ```
 
 Output:

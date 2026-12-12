@@ -8,9 +8,9 @@
  * SPDX-License-Identifier: MIT
  */
 #include <winsock2.h>
-#include "phase0.h"
+#include "host.h"
 
-#include "../../guest/pvz2_guest.h"
+#include "../guest/pvz2_guest.h"
 
 /* Generated at build time from ScarletNX's cpu.h and from the probe guest's symbol table:
  * the CPU layout translated code expects, and the addresses it was translated for. Neither

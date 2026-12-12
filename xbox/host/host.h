@@ -12,8 +12,8 @@
  *
  * SPDX-License-Identifier: MIT
  */
-#ifndef PHASE0_H
-#define PHASE0_H
+#ifndef PVZ2_XBOX_HOST_H
+#define PVZ2_XBOX_HOST_H
 
 #include <windows.h>
 #include <stdint.h>
@@ -235,6 +235,6 @@ int  phase0_fulltrust_main(void);
 }
 #endif
 
-#endif /* PHASE0_H */
+#endif /* PVZ2_XBOX_HOST_H */
 
 

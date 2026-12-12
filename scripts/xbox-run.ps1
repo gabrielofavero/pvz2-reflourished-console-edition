@@ -59,7 +59,7 @@ if ($Deploy) {
     if (-not $Package) {
         $Package = Get-ChildItem (Join-Path $root "out") -Filter "PvZ2Reflourished.Phase0_*.appx" -File |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
-        if (-not $Package) { throw "no package in out/; run scripts/build-phase0.ps1 first" }
+        if (-not $Package) { throw "no package in out/; run scripts/build-xbox-package.ps1 first" }
     }
     $Package = (Resolve-Path -LiteralPath $Package).Path
     $name = Split-Path $Package -Leaf

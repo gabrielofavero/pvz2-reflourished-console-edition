@@ -8,7 +8,7 @@
  *
  * SPDX-License-Identifier: MIT
  */
-#include "phase0.h"
+#include "host.h"
 
 int phase0_fulltrust_main(void)
 {

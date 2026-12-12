@@ -9,7 +9,7 @@
          UWP app, like the other homebrew on the console.
        * EntryPoint is only a class id; the app drives itself from wWinMain with
          CoreApplication::Run, so nothing has to be registered for it.
-     __PUBLISHER__, __VERSION__ and __EXE__ are substituted by scripts/build-phase0.ps1. -->
+     __PUBLISHER__, __VERSION__ and __EXE__ are substituted by scripts/build-xbox-package.ps1. -->
 <Package
     xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
     xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"

@@ -34,7 +34,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
-$app = Join-Path $root "xbox\app\phase0"
+$app = Join-Path $root "xbox\host"
 if (-not $OutDir) { $OutDir = Join-Path $root "out" }
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 $stage = Join-Path $OutDir "stage"
@@ -121,7 +121,7 @@ Write-Host "== compiling =="
 # The working copy may live under a non-ASCII path ("Área de Trabalho"), and a
 # .cmd file is read with the console code page. Pass the source path in the
 # environment and start the batch in its output directory.
-$rel = '%PVZ2_PHASE0_REPO%\xbox\app\phase0'
+$rel = '%PVZ2_PHASE0_REPO%\xbox\host'
 $zlibFlags = ""
 $zlibObject = ""
 $zlibCompile = ""
@@ -159,9 +159,9 @@ cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_F
 if errorlevel 1 exit /b 1
 link /nologo /OUT:stage\$exeName /SUBSYSTEM:WINDOWS /APPCONTAINER /ENTRY:wWinMainCRTStartup /PDB:obj\phase0-link.pdb /IMPLIB:obj\phase0.lib obj\main.obj obj\platform.obj obj\render.obj obj\angle.obj obj\net.obj obj\guest.obj obj\fulltrust_stub.obj $zlibObject WindowsApp.lib d3d11.lib ws2_32.lib
 if errorlevel 1 exit /b 1
-cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\probe\ /Fdobj\probe.pdb "$rel\probe\phase0_probe.cpp"
+cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\probe\ /Fdobj\probe.pdb "$rel\probe\package_probe.cpp"
 if errorlevel 1 exit /b 1
-link /nologo /DLL /OUT:stage\phase0_probe.dll /IMPLIB:obj\probe\phase0_probe.lib /PDB:obj\probe\phase0_probe.pdb obj\probe\phase0_probe.obj WindowsApp.lib
+link /nologo /DLL /OUT:stage\phase0_probe.dll /IMPLIB:obj\probe\phase0_probe.lib /PDB:obj\probe\phase0_probe.pdb obj\probe\package_probe.obj WindowsApp.lib
 if errorlevel 1 exit /b 1
 rem The guest image. A stand-in today; the build-time translation replaces it.
 cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\guest\ /Fdobj\guest.pdb "%PVZ2_PHASE0_REPO%\xbox\guest\guest_stub.cpp"

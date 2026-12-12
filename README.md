@@ -28,7 +28,7 @@ Choose one of the builds below. Run the commands from the repository root on Win
 ### UWP host only
 
 ```powershell
-.\scripts\build-phase0.ps1 -Version 0.10.0.0
+.\scripts\build-xbox-package.ps1 -Version 0.10.0.0
 ```
 
 The script produces an x64 `.appx` and a development certificate in `out\`. Use this build for the host's package-loading, rendering, memory, and controller probes.
@@ -59,7 +59,7 @@ $zlib = Join-Path $work 'zdeps\zlib-1.3.1'
 .\scripts\build-guest.ps1 -Layout $layout -Msys2Root $msys -WorkRoot $work `
     -Hooks .\deps\reflourished-darwin\data\hooks-1.5.0.json
 .\scripts\build-aot-probe.ps1 -Msys2Root $msys -WorkRoot $work -ZlibSource $zlib
-.\scripts\build-phase0.ps1 -Version 0.15.0.0 -ZlibSource $zlib `
+.\scripts\build-xbox-package.ps1 -Version 0.15.0.0 -ZlibSource $zlib `
     -AotDll "$guest\pvz2_native.dll" -RealGuestImage "$guest\pvz2_guest.img" `
     -AotExecDll "$probe\snx_probe_image.dll" -GuestImage "$probe\snx_probe.img"
 ```
@@ -76,7 +76,7 @@ $zlib = Join-Path $work 'zdeps\zlib-1.3.1'
 
 The Windows probe's `draw` mode continues through the foreground and surface callbacks using a D3D11-backed EGL pbuffer. Put the desktop ANGLE DLLs on `PATH` and run `draw` from the directory that contains `Android\obb\com.ea.game.pvz2_rfl\main.675.com.ea.game.pvz2_rfl.obb`.
 
-For Xbox rendering, pass `-AngleDir` to `build-phase0.ps1` with the x64 UWP builds of `libEGL.dll` and `libGLESv2.dll`. For a private development package, `-Obb` takes your local expansion file so the guest can read it from the installed package. Keep that package private. The `angle` report records the diagnostic clear and present. `game_launch` counts guest draw callbacks and their successful presents.
+For Xbox rendering, pass `-AngleDir` to `build-xbox-package.ps1` with the x64 UWP builds of `libEGL.dll` and `libGLESv2.dll`. For a private development package, `-Obb` takes your local expansion file so the guest can read it from the installed package. Keep that package private. The `angle` report records the diagnostic clear and present. `game_launch` counts guest draw callbacks and their successful presents.
 
 ### Install and read the Xbox report
 
@@ -105,7 +105,7 @@ try {
 
 | Path | Contents |
 |---|---|
-| [`xbox/app/phase0/`](xbox/app/phase0/) | UWP host, AOT guest runner, startup checks, and TCP reporting |
+| [`xbox/host/`](xbox/host/) | UWP host, AOT guest runner, startup checks, and TCP reporting |
 | [`xbox/aot/`](xbox/aot/) | Guest address layout for Reflourished 1.5.0 |
 | [`tools/`](tools/) | Translator, ELF image builder, hook baker, and desktop probe |
 | [`scripts/`](scripts/) | Build, packaging, deployment, and coverage tools |

@@ -5,7 +5,7 @@
  *
  * SPDX-License-Identifier: MIT
  */
-#include "phase0.h"
+#include "host.h"
 
 #include <roapi.h>
 #include <activation.h>

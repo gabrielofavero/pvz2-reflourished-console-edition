@@ -1,6 +1,6 @@
 /* abi_offsets — writes the CPU structure's layout as constants for the console host.
  *
- *   abi_offsets > xbox/app/phase0/snx_offsets.h
+ *   abi_offsets > xbox/host/snx_offsets.h
  *
  * The console host has to hand translated code a CPU structure it did not compile against:
  * the recompiler library is not there. Rather than copy another project's header into this

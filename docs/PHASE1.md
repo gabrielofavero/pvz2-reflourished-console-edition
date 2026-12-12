@@ -227,7 +227,7 @@ The host does this without the recompiler library, which is the point:
 
 | piece | where it comes from |
 |---|---|
-| the CPU structure's layout | `tools/abi_offsets.c` compiles against the real `cpu.h` at build time and emits `xbox/app/phase0/snx_offsets.h` (ABI 18, size 904) |
+| the CPU structure's layout | `tools/abi_offsets.c` compiles against the real `cpu.h` at build time and emits `xbox/host/snx_offsets.h` (ABI 18, size 904) |
 | the guest's entry addresses | `scripts/build-aot-probe.ps1` reads them from the ELF's symbols into `aot_probe_pcs.h` |
 | the dispatch table | built from the descriptor's `addresses[]`/`functions[]` |
 | the runtime table (`RtAPI`) | a stub-filled buffer: the probe's functions ask for nothing |

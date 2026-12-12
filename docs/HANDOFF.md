@@ -156,7 +156,7 @@ d:\snx\aot-probe\aotprobe.exe launch <pvz2_native.dll> <pvz2_guest.img>
 d:\snx\aot-probe\aotprobe.exe lifecycle <pvz2_native.dll> <pvz2_guest.img>
 
 # package and deploy
-.\scripts\build-phase0.ps1 -Version X.Y.Z.0 -AotDll <image.dll> -AotExecDll <probe.dll> `
+.\scripts\build-xbox-package.ps1 -Version X.Y.Z.0 -AotDll <image.dll> -AotExecDll <probe.dll> `
     -GuestImage <probe.img> -RealGuestImage <pvz2_guest.img>
 .\scripts\xbox-run.ps1 -Deploy -Launch -Report
 # Reconnect for a later report while the app is running.
@@ -178,7 +178,7 @@ The desktop host (which runs the real game on a PC, the instrument the coverage 
 | `tools/snxtl/` | the build-time translator: layout file → one module, writes the image; `--stubs <base> <count>` translates the host-call stub page with it |
 | `tools/elf-image.py` | the other half of the layout: the guest's memory image at build time — every `PT_LOAD` at its address, every relocatable relocation applied, one numbered stub per host symbol, and the manifest that says which is which |
 | `tools/aotprobe.c` | the PC instrument: `probe` (the tiny guest, both placements) and `guest` (the real image, its memory, a guard call and a host round-trip) |
-| `tools/abi_offsets.c` | generates `xbox/app/phase0/snx_offsets.h` from ScarletNX's `cpu.h` and `interface.h` (CPU fields and the thirteen RtAPI slots) |
+| `tools/abi_offsets.c` | generates `xbox/host/snx_offsets.h` from ScarletNX's `cpu.h` and `interface.h` (CPU fields and the thirteen RtAPI slots) |
 | `tools/probe-guest/guest_probe.c` | the arithmetic guest, plus two globals and the store/load pair that settle the memory question |
 | `tools/peinfo.ps1`, `tools/peexports.ps1` | throwaway PE inspectors (the first has a known bug, see below) |
 | `scripts/build-translator.ps1` | MSYS2 + pinned packages + ScarletNX + snxtl, idempotent |
@@ -189,10 +189,10 @@ The desktop host (which runs the real game on a PC, the instrument the coverage 
 | `scripts/close-loop.ps1` | maps `TL_X64_MISS_LOG` pcs back to per-library hints |
 | `patches/reflourished-darwin-local/0001-miss-log.patch` | the `RtAPI.miss` recorder (dev only) |
 | `xbox/aot/layout-1.5.0.txt` | the guest's address layout, with the bases the runtime uses |
-| `xbox/app/phase0/snx_offsets.h`, `aot_probe_pcs.h` | **generated** by `scripts/build-aot-probe.ps1`, and tracked so the app builds from a clone without the toolchain. The second carries the memory image's base and span as well as the probe's addresses. Regenerate them when the ScarletNX pin or the probe guest changes |
-| `xbox/app/phase0/guest_pcs.h`, `guest_stub_symbols.h` | **generated** by `scripts/build-guest.ps1`: where the real image, its memory and the stub page are, and stub number → host symbol |
-| `xbox/app/phase0/hook_table.h` | **generated** by `tools/build-hooks.py`: site → slot → trampoline for every baked hook, plus the self-test's numbers |
-| `xbox/app/phase0/guest.cpp` | host seam, AOT image probe, execution probe, memory probe, and the real guest's probe (memory, guard calls, host round-trip) |
+| `xbox/host/snx_offsets.h`, `aot_probe_pcs.h` | **generated** by `scripts/build-aot-probe.ps1`, and tracked so the app builds from a clone without the toolchain. The second carries the memory image's base and span as well as the probe's addresses. Regenerate them when the ScarletNX pin or the probe guest changes |
+| `xbox/host/guest_pcs.h`, `guest_stub_symbols.h` | **generated** by `scripts/build-guest.ps1`: where the real image, its memory and the stub page are, and stub number → host symbol |
+| `xbox/host/hook_table.h` | **generated** by `tools/build-hooks.py`: site → slot → trampoline for every baked hook, plus the self-test's numbers |
+| `xbox/host/guest.cpp` | host seam, AOT image probe, execution probe, memory probe, and the real guest's probe (memory, guard calls, host round-trip) |
 
 ## Next steps, in order
 
