@@ -200,6 +200,7 @@ void phase0_net_publish(const char* text, size_t len);
 /* ---- probes ------------------------------------------------------------- */
 int  phase0_load_probe_dll(phase0_metrics* m);          /* gate 1 */
 void phase0_memory_probe(phase0_metrics* m, bool measure_ceiling); /* gate 2 */
+void phase0_memory_numbers(unsigned long long *usage, unsigned long long *limit);
 int  phase0_pad_poll(phase0_pad* out);                  /* gate 4; 1 when a pad was read */
 void phase0_identity(phase0_metrics* m);                /* package version and family */
 /* Which graphics modules this SystemOS has. Every one of them is delay-loaded,

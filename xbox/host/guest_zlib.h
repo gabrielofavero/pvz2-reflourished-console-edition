@@ -39,6 +39,8 @@ const char *ZSTD_getErrorName(size_t code);
 typedef struct startup_zlib_stream {
     struct startup_zlib_stream *next;
     uint64_t guest_address;
+    uint64_t guest_alloc, guest_free, guest_opaque;
+    void *cpu;
     int compress;
     z_stream native;
 #ifdef PVZ2_GUEST_ZSTD
@@ -56,6 +58,25 @@ static voidpf startup_zalloc(voidpf heap, uInt count, uInt size)
 static void startup_zfree(voidpf heap, voidpf address)
 {
     if (address) HeapFree((HANDLE)heap, 0, address);
+}
+
+static voidpf startup_zalloc_guest(voidpf opaque, uInt count, uInt size)
+{
+    startup_zlib_stream *stream = (startup_zlib_stream *)opaque;
+    const unsigned long long args[] = {stream->guest_opaque, count, size};
+    unsigned long long result = 0;
+    if (startup_guest_callback_result(stream->cpu, stream->guest_alloc, args, 3, &result))
+        startup_stop();
+    return result ? startup_host_ptr(stream->cpu, result) : NULL;
+}
+
+static void startup_zfree_guest(voidpf opaque, voidpf address)
+{
+    startup_zlib_stream *stream = (startup_zlib_stream *)opaque;
+    if (!address) return;
+    const unsigned long long args[] = {stream->guest_opaque, startup_guest_ptr(stream->cpu, address)};
+    if (startup_guest_callback(stream->cpu, stream->guest_free, args, 2))
+        startup_stop();
 }
 
 #ifdef PVZ2_GUEST_ZSTD
@@ -89,8 +110,68 @@ static void startup_zstd_close(startup_zlib_stream *stream)
 }
 #endif
 
+typedef struct startup_gzip_file {
+    struct startup_gzip_file *next;
+    gzFile file;
+} startup_gzip_file;
+
+static int startup_gzip_svc(void *cpu, const char *name, unsigned long long *x)
+{
+    if (!strcmp(name, "gzopen")) {
+        const char *path = x[0] ? (const char *)startup_host_ptr(cpu, x[0]) : NULL;
+        const char *mode = x[1] ? (const char *)startup_host_ptr(cpu, x[1]) : NULL;
+        wchar_t host_path[MAX_PATH];
+        x[0] = 0;
+        int error = path && mode && (!strcmp(mode, "rb") || !strcmp(mode, "r")) ?
+                    startup_storage_path(startup_storage_root_for(path), path, host_path) : 22;
+        if (!error) {
+            gzFile file = gzopen_w(host_path, mode);
+            if (!file) {
+                error = startup_stdio_error(errno);
+            } else {
+                startup_gzip_file *handle = (startup_gzip_file *)HeapAlloc(startup.heap, 0, sizeof *handle);
+                if (handle) {
+                    handle->file = file;
+                    handle->next = startup.gzip_files;
+                    startup.gzip_files = handle;
+                    x[0] = startup_guest_ptr(cpu, handle);
+                } else {
+                    gzclose(file);
+                    error = 12; /* ENOMEM */
+                }
+            }
+        }
+        if (error) startup_set_errno(cpu, error);
+        return 1;
+    }
+
+    const int read = !strcmp(name, "gzread");
+    if (!read && strcmp(name, "gzclose")) return 0;
+    startup_gzip_file **link = &startup.gzip_files;
+    while (*link && startup_guest_ptr(cpu, *link) != x[0]) link = &(*link)->next;
+    if (!*link) { x[0] = (uint32_t)(read ? -1 : Z_STREAM_ERROR); return 1; }
+    startup_gzip_file *handle = *link;
+    if (read) {
+        const unsigned bytes = (unsigned)x[2];
+        if (!bytes) {
+            x[0] = 0;
+        } else if (x[1]) {
+            x[0] = (uint32_t)gzread(handle->file, startup_host_ptr(cpu, x[1]), bytes);
+        } else {
+            x[0] = UINT32_MAX;
+            startup_set_errno(cpu, 14); /* EFAULT */
+        }
+    } else {
+        *link = handle->next;
+        x[0] = (uint32_t)gzclose(handle->file);
+        HeapFree(startup.heap, 0, handle);
+    }
+    return 1;
+}
+
 static int startup_zlib_svc(void *cpu, const char *name, unsigned long long *x)
 {
+    if (!strncmp(name, "gz", 2)) return startup_gzip_svc(cpu, name, x);
     if (!strcmp(name, "zlibVersion")) {
         x[0] = startup_guest_ptr(cpu, zlibVersion());
         return 1;
@@ -117,6 +198,7 @@ static int startup_zlib_svc(void *cpu, const char *name, unsigned long long *x)
         x[0] = (uint32_t)Z_STREAM_ERROR;
         return 1;
     }
+    if (stream) stream->cpu = cpu;
     startup_guest_stream *guest = (startup_guest_stream *)startup_host_ptr(cpu, x[0]);
     int status;
     if (init) {
@@ -126,9 +208,10 @@ static int startup_zlib_svc(void *cpu, const char *name, unsigned long long *x)
             x[0] = (uint32_t)Z_VERSION_ERROR;
             return 1;
         }
-        if (guest->alloc || guest->free) {
-            snprintf(startup.result->detail, sizeof startup.result->detail, "%.24s with a guest allocator", name);
-            return 0;
+        const int custom_allocator = guest->alloc || guest->free;
+        if (custom_allocator && (!startup_has_code(guest->alloc) || !startup_has_code(guest->free))) {
+            x[0] = (uint32_t)Z_STREAM_ERROR;
+            return 1;
         }
         stream = (startup_zlib_stream *)HeapAlloc(startup.heap, HEAP_ZERO_MEMORY, sizeof *stream);
         if (!stream) {
@@ -137,9 +220,13 @@ static int startup_zlib_svc(void *cpu, const char *name, unsigned long long *x)
         }
         stream->guest_address = x[0];
         stream->compress = compress;
-        stream->native.zalloc = startup_zalloc;
-        stream->native.zfree = startup_zfree;
-        stream->native.opaque = startup.heap;
+        stream->cpu = cpu;
+        stream->guest_alloc = guest->alloc;
+        stream->guest_free = guest->free;
+        stream->guest_opaque = guest->opaque;
+        stream->native.zalloc = custom_allocator ? startup_zalloc_guest : startup_zalloc;
+        stream->native.zfree = custom_allocator ? startup_zfree_guest : startup_zfree;
+        stream->native.opaque = custom_allocator ? (voidpf)stream : startup.heap;
         if (compress)
             status = deflateInit2(&stream->native, (int)x[1], (int)x[2], (int)x[3], (int)x[4], (int)x[5]);
         else
@@ -149,7 +236,8 @@ static int startup_zlib_svc(void *cpu, const char *name, unsigned long long *x)
             x[0] = (uint32_t)status;
             return 1;
         }
-        *link = stream;
+        stream->next = startup.zlib_streams;
+        startup.zlib_streams = stream;
         guest->state = startup_guest_ptr(cpu, stream->native.state);
     } else if (end) {
         status = compress ? deflateEnd(&stream->native) : inflateEnd(&stream->native);
@@ -159,6 +247,8 @@ static int startup_zlib_svc(void *cpu, const char *name, unsigned long long *x)
 #endif
             guest->state = 0;
             guest->msg = 0;
+            link = &startup.zlib_streams;
+            while (*link != stream) link = &(*link)->next;
             *link = stream->next;
             HeapFree(startup.heap, 0, stream);
         }

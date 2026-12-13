@@ -2,6 +2,43 @@
 #ifndef GUEST_GLES_H
 #define GUEST_GLES_H
 
+#include "guest_etc1.h"
+
+static int startup_etc1_upload(HMODULE gles, unsigned target, int level, int width, int height,
+                               int border, int bytes, const void *data)
+{
+    enum { GL_EXTENSIONS = 0x1f03, GL_UNPACK_ALIGNMENT = 0x0cf5,
+           GL_RGBA = 0x1908, GL_UNSIGNED_BYTE = 0x1401 };
+    if (!data || border || width <= 0 || height <= 0 || bytes < 0 ||
+        (size_t)width > SIZE_MAX / (size_t)height / 4) return 0;
+    const uint64_t block_count = ((uint64_t)width + 3) / 4 * (((uint64_t)height + 3) / 4);
+    if (block_count * 8 != (uint64_t)bytes) return 0;
+
+    const char *(WINAPI *get_string)(unsigned) =
+        (const char *(WINAPI *)(unsigned))GetProcAddress(gles, "glGetString");
+    const char *extensions = get_string ? get_string(GL_EXTENSIONS) : NULL;
+    if (!extensions || strstr(extensions, "GL_OES_compressed_ETC1_RGB8_texture")) return 0;
+
+    void (WINAPI *image)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *) =
+        (void (WINAPI *)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *))
+        GetProcAddress(gles, "glTexImage2D");
+    void (WINAPI *get_integer)(unsigned, int *) =
+        (void (WINAPI *)(unsigned, int *))GetProcAddress(gles, "glGetIntegerv");
+    void (WINAPI *pixel_store)(unsigned, int) =
+        (void (WINAPI *)(unsigned, int))GetProcAddress(gles, "glPixelStorei");
+    if (!image || !get_integer || !pixel_store) return 0;
+    unsigned char *pixels = (unsigned char *)HeapAlloc(startup.heap, 0, (size_t)width * height * 4);
+    if (!pixels) return 0;
+    etc1_decode_rgba((const unsigned char *)data, pixels, width, height);
+    int alignment = 4;
+    get_integer(GL_UNPACK_ALIGNMENT, &alignment);
+    pixel_store(GL_UNPACK_ALIGNMENT, 1);
+    image(target, level, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    pixel_store(GL_UNPACK_ALIGNMENT, alignment);
+    HeapFree(startup.heap, 0, pixels);
+    return 1;
+}
+
 static float startup_gl_float(const void *cpu, unsigned index)
 {
     float value;
@@ -37,6 +74,9 @@ static int startup_gles(void *cpu, const char *name, unsigned long long *x)
     GL(glClearDepthf, (float), (F(0)))
     GL(glColorMask, (B, B, B, B), ((B)x[0], (B)x[1], (B)x[2], (B)x[3]))
     GL(glCompileShader, (U), ((U)x[0]))
+    if (!strcmp(name, "glCompressedTexImage2D") && (U)x[2] == 0x8d64 /* GL_ETC1_RGB8_OES */ &&
+        startup_etc1_upload(startup.video->gles, (U)x[0], (int)x[1],
+                            (int)x[3], (int)x[4], (int)x[5], (int)x[6], P(7))) return 1;
     GL(glCompressedTexImage2D, (U, int, U, int, int, int, int, Data),
        ((U)x[0], (int)x[1], (U)x[2], (int)x[3], (int)x[4], (int)x[5], (int)x[6], P(7)))
     GL_RET(U, glCreateProgram, (void), ())
@@ -103,6 +143,16 @@ static int startup_gles(void *cpu, const char *name, unsigned long long *x)
         return 1;
     }
     if (!strcmp(name, "glTexImage2D") || !strcmp(name, "glTexSubImage2D")) {
+        const uint64_t rgba4_row_return = kGuestModules[2].base + 0x168db44;
+        if (x[30] == rgba4_row_return && (U)x[7] == 0x8033 /* GL_UNSIGNED_SHORT_4_4_4_4 */ &&
+            (int32_t)x[27] < 0 && !strcmp(name, "glTexSubImage2D")) {
+            /* This row loop subtracts a full stride after each upload. A partial
+             * chunk can wrap its remaining-byte counter, leaving the next row
+             * outside the decoded buffer. Finish the exhausted chunk here. */
+            x[27] = (uint32_t)x[28];
+            x[22] = (uint32_t)x[19] + 1;
+            return 1;
+        }
         /* The ninth AArch64 argument is the pixel pointer at SP. Both calls
          * have the same Microsoft x64 ABI for the eight scalar arguments. */
         const uint64_t pixels = *(const uint64_t *)startup_host_ptr(cpu, x[31]);

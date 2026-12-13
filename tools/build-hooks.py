@@ -395,6 +395,7 @@ def main(argv):
     # Patch the sites now that the slots have addresses, and record what the host needs.
     for i, rec in enumerate(baked):
         site = rec["site"]
+        site_vaddr = site - pvz2_base
         slot = slots_abs + 8 * i
         rec["slot"] = slot
         tramp = rec["tramp"]

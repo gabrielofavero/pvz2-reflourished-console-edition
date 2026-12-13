@@ -31,7 +31,10 @@ int present_game_frame(void *context, unsigned frames_drawn)
         return -1;
     }
     ++m.boot_frames_presented;
-    if (m.boot_frames_presented == 1 || m.boot_frames_presented % 120 == 0) phase0_report(&m);
+    if (m.boot_frames_presented == 1 || m.boot_frames_presented % 120 == 0) {
+        phase0_memory_numbers(&m.mem_usage, &m.mem_limit);
+        phase0_report(&m);
+    }
     return state.pump_window(state.window_context);
 }
 
@@ -86,6 +89,7 @@ void phase0_angle_run(void *window, phase0_metrics *m, int (*pump_window)(void *
     else
         phase0_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr);
 
+    phase0_report(m);
     angle_surface_close(&state.egl);
     FreeLibrary(gles);
     FreeLibrary(egl);

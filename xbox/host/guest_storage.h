@@ -50,9 +50,16 @@ static int startup_storage_error(DWORD error)
 
 /* /sdcard is rooted in the host's application data directory. Accept Android
  * separators and keep guest components from being interpreted as Windows paths. */
+static const char *startup_storage_normalize(const char *path)
+{
+    while (path[0] == '/' && path[1] == '/') ++path;
+    return path;
+}
+
 static int startup_storage_path(const wchar_t *root, const char *path, wchar_t out[MAX_PATH])
 {
     const char prefix[] = "/sdcard";
+    path = startup_storage_normalize(path);
     if (strncmp(path, prefix, sizeof prefix - 1)) return 2; /* ENOENT */
     path += sizeof prefix - 1;
     if (*path && *path != '/') return 2;
@@ -151,6 +158,34 @@ static int startup_file_stat(const wchar_t *root, const char *path, startup_stat
     out->change_sec = out->modify_sec;
     out->change_ns = out->modify_ns;
     return 0;
+}
+
+static int startup_file_set_times(const wchar_t *path, const int64_t *seconds)
+{
+    FILETIME times[2];
+    if (seconds) {
+        const int64_t epoch = 11644473600LL;
+        const uint64_t ticks_per_second = 10000000;
+        for (unsigned i = 0; i < 2; ++i) {
+            if (seconds[i] < -epoch || seconds[i] > (int64_t)(UINT64_MAX / ticks_per_second) - epoch)
+                return 22; /* EINVAL */
+            const uint64_t ticks = (uint64_t)(seconds[i] + epoch) * ticks_per_second;
+            times[i].dwLowDateTime = (DWORD)ticks;
+            times[i].dwHighDateTime = (DWORD)(ticks >> 32);
+        }
+    } else {
+        GetSystemTimeAsFileTime(&times[0]);
+        times[1] = times[0];
+    }
+    CREATEFILE2_EXTENDED_PARAMETERS parameters = {0};
+    parameters.dwSize = sizeof parameters;
+    parameters.dwFileFlags = FILE_FLAG_BACKUP_SEMANTICS;
+    HANDLE file = CreateFile2(path, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              OPEN_EXISTING, &parameters);
+    if (file == INVALID_HANDLE_VALUE) return startup_storage_error(GetLastError());
+    const int error = SetFileTime(file, NULL, &times[0], &times[1]) ? 0 : startup_storage_error(GetLastError());
+    CloseHandle(file);
+    return error;
 }
 
 static int startup_open_readonly(const wchar_t *root, const char *path, HANDLE *out)

@@ -2,7 +2,7 @@
 
 An in-development port of *Plants vs. Zombies 2: Reflourished* 1.5.0 for Xbox Developer Mode. It uses [Reflourished-Darwin](https://github.com/oenderg/Reflourished-Darwin) and ScarletNX to translate the Android ARM64 libraries to x64 ahead of time for the Xbox UWP app.
 
-**The title screen and gameplay are still pending.** The current APPX is a developer diagnostic build.
+**Xbox build 0.16.11.0 reaches the native main menu.** A fresh profile shows the game's Welcome dialog. Controller navigation, text entry, and gameplay are still in development.
 
 ## Current status
 
@@ -11,13 +11,13 @@ An in-development port of *Plants vs. Zombies 2: Reflourished* 1.5.0 for Xbox De
 - **Startup on Windows and Xbox (0.11.0.0):** all 1,087 constructors complete with a guest worker and zero AOT dispatch misses. The BASE mod installs 452 of the 453 baked hooks. [Handoff and measured results](docs/HANDOFF.md)
 - **First launch on Windows and Xbox (0.13.0.0):** the translated game completes `Native_GameAppInitialize` and `Native_applicationWillFinishLaunching` with 21 additional registered natives and zero AOT dispatch misses. Xbox presents the startup diagnostics at 1920×1080. [Handoff](docs/HANDOFF.md)
 - In **Xbox build 0.16.3.0**, ANGLE presents a 1920×1080 diagnostic frame and the translated guest reads 12,976,128 bytes from the packaged OBB. A guest worker faults during surface creation before the first game frame. [Handoff](docs/HANDOFF.md)
+- **First guest frames (0.16.7.0).** Xbox presented at least 90 guest frames and read 75,618,304 bytes from the expansion file before its report connection stopped responding. The Windows probe completed 900 draw callbacks. Frame captures from that build showed a black screen after the initial splash. [Handoff](docs/HANDOFF.md)
+- **Main menu on Xbox (0.16.11.0).** The console reported the native main-menu state and sustained guest presentation after applying the cached startup archive. The 1080p Windows probe showed the Welcome dialog and completed 2,400 guest draw callbacks. [Handoff](docs/HANDOFF.md)
 
 ## Remaining work
 
-1. **Continue first launch.** Set up the graphics context and service the surface lifecycle calls. The BASE mod uses 452 hooks.
-2. **Reach the title screen on Xbox.** Wire the game driver to an Xbox-compatible ANGLE build and the CoreWindow surface. Make the player's OBB readable and track translation misses until the guest reaches `Native_onDrawFrame` and renders the title screen.
-3. **Make gameplay usable.** Add controller navigation and gameplay inputs, implement audio and network services, and verify save persistence and suspend/resume through a full level on console.
-4. **Prepare a release.** Validate clean builds and sideloading, document how players supply their game files, and automate the build and packaging checks.
+1. **Make gameplay usable.** Add controller navigation, text entry, and gameplay inputs. Implement audio and network services and verify save persistence and suspend/resume through a full level on console.
+2. **Prepare a release.** Validate clean builds and sideloading, document how players supply their game files, and automate the build and packaging checks.
 
 See the [implementation plan](docs/IMPLEMENTATION-PLAN.md) for the proposed architecture and release criteria.
 
@@ -43,7 +43,7 @@ If the upstream runtime is missing, check out its pinned tag in `deps/reflourish
 git clone --depth 1 --branch v1.5.7 https://github.com/oenderg/Reflourished-Darwin.git deps/reflourished-darwin
 ```
 
-Adjust the example paths for your machine. To include recorded desktop misses, pass the generated hints directory as `-Hints` to `build-guest.ps1`. [Coverage loop](docs/HANDOFF.md#what-to-run)
+Adjust the example paths for your machine. The guest build includes recorded startup entries when the original libraries match their expected SHA-256 hashes. Pass `-Hints` to include another desktop trace. [Coverage loop](docs/HANDOFF.md#what-to-run)
 
 Use the zlib 1.3.1 source tree prepared by the pinned Darwin checkout's `runtime/win/fetch-zlib.sh`. The desktop-host build also prepares it under the work root's `zdeps` directory. Both startup probes use it to answer the guest's `zlibVersion` call.
 
@@ -77,6 +77,8 @@ $zlib = Join-Path $work 'zdeps\zlib-1.3.1'
 The Windows probe's `draw` mode continues through the foreground and surface callbacks using a D3D11-backed EGL pbuffer. Put the desktop ANGLE DLLs on `PATH` and run `draw` from the directory that contains `Android\obb\com.ea.game.pvz2_rfl\main.675.com.ea.game.pvz2_rfl.obb`.
 
 For Xbox rendering, pass `-AngleDir` to `build-xbox-package.ps1` with the x64 UWP builds of `libEGL.dll` and `libGLESv2.dll`. For a private development package, `-Obb` takes your local expansion file so the guest can read it from the installed package. Keep that package private. The `angle` report records the diagnostic clear and present. `game_launch` counts guest draw callbacks and their successful presents.
+
+To make the Reflourished startup archive available offline, pass `-StartupCdnArchive` with a local copy of `1.5.0.main.tar`. The host serves it when the game requests that archive. For the Windows `draw` probe, put the file at `No_Backup\1.5.0.main.tar` under the probe's working directory.
 
 ### Install and read the Xbox report
 

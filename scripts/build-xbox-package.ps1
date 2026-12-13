@@ -28,6 +28,8 @@ param(
     [string]$AngleDir = "",
     # Optional player-supplied expansion file for a private development package.
     [string]$Obb = "",
+    # Optional cached Reflourished 1.5.0 startup archive for an offline boot.
+    [string]$StartupCdnArchive = "",
     [switch]$NoSign,
     [switch]$Timestamp
 )
@@ -127,13 +129,14 @@ $zlibObject = ""
 $zlibCompile = ""
 if ($ZlibSource) {
     $zlibDir = New-Item -ItemType Directory -Path (Join-Path $obj "zlib")
-    $zlibSources = @("adler32", "crc32", "deflate", "trees", "inflate", "inffast", "inftrees", "zutil")
+    $zlibSources = @("adler32", "crc32", "deflate", "trees", "inflate", "inffast", "inftrees", "zutil",
+        "gzlib", "gzread", "gzwrite", "gzclose")
     $zlibHeaders = @("crc32.h", "deflate.h", "trees.h", "inflate.h", "inffast.h", "inffixed.h", "inftrees.h",
-        "zutil.h", "zlib.h", "zconf.h")
+        "zutil.h", "zlib.h", "zconf.h", "gzguts.h")
     foreach ($file in ($zlibHeaders + ($zlibSources | ForEach-Object { "$_.c" }))) {
         Copy-Item -LiteralPath (Join-Path $ZlibSource $file) -Destination $zlibDir.FullName
     }
-    $zlibFlags = "/DPVZ2_GUEST_ZLIB /DZ_SOLO /Iobj\zlib"
+    $zlibFlags = "/DPVZ2_GUEST_ZLIB /Iobj\zlib"
     $zstdDir = Join-Path $root 'deps\reflourished-darwin\runtime\tools\vendor\zstd'
     $zstdDecoder = Join-Path $zstdDir 'zstddeclib.c'
     if (Test-Path -LiteralPath $zstdDecoder) {
@@ -144,7 +147,7 @@ if ($ZlibSource) {
     }
     $zlibObject = ($zlibSources | ForEach-Object { "obj\$_.obj" }) -join " "
     $zlibInputs = ($zlibSources | ForEach-Object { "obj\zlib\$_.c" }) -join " "
-    $zlibCompile = "cl /nologo /c /MD /O2 /W3 /DZ_SOLO /DWINAPI_FAMILY=WINAPI_FAMILY_APP /Foobj\ $zlibInputs`r`nif errorlevel 1 exit /b 1"
+    $zlibCompile = "cl /nologo /c /MD /O2 /W3 /DWINAPI_FAMILY=WINAPI_FAMILY_APP /Foobj\ $zlibInputs`r`nif errorlevel 1 exit /b 1"
 }
 
 $cmd = @"
@@ -231,6 +234,15 @@ if ($Obb) {
     $obbDir = Join-Path $stage "Android\obb\com.ea.game.pvz2_rfl"
     New-Item -ItemType Directory -Path $obbDir -Force | Out-Null
     Copy-Item -LiteralPath $sourceObb.FullName -Destination (Join-Path $obbDir "main.675.com.ea.game.pvz2_rfl.obb")
+}
+if ($StartupCdnArchive) {
+    $archive = Get-Item -LiteralPath $StartupCdnArchive
+    if ($archive.PSIsContainer -or $archive.Length -eq 0 -or $archive.Length -gt 16MB) {
+        throw "provide a nonempty 1.5.0.main.tar no larger than 16 MB"
+    }
+    $cdnDir = Join-Path $stage 'No_Backup'
+    New-Item -ItemType Directory -Path $cdnDir -Force | Out-Null
+    Copy-Item -LiteralPath $archive.FullName -Destination (Join-Path $cdnDir '1.5.0.main.tar')
 }
 
 Write-Host "== packaging =="

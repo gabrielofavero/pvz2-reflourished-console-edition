@@ -120,6 +120,66 @@ The Windows probe captured an access violation from the same worker during
 recorded zero guest frames and zero dispatch misses. The host reports audio
 unavailable through OpenSL ES while the console audio backend is pending.
 
+**First guest frames (0.16.7.0).** The silent OpenSL ES bridge gets past the
+audio initialization failure that left a freed object on the guest worker's
+list. Guest stdio now opens writable files in app storage, and the AOT build
+discovers the bounded relative jump tables used in the metrics paths.
+The Windows probe completed 900 draw callbacks with no faults or dispatch
+misses. GLES draws into the offscreen buffer. Frame captures showed a black screen
+after the initial splash. On Xbox, Device Portal installed and
+launched the package. The last live report showed 90 successful guest
+presents, 75,618,304 OBB bytes read, and a 1,024 MB memory limit. The TCP
+connection stopped responding before the main menu could be verified.
+
+**Startup diagnostics (0.16.8.0).** The host now samples WinRT memory at the
+first guest present and every 120 presents. The signed Xbox build reported
+643 MB at the first sample against a 1,024 MB app limit. It reached at least
+76 presents and read 67,180,544 OBB bytes before the report stopped. The
+reason for the loss of the report is still unknown.
+
+In a Windows startup probe with a local CDN cache, the game's title update
+ran normally and its clock advanced. The guest reported `UI_MainMenu` and
+`UI_MainMenuLogo` ready. The title's resource check remained blocked on
+`MainMenu_Background` after the splash faded, and the guest never installed
+its `MainMenu` widget during the run.
+
+The 1920×1080 Windows probe also reproduced a native access violation inside
+ANGLE while uploading a row of an RGBA4444 texture with
+`glTexSubImage2D`. The guest now stops the row loop when its remaining-byte
+counter wraps. Build 0.16.9.0 completed 600 presents at 1920×1080 in the
+Windows probe and at least 3,720 presents on Xbox with no reported fault.
+The latest Xbox sample was 785 MB against the 1,024 MB app limit. The host
+publishes the final guest report before EGL teardown.
+
+The hook builder was writing every prologue to the last offset from its first
+pass. The startup report counted 452 populated slots, and an inspection of
+the library found a single modified prologue. The builder now calculates the
+file offset for each site in the second pass. All 453 distinct prologues were
+verified against their expected slot and trampoline addresses in the rebuilt
+ARM library.
+
+With the corrected hooks, the guest identifies itself as `1.5.0-BASE`.
+Unresolved weak ELF imports now stay null unless a host implementation is
+available. This lets RFLib load the expansion without calling optional Zstandard
+trace callbacks. The isolated Windows reference runtime reached its native
+`MainMenu` widget. Feeding its startup trace to `build-guest.ps1` through
+`-Hints` produced 122,521 translated functions with zero compiler fallbacks.
+The Xbox host can answer the game's request for `1.5.0.main.tar` from a local
+copy or a package built with `-StartupCdnArchive`.
+The Windows probe delivered the cached archive to the guest and verified all
+54 extracted resource files against it by SHA-256. Android `//sdcard` paths
+resolve inside the same application storage as `/sdcard`.
+
+The 0.16.11.0 host reached the native `MainMenu` widget in the 1920×1080
+Windows probe. A fresh profile displayed the game's Welcome dialog over the
+menu. The probe completed 2,400 draw callbacks with zero guest faults,
+dispatch misses, or unsupported instructions.
+
+Device Portal installed and launched 0.16.11.0 on Xbox. The live report
+confirmed the main-menu state with 2,280 guest presents, 77,731,840 OBB bytes
+read, and 919 MB in use against the 1,024 MB app limit. Controller navigation
+and text entry still need a guest input bridge for first-run profile setup.
+
 ## What to run
 
 The toolchain is **outside the repository** and is not committed: MSYS2 at `D:\msys64`

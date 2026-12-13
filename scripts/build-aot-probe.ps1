@@ -168,9 +168,10 @@ if (Test-Path $vswhere) {
         $zlibArgs = ''
         if ($ZlibSource) {
             $zlibDir = New-Item -ItemType Directory -Force -Path (Join-Path $OutDir 'zlib')
-            $zlibSources = @('adler32', 'crc32', 'deflate', 'trees', 'inflate', 'inffast', 'inftrees', 'zutil')
+            $zlibSources = @('adler32', 'crc32', 'deflate', 'trees', 'inflate', 'inffast', 'inftrees', 'zutil',
+                'gzlib', 'gzread', 'gzwrite', 'gzclose')
             $zlibHeaders = @('crc32.h', 'deflate.h', 'trees.h', 'inflate.h', 'inffast.h', 'inffixed.h', 'inftrees.h',
-                'zutil.h', 'zlib.h', 'zconf.h')
+                'zutil.h', 'zlib.h', 'zconf.h', 'gzguts.h')
             foreach ($file in ($zlibHeaders + ($zlibSources | ForEach-Object { "$_.c" }))) {
                 Copy-Item -LiteralPath (Join-Path $ZlibSource $file) -Destination $zlibDir.FullName
             }
@@ -182,7 +183,7 @@ if (Test-Path $vswhere) {
                 $zstdFlag = '/DPVZ2_GUEST_ZSTD'
             }
             $zlibInputs = ($zlibSources | ForEach-Object { "zlib\$_.c" }) -join ' '
-            $zlibArgs = "/DPVZ2_GUEST_ZLIB /DZ_SOLO /Izlib $zstdFlag $zlibInputs"
+            $zlibArgs = "/DPVZ2_GUEST_ZLIB /Izlib $zstdFlag $zlibInputs"
         }
         $cmd = "@echo off`r`ncall `"$vcvars`" >nul`r`ncd /d `"%~dp0`"`r`ncl /nologo /O2 /W3 /Fe:aotprobe.exe $zlibArgs `"$(Join-Path $repo 'tools\aotprobe.c')`" /link /SUBSYSTEM:CONSOLE`r`n"
         $cmdPath = Join-Path $OutDir 'build-aotprobe.cmd'

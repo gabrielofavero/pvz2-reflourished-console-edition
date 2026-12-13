@@ -3,6 +3,7 @@
 
     elf-image.py <layout> <out.img> [--stubs <count|auto>] [--stubs-out <file>]
                  [--symbols-out <file> --want name[,name...]] [--imports-out <file>]
+                 [--weak-host name[,name...]]
 
 The layout is snxtl's: one library per line, `<path> <base in hex>`, paths relative to the
 layout file, in load order. Translated code holds guest addresses as absolute constants, so
@@ -19,7 +20,9 @@ What it does, in the order the runtime's loader does it:
   * the dynamic relocations are applied -- R_AARCH64_RELATIVE, _GLOB_DAT, _JUMP_SLOT,
     _ABS64 and RELR. A symbol one library defines for another resolves through the layout's
     own symbol table, first definition wins in load order;
-  * a symbol nothing in the layout defines is a host call. With --stubs, each distinct one
+  * an unresolved weak symbol is zero unless another library requires it as a host import
+    or --weak-host lists an available implementation;
+  * the remaining imports are host calls. With --stubs, each distinct one
     gets a numbered guest stub (`svc #i; ret`, the same page snxtl translates) and every
     patch site points there; the manifest written by --stubs-out says which symbol is which
     number, so the host's svc handler knows what it is being asked for. The stub page sits
@@ -52,6 +55,7 @@ DT_INIT = 12
 STT_OBJECT = 1
 STT_FUNC = 2
 STT_TLS = 6
+STB_WEAK = 2
 EM_AARCH64 = 183
 PAGE = 4096
 STUB_ALIGN = 0x10000
@@ -121,7 +125,8 @@ def dynsym(elf):
             if st_name:
                 end = elf.data.index(b"\0", strtab["offset"] + st_name)
                 name = elf.data[strtab["offset"] + st_name:end].decode("utf-8", "replace")
-            out.append({"name": name, "kind": st_info & 0xF, "defined": st_shndx != 0,
+            out.append({"name": name, "kind": st_info & 0xF, "binding": st_info >> 4,
+                        "defined": st_shndx != 0,
                         "value": st_value, "size": st_size})
         return out
     return out
@@ -230,11 +235,11 @@ def stub_page(base, count):
     return out
 
 
-def apply_relocations(lib, image, defined, imports, relocated):
+def apply_relocations(lib, image, defined, host_symbols, imports, relocated):
     """Applies one library's relocations at its place in the image.
 
-    `defined` is the layout's symbol table (name -> guest address); a name missing from it
-    is an import, and its patch site goes to `imports` for the host to fill."""
+    `defined` maps guest symbols to addresses. Relocations for host imports go to `imports`.
+    An unresolved weak symbol without a host implementation keeps its ELF null value."""
     elf = lib["elf"]
     base = lib["base"]
     shift = lib["image_offset"]
@@ -279,6 +284,8 @@ def apply_relocations(lib, image, defined, imports, relocated):
                 write(at, addend)
             elif name in defined:
                 write(at, defined[name] + addend)
+            elif sym["binding"] == STB_WEAK and name not in host_symbols:
+                write(at, addend)
             else:
                 imports.append({"address": base + r_offset, "symbol": name,
                                 "type": RELOC_NAMES[r_type]})
@@ -320,15 +327,123 @@ def apply_relocations(lib, image, defined, imports, relocated):
     return counts
 
 
+def relative_jump_targets(image, image_base, code_ranges):
+    """Find bounded AArch64 switches that load signed offsets from a table."""
+    import re
+
+    targets = set()
+    branch_register = re.compile(rb"[\x00\x20\x40\x60\x80\xa0\xc0\xe0][\x00-\x03]\x1f\xd6")
+    for lo, hi in code_ranges:
+        beginning, end = lo - image_base, hi - image_base
+        for match in branch_register.finditer(image, beginning + 44, end):
+            pos = match.start()
+            if pos & 3:
+                continue
+            instructions = struct.unpack_from("<12I", image, pos - 44)
+            branch = instructions[-1]
+            add_offset = instructions[-2]
+            if (add_offset & 0xffe0fc00) != 0x8b000000 or ((branch >> 5) & 31) != (add_offset & 31):
+                continue
+
+            load_index = next((i for i in range(9, 6, -1)
+                               if instructions[i] & 0xffe0fc00 == 0xb8a07800), None)
+            if load_index is None:
+                continue
+            load = instructions[load_index]
+            table_register = (load >> 5) & 31
+            index_register = (load >> 16) & 31
+            offset_register = load & 31
+            if (table_register == offset_register or
+                sorted(((add_offset >> 5) & 31, (add_offset >> 16) & 31)) !=
+                sorted((table_register, offset_register))):
+                continue
+            # Code in the switch can initialize unrelated registers before branching.
+            if not all(word == 0x2f00e400 or (  # movi d0, #0
+                ((word & 0xffc00000) == 0x91000000 or (word & 0xffe0ffe0) == 0x2a0003e0) and
+                (word & 31) not in (table_register, offset_register)
+            ) for word in instructions[load_index + 1:-2]):
+                continue
+
+            add_index = load_index - 1
+            address_register = table_register
+            copy = instructions[add_index]
+            if (copy & 0xffe0ffff) == (0xaa0003e0 | table_register):  # mov Xtable, Xaddress
+                address_register = (copy >> 16) & 31
+                add_index -= 1
+            add_low = instructions[add_index]
+            if (add_low & 0xffc003ff) != (0x91000000 | address_register << 5 | address_register):
+                continue
+            page_index = add_index - 1
+            source_register = index_register
+            possible_move = instructions[page_index]
+            if (possible_move & 0xffe0ffff) == (0x2a0003e0 | index_register):
+                source_register = (possible_move >> 16) & 31
+                page_index -= 1
+            page = instructions[page_index]
+            guard = instructions[page_index - 1]
+            if ((page & 0x9f00001f) != (0x90000000 | address_register) or
+                (guard & 0xff00001f) != 0x54000008):  # b.hi
+                continue
+
+            # Stores can separate CMP from B.HI without changing the flags or selector.
+            bound_index = page_index - 2
+            while bound_index > 0:
+                word = instructions[bound_index]
+                single_store = word & 0xffe00000 == 0xf8000000
+                writes_back = word & 0xc00 in (0x400, 0xc00)
+                changes_selector = writes_back and (word >> 5) & 31 == source_register
+                if not ((single_store and not changes_selector) or
+                        word & 0xbfc00000 == 0xb9000000 or
+                        word & 0xffc00000 == 0xa9000000):
+                    break
+                bound_index -= 1
+            bound = instructions[bound_index]
+            if (bound & 0xffc003ff) != (0x7100001f | source_register << 5):
+                continue
+            count = ((bound >> 10) & 0xfff) + 1
+            page_delta = ((page >> 29) & 3) | (((page >> 5) & 0x7ffff) << 2)
+            if page_delta & 0x100000:
+                page_delta -= 0x200000
+            page_pc = image_base + pos - (len(instructions) - 1 - page_index) * 4
+            table = (page_pc & ~0xfff) + (page_delta << 12) + ((add_low >> 10) & 0xfff)
+            table_pos = table - image_base
+            if not 0 <= table_pos <= len(image) - count * 4:
+                continue
+
+            cases = [table + displacement for displacement in struct.unpack_from(f"<{count}i", image, table_pos)]
+            if all(lo <= target < hi and target % 4 == 0 for target in cases):
+                targets.update(cases)
+    return sorted(targets)
+
+
+def framed_function_entries(image, image_base, code_ranges):
+    """Find frame prologues beyond an unconditional jump or return."""
+    import re
+
+    entries = []
+    frame_push = re.compile(rb"\xfd[\x7b\xfb][\x80-\xbf]\xa9")  # stp x29, x30, [sp, #-n]!
+    for lo, hi in code_ranges:
+        for match in frame_push.finditer(image, lo - image_base + 4, hi - image_base):
+            pos = match.start()
+            if pos & 3:
+                continue
+            previous = struct.unpack_from("<I", image, pos - 4)[0]
+            if previous & 0xfc000000 == 0x14000000 or previous == 0xd65f03c0:
+                entries.append(image_base + pos)
+    return entries
+
+
 def main(argv):
     if len(argv) < 3:
         die("usage: elf-image.py <layout> <out.img> [--stubs <count|auto>] [--stubs-out <file>]\n"
-            "                        [--symbols-out <file> --want a,b,...] [--imports-out <file>]")
+            "                        [--symbols-out <file> --want a,b,...] [--imports-out <file>]\n"
+            "                        [--weak-host a,b,...]")
     layout, out = argv[1], argv[2]
     imports_out = None
     stubs_out = None
     symbols_out = None
     want = []
+    host_symbols = set()
     stub_arg = None
     reserved = {}   # stub number -> host symbol the build intercepts even though it is defined
     rest = argv[3:]
@@ -344,6 +459,9 @@ def main(argv):
             rest = rest[2:]
         elif rest[0] == "--want" and len(rest) > 1:
             want += [n for n in rest[1].split(",") if n]
+            rest = rest[2:]
+        elif rest[0] == "--weak-host" and len(rest) > 1:
+            host_symbols.update(n for n in rest[1].split(",") if n)
             rest = rest[2:]
         elif rest[0] == "--stubs" and len(rest) > 1:
             stub_arg = rest[1]
@@ -381,7 +499,11 @@ def main(argv):
     for l in libs:
         name = os.path.basename(l["path"])
         for sym in l["symbols"]:
-            if not sym["defined"] or not sym["name"] or sym["kind"] == STT_TLS:
+            if not sym["name"] or sym["kind"] == STT_TLS:
+                continue
+            if not sym["defined"]:
+                if sym["binding"] != STB_WEAK:
+                    host_symbols.add(sym["name"])
                 continue
             address = l["base"] + sym["value"]
             entry = {
@@ -396,7 +518,7 @@ def main(argv):
     counts = {}
     relocated = set() if symbols_out else None
     for l in libs:
-        for r_type, n in apply_relocations(l, image, defined, imports, relocated).items():
+        for r_type, n in apply_relocations(l, image, defined, host_symbols, imports, relocated).items():
             counts[r_type] = counts.get(r_type, 0) + n
 
     # Host calls: one numbered stub each, in name order so a rebuild of the same guests
@@ -464,6 +586,8 @@ def main(argv):
                        "stub_base": stub_base if stub_count else 0,
                        "stub_count": stub_count,
                        "code_relocations": code_relocations,
+                       "jump_targets": relative_jump_targets(image, image_base, code_ranges),
+                       "function_prologues": framed_function_entries(image, image_base, code_ranges),
                        "symbols": {n: available[n] for n in want},
                        "libraries": {os.path.basename(l["path"]): {"base": l["base"], "span": l["span"]}
                                      for l in libs},

@@ -68,9 +68,27 @@ if (-not (Get-Command $Python -ErrorAction SilentlyContinue)) { throw "no Python
 
 # ---------------------------------------------------------------- the mod's hooks
 
-$reservedStubs = @('3840=JavaVM.GetEnv', '4080=JNI.GetModule')
+$reservedStubs = @('3800=OpenSL.Entries', '3814=OpenSL.Configuration',
+                   '3840=JavaVM.GetEnv', '4080=JNI.GetModule')
+$coverage = @()
 if ($Hooks) {
     $Hooks = (Resolve-Path $Hooks).Path
+    $coveragePath = Join-Path $repo 'xbox\aot\startup-coverage-1.5.0.json'
+    $layoutFiles = @{}
+    foreach ($line in Get-Content -LiteralPath $Layout) {
+        if ($line -match '^\s*([^#].*?)\s+0x[0-9a-f]+\s*$') {
+            $entry = $Matches[1].Trim()
+            $layoutFiles[[IO.Path]::GetFileName($entry)] = $entry
+        }
+    }
+    foreach ($candidate in (Get-Content -LiteralPath $coveragePath -Raw | ConvertFrom-Json)) {
+        $entry = $layoutFiles[$candidate.library]
+        if (!$entry) { continue }
+        if (![IO.Path]::IsPathRooted($entry)) { $entry = Join-Path (Split-Path -Parent $Layout) $entry }
+        if ((Get-FileHash -LiteralPath $entry -Algorithm SHA256).Hash -eq $candidate.sha256) {
+            $coverage += $candidate
+        }
+    }
     Say 'baking the hook sites'
     $hookDir = Join-Path $OutDir 'hooks'
     & $Python (Join-Path $repo 'tools\build-hooks.py') $Layout $Hooks $hookDir
@@ -93,6 +111,7 @@ $nimbleLaunch = 'libPVZ2.so:Java_com_ea_nimble_bridge_NimbleCppApplicationLifeCy
 $want = "__cxa_guard_acquire,__cxa_guard_release,libNimble.so:JNI_OnLoad,libPVZ2.so:JNI_OnLoad,A64HookFunction,A64HookFunctionV,$nimbleLaunch"
 & $Python (Join-Path $repo 'tools\elf-image.py') $Layout $img `
         --stubs auto --stubs-out $stubs --symbols-out $symbols --want $want `
+        --weak-host pthread_create,pthread_key_delete `
         --imports-out (Join-Path $OutDir 'imports.json') --reserve ($reservedStubs -join ',') > $report
 if ($LASTEXITCODE -ne 0) { throw "elf-image.py failed (exit $LASTEXITCODE)" }
 
@@ -108,7 +127,16 @@ $startup = Join-Path $OutDir 'startup-entries.txt'
 $startupPcs = @($constructors) + @($geo.symbols.'libNimble.so:JNI_OnLoad'.address, $geo.symbols.'libPVZ2.so:JNI_OnLoad'.address)
 $startupPcs += $geo.symbols.$nimbleLaunch.address
 $startupPcs += @($geo.code_relocations)
-$startupPcs | ForEach-Object { '{0:x}' -f [uint64]$_ } | Set-Content -Path $startup -Encoding ascii
+$startupPcs += @($geo.jump_targets)
+$startupPcs += @($geo.function_prologues)
+foreach ($module in $coverage) {
+    $moduleBase = [uint64]$geo.libraries.($module.library).base
+    $startupPcs += @($module.offsets | ForEach-Object { $moduleBase + [Convert]::ToUInt64($_, 16) })
+    Say ("adding {0} recorded startup entries for {1}" -f $module.offsets.Count, $module.library)
+}
+Say ("adding {0} relative jump table targets" -f $geo.jump_targets.Count)
+Say ("adding {0} frame prologues" -f $geo.function_prologues.Count)
+$startupPcs | Sort-Object -Unique | ForEach-Object { '{0:x}' -f [uint64]$_ } | Set-Content -Path $startup -Encoding ascii
 Say ("image {0:N1} MB, base 0x{1:x}, span 0x{2:x}" -f ($geo.image_span / 1MB), $geo.image_base, $geo.image_span)
 Say ("stubs {0}, base 0x{1:x}, host symbols {2}" -f $stubTable.count, $stubTable.base, ($stubTable.stubs.Count - 1))
 

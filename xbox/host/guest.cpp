@@ -843,7 +843,7 @@ void phase0_guest_image_probe(phase0_metrics *m, HMODULE gles, void *context,
         wchar_t *separator = length && length < _countof(packaged_storage_root) ?
             wcsrchr(packaged_storage_root, L'\\') : nullptr;
         if (separator) *separator = L'\0';
-        const guest_startup_video video = {gles, context, present, progress};
+        const guest_startup_video video = {gles, context, present, progress, phase0_memory_numbers};
         const auto result = startup_run(disp, lo, cpu, scratch, run_function,
                                         phase0_local_folder(), separator ? packaged_storage_root : nullptr,
                                         gles ? STARTUP_DRAW_GAME : STARTUP_BOOT_GAME,

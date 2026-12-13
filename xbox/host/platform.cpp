@@ -91,7 +91,9 @@ void read_package_identity(phase0_metrics *m)
     }
 }
 
-void read_memory_numbers(unsigned long long *usage, unsigned long long *limit)
+} /* namespace */
+
+void phase0_memory_numbers(unsigned long long *usage, unsigned long long *limit)
 {
     *usage = 0;
     *limit = 0;
@@ -102,8 +104,6 @@ void read_memory_numbers(unsigned long long *usage, unsigned long long *limit)
     statics->get_AppMemoryUsage(usage);
     statics->get_AppMemoryUsageLimit(limit);
 }
-
-} /* namespace */
 
 unsigned long long phase0_now_us(void)
 {
@@ -236,7 +236,7 @@ int phase0_load_probe_dll(phase0_metrics *m)
 
 void phase0_memory_probe(phase0_metrics *m, bool measure_ceiling)
 {
-    read_memory_numbers(&m->mem_usage, &m->mem_limit);
+    phase0_memory_numbers(&m->mem_usage, &m->mem_limit);
     phase0_log("memory: AppMemoryUsage=%llu MB  AppMemoryUsageLimit=%llu MB",
                m->mem_usage / (1024 * 1024), m->mem_limit / (1024 * 1024));
     if (!measure_ceiling) return;

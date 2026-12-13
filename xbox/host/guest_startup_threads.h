@@ -135,8 +135,9 @@ static void startup_wake_workers(void)
         WakeAllConditionVariable(&condition->changed);
 }
 
-static int startup_guest_callback(void *cpu, unsigned long long entry,
-                                  const unsigned long long *args, unsigned count)
+static int startup_guest_callback_result(void *cpu, unsigned long long entry,
+                                         const unsigned long long *args, unsigned count,
+                                         unsigned long long *result)
 {
     __declspec(align(16)) unsigned char callback_cpu[SNX_CPU_SIZE];
     memcpy(callback_cpu, cpu, sizeof callback_cpu);
@@ -144,7 +145,15 @@ static int startup_guest_callback(void *cpu, unsigned long long entry,
     for (unsigned i = 0; i < count; ++i) x[i] = args[i];
     x[30] = 0xDEADBEEF0ull;
     cpu_u64(callback_cpu, SNX_CPU_PC, entry);
-    return call_guest(startup.dispatch[(entry - startup.code_lo) >> 2], callback_cpu, entry);
+    const int fault = call_guest(startup.dispatch[(entry - startup.code_lo) >> 2], callback_cpu, entry);
+    if (!fault && result) *result = x[0];
+    return fault;
+}
+
+static int startup_guest_callback(void *cpu, unsigned long long entry,
+                                  const unsigned long long *args, unsigned count)
+{
+    return startup_guest_callback_result(cpu, entry, args, count, NULL);
 }
 
 static int startup_once(void *cpu, unsigned long long *x)
@@ -176,6 +185,8 @@ static int startup_semaphore_svc(void *cpu, const char *name, unsigned long long
             memset(count, 0, 16); /* Bionic LP64 sem_t */
             *count = (uint32_t)x[2];
         }
+    } else if (!strcmp(op, "destroy")) {
+        /* No separate host allocation belongs to an unnamed semaphore. */
     } else if (!strcmp(op, "wait")) {
         while (!*count) startup_wait(cpu, &startup.thread_changed);
         --*count;
