@@ -431,6 +431,8 @@ typedef struct {
 
 static guest_answers *g_guest;
 
+#include "../xbox/host/guest_audio.h"
+#define PVZ2_AUDIO_LOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 #include "../xbox/host/guest_startup.h"
 #include "../xbox/host/angle_surface.h"
 

@@ -124,6 +124,7 @@ $splash = [System.Drawing.Image]::FromFile((Join-Path $root "assets\splashscreen
 try {
     Save-ShellImage $splash "SplashScreen" 620 300 -Fit
     Save-ShellImage $splash "SplashScreen.scale-200" 1240 600 -Fit
+    Save-ShellImage $splash "StartupArtwork" 1920 1080
 } finally {
     $splash.Dispose()
 }
@@ -174,9 +175,9 @@ if errorlevel 1 exit /b 1
 cd /d "%~dp0"
 if errorlevel 1 exit /b 1
 $zlibCompile
-cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 $zlibFlags /Foobj\ /Fdobj\xbox-host.pdb "$rel\main.cpp" "$rel\platform.cpp" "$rel\render.cpp" "$rel\angle.cpp" "$rel\net.cpp" "$rel\guest.cpp" "$rel\fulltrust_stub.cpp"
+cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DPVZ2_GUEST_AUDIO $zlibFlags /Foobj\ /Fdobj\xbox-host.pdb "$rel\main.cpp" "$rel\platform.cpp" "$rel\render.cpp" "$rel\angle.cpp" "$rel\net.cpp" "$rel\guest.cpp" "$rel\guest_audio.cpp" "$rel\fulltrust_stub.cpp"
 if errorlevel 1 exit /b 1
-link /nologo /OUT:stage\$exeName /SUBSYSTEM:WINDOWS /APPCONTAINER /ENTRY:wWinMainCRTStartup /PDB:obj\xbox-host-link.pdb /IMPLIB:obj\xbox-host.lib obj\main.obj obj\platform.obj obj\render.obj obj\angle.obj obj\net.obj obj\guest.obj obj\fulltrust_stub.obj $zlibObject WindowsApp.lib d3d11.lib ws2_32.lib
+link /nologo /OUT:stage\$exeName /SUBSYSTEM:WINDOWS /APPCONTAINER /ENTRY:wWinMainCRTStartup /PDB:obj\xbox-host-link.pdb /IMPLIB:obj\xbox-host.lib obj\main.obj obj\platform.obj obj\render.obj obj\angle.obj obj\net.obj obj\guest.obj obj\guest_audio.obj obj\fulltrust_stub.obj $zlibObject WindowsApp.lib d3d11.lib ws2_32.lib windowscodecs.lib xaudio2.lib
 if errorlevel 1 exit /b 1
 cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\probe\ /Fdobj\probe.pdb "$rel\probe\package_probe.cpp"
 if errorlevel 1 exit /b 1

@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MIT */
 #include <winsock2.h>
 #include "host.h"
+#include "guest_audio.h"
 
 #include "../guest/pvz2_guest.h"
 
@@ -273,7 +274,7 @@ HANDLE open_beside_module(const wchar_t *name)
     return h;
 }
 
-bool read_beside_module(const wchar_t *name, void **data, size_t *size)
+bool read_beside_module(const wchar_t *name, void **data, size_t *size, size_t extra = 0)
 {
     HANDLE h = open_beside_module(name);
     if (h == INVALID_HANDLE_VALUE) return false;
@@ -282,7 +283,7 @@ bool read_beside_module(const wchar_t *name, void **data, size_t *size)
         CloseHandle(h);
         return false;
     }
-    void *buf = VirtualAlloc(nullptr, (size_t)len.QuadPart, MEM_COMMIT | MEM_RESERVE,
+    void *buf = VirtualAlloc(nullptr, (size_t)len.QuadPart + extra, MEM_COMMIT | MEM_RESERVE,
                              PAGE_READWRITE);
     if (!buf) {
         CloseHandle(h);
@@ -540,6 +541,7 @@ struct guest_state {
 
 guest_state g_guest_state;
 
+#define PVZ2_AUDIO_LOG xbox_log
 #include "guest_startup.h"
 
 /* Where a site's slot and trampoline are, from the generated hook table. The self-test
@@ -688,20 +690,25 @@ void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
     const struct aot_descriptor *d = get ? get() : nullptr;
     if (!d || d->abi != kAotAbi || !d->count) {
         xbox_log("guest image: the descriptor is missing or ABI %u (want %u)", d ? d->abi : 0, kAotAbi);
+        FreeLibrary(dll);
         return;
     }
     m->gi_entries = (unsigned int)(d->count > 0xFFFFFFFFull ? 0xFFFFFFFFull : d->count);
 
-    void *blob = nullptr;
+    /* Read straight into the writable guest arena. Scratch follows the image. */
+    const size_t scratch_size = 0x100000;
+    void *arena = nullptr;
     size_t blob_size = 0;
-    if (!read_beside_module(L"pvz2_guest.img", &blob, &blob_size)) {
+    if (!read_beside_module(L"pvz2_guest.img", &arena, &blob_size, scratch_size + 15)) {
         xbox_log("guest image: no pvz2_guest.img beside the module (%lu)", GetLastError());
+        FreeLibrary(dll);
         return;
     }
     if (blob_size != (size_t)SNX_GUEST_IMAGE_SPAN) {
         xbox_log("guest image: pvz2_guest.img is %zu bytes, the header says 0x%llx; rebuild it",
                    blob_size, (unsigned long long)SNX_GUEST_IMAGE_SPAN);
-        VirtualFree(blob, 0, MEM_RELEASE);
+        VirtualFree(arena, 0, MEM_RELEASE);
+        FreeLibrary(dll);
         return;
     }
 
@@ -718,27 +725,22 @@ void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
     void *cpu = VirtualAlloc(nullptr, SNX_CPU_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     rt_api *rt = (rt_api *)VirtualAlloc(nullptr, sizeof(rt_api), MEM_COMMIT | MEM_RESERVE,
                                         PAGE_READWRITE);
-    /* Scratch after the image holds the guest's stack and host-provided tables. */
-    const size_t scratch_size = 0x100000;
-    void *arena = VirtualAlloc(nullptr, blob_size + scratch_size + 15, MEM_COMMIT | MEM_RESERVE,
-                               PAGE_READWRITE);
-    if (!disp || !cpu || !rt || !arena) {
+    if (!disp || !cpu || !rt) {
         xbox_log("guest image: out of memory (disp=%p cpu=%p rt=%p arena=%p)",
                    (void *)disp, cpu, (void *)rt, arena);
-        VirtualFree(blob, 0, MEM_RELEASE);
+        if (disp) VirtualFree(disp, 0, MEM_RELEASE);
+        if (cpu) VirtualFree(cpu, 0, MEM_RELEASE);
+        if (rt) VirtualFree(rt, 0, MEM_RELEASE);
+        VirtualFree(arena, 0, MEM_RELEASE);
+        FreeLibrary(dll);
         return;
     }
-    memset(disp, 0, slots * sizeof(void *));
+    /* VirtualAlloc supplies zeroed pages, including untranslated dispatch slots. */
     for (unsigned long long i = 0; i < d->count; ++i) {
         unsigned long long a = d->addresses[i];
         if (a < lo || a >= hi || (a & 3)) continue;
         disp[(a - lo) >> 2] = d->functions[i];
     }
-    memset(cpu, 0, SNX_CPU_SIZE);
-    memset(rt, 0, sizeof *rt);
-    memcpy(arena, blob, blob_size);
-    VirtualFree(blob, 0, MEM_RELEASE);
-
     rt->svc = guest_svc;
     rt->undef = guest_undef;
     rt->note_hint = guest_note_hint;

@@ -480,6 +480,12 @@ typedef struct {
     struct startup_zlib_stream *zlib_streams;
     struct startup_gzip_file *gzip_files;
     struct startup_sl_object *sl_objects;
+#ifdef PVZ2_GUEST_AUDIO
+    struct guest_audio_output *sl_output;
+    int sl_output_attempted;
+    HANDLE sl_ready;
+    startup_thread *sl_thread;
+#endif
     unsigned long long armcap_value;
     unsigned long long openssl_conf_value;
     unsigned long long guest_lconv;
@@ -2682,6 +2688,12 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
         x[0] = 0;
         return;
     }
+    if (name && !strcmp(name, "pthread_mutex_destroy")) {
+        uint32_t *mutex = (uint32_t *)startup_host_ptr(cpu, x[0]);
+        x[0] = mutex[1] ? EBUSY : 0;
+        if (!x[0]) memset(mutex, 0, 40); /* Bionic LP64 pthread_mutex_t */
+        return;
+    }
     if (name && (!strcmp(name, "pthread_mutex_lock") || !strcmp(name, "pthread_mutex_trylock"))) {
         uint32_t *mutex = (uint32_t *)startup_host_ptr(cpu, x[0]);
         x[0] = startup_mutex_lock(cpu, mutex, !strcmp(name, "pthread_mutex_trylock"));
@@ -3125,6 +3137,9 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     }
     result.ok = !result.entry && !result.fault && result.hooks_installed == HOOK_SITES_COUNT;
     startup_stop_workers();
+#ifdef PVZ2_GUEST_AUDIO
+    startup_sl_shutdown();
+#endif
     cpu_ptr(cpu, SNX_CPU_THREAD, NULL);
     for (unsigned i = 0; i < startup.pthread_key_count; ++i)
         TlsFree(startup.pthread_keys[i].index);

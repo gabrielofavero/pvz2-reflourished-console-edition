@@ -171,7 +171,6 @@ void run_game(ICoreWindow *window, ICoreDispatcher *dispatcher, xbox_metrics &m)
     if (xbox && m.mem_limit && m.mem_limit < (2ull << 30) && !confirm_app_mode(dispatcher, m)) return;
     if (g_closed) return;
     m.boot_launch_step = "booting game";
-    xbox_report(&m);
     xbox_angle_run(window, &m, [](void *context) -> int {
         pump(static_cast<ICoreDispatcher *>(context));
         return !g_closed;
@@ -282,6 +281,7 @@ public:
 
     HRESULT STDMETHODCALLTYPE Run() override
     {
+        if (window_) window_->Activate();
         xbox_log_start();
         boot_trace("10 view Run()");
         xbox_net_start();
@@ -298,7 +298,6 @@ public:
             if (const auto core = winrt::Windows::UI::Core::CoreWindow::GetForCurrentThread()) {
                 closed = core.Closed(winrt::auto_revoke, [](auto const &, auto const &) { g_closed = true; });
             }
-            window_->Activate();
             if (xbox_game_packaged()) {
                 run_game(window_.Get(), dispatcher.Get(), m);
                 return S_OK;

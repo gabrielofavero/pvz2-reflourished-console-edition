@@ -16,7 +16,7 @@ An in-development port of *Plants vs. Zombies 2: Reflourished* 1.5.0 for Xbox De
 
 ## Xbox startup
 
-The Xbox shell displays artwork from `assets/splashscreen.png` while the game starts. The game uses the active Xbox display resolution at launch, with the window size as a fallback.
+The Xbox shell centers a small UWP splash image during activation. As soon as the game surface is ready, the host displays `assets/splashscreen.png` full-screen while the translated game loads. The game uses the active Xbox display resolution at launch, with the window size as a fallback.
 
 If Xbox starts the game in App Mode, the launch prompt lets you continue or exit. To switch modes, highlight PvZ2 Reflourished in Dev Home, open **View details**, set **App type** to **Game**, and relaunch.
 
@@ -31,7 +31,7 @@ If Xbox starts the game in App Mode, the launch prompt lets you continue or exit
 
 ## Remaining work
 
-1. **Verify a full level on console.** Exercise the controller modes, text entry, save persistence, and suspend/resume. Implement audio and network services.
+1. **Verify a full level on console.** Exercise the controller modes, text entry, XAudio2 playback, save persistence, and suspend/resume. Implement the remaining network services.
 2. **Prepare a release.** Validate clean builds and sideloading, document how players supply their game files, and automate the build and packaging checks.
 
 See the [implementation plan](docs/IMPLEMENTATION-PLAN.md) for the proposed architecture and release criteria.

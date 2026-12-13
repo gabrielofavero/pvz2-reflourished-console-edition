@@ -3,6 +3,7 @@
 #include "host.h"
 #include "angle_surface.h"
 #include "game_surface_input.h"
+#include "startup_artwork.h"
 
 namespace {
 
@@ -59,6 +60,7 @@ void check_clear(GameSurface &state, HMODULE gles)
 void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), void *window_context,
                       bool diagnostics)
 {
+    const auto started = xbox_now_us();
     HMODULE egl = LoadPackagedLibrary(L"libEGL.dll", 0);
     HMODULE gles = egl ? LoadPackagedLibrary(L"libGLESv2.dll", 0) : nullptr;
     if (!gles) {
@@ -74,17 +76,12 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
     if (diagnostics) xbox_render_destroy();
     GameSurface state = {{}, m, pump_window, window_context,
                          static_cast<ABI::Windows::UI::Core::ICoreWindow *>(window), game_overlay::Overlay(gles)};
-    load_controller_settings(state.controller.settings);
     using namespace winrt::Windows::UI::Core;
+    CoreWindow core_window{nullptr};
     CoreWindow::Activated_revoker activation;
     winrt::Windows::Foundation::Collections::PropertySet native_window{nullptr};
     try {
-        const auto core_window = CoreWindow::GetForCurrentThread();
-        activation = core_window.Activated(winrt::auto_revoke,
-            [&state](auto const &, auto const &args) {
-                state.window_active = args.WindowActivationState() != CoreWindowActivationState::Deactivated;
-            });
-        bind_external_input(state, core_window);
+        core_window = CoreWindow::GetForCurrentThread();
         if (m->display_width > 0 && m->display_height > 0) {
             const winrt::Windows::Foundation::Collections::PropertySet properties;
             properties.Insert(L"EGLNativeWindowTypeProperty", core_window);
@@ -113,12 +110,29 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
         m->width = m->angle_width;
         m->height = m->angle_height;
         m->device_ok = m->swapchain_ok = 1;
+        m->angle_presented = draw_startup_artwork(gles, state.egl);
+        if (m->angle_presented)
+            xbox_log("startup artwork: presented after %llu ms", (xbox_now_us() - started) / 1000);
+        else
+            xbox_log("startup artwork: could not present");
+    }
+    load_controller_settings(state.controller.settings);
+    try {
+        if (core_window) {
+            activation = core_window.Activated(winrt::auto_revoke,
+                [&state](auto const &, auto const &args) {
+                    state.window_active = args.WindowActivationState() != CoreWindowActivationState::Deactivated;
+                });
+            bind_external_input(state, core_window);
+        }
+    } catch (const winrt::hresult_error &error) {
+        xbox_log("game input setup: 0x%08x", static_cast<unsigned>(error.code().value));
     }
     xbox_log("ANGLE: %s, %dx%d, present=%d, EGL error=0x%x", m->angle_step,
                m->angle_width, m->angle_height, m->angle_presented, (unsigned)m->angle_egl_error);
     xbox_report(m);
 
-    if (ready && m->angle_width > 8 && m->angle_height > 8)
+    if (ready && m->angle_width > 8 && m->angle_height > 8 && pump_window(window_context))
         xbox_guest_image_probe(m, gles, &state, present_game_frame, publish_step, poll_game_input);
     else if (diagnostics)
         xbox_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr, nullptr);

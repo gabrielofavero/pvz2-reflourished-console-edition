@@ -366,6 +366,43 @@ static DWORD WINAPI startup_worker(void *argument)
     return 0;
 }
 
+static startup_thread *startup_allocate_thread(void *cpu, uint64_t requested, uint64_t requested_guard)
+{
+    startup_thread *thread = (startup_thread *)HeapAlloc(startup.heap, HEAP_ZERO_MEMORY,
+                                                         sizeof *thread + 15 + SNX_CPU_SIZE);
+    if (!thread) return NULL;
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    const size_t page = system.dwPageSize;
+    const size_t stack_size = ((size_t)requested + page - 1) & ~(page - 1);
+    const size_t guard = ((size_t)requested_guard + page - 1) & ~(page - 1);
+    unsigned char *memory = (unsigned char *)VirtualAlloc(NULL, guard + stack_size + page,
+                                                          MEM_RESERVE, PAGE_NOACCESS);
+    if (!memory || !VirtualAlloc(memory + guard, stack_size + page, MEM_COMMIT, PAGE_READWRITE)) {
+        if (memory) VirtualFree(memory, 0, MEM_RELEASE);
+        HeapFree(startup.heap, 0, thread);
+        return NULL;
+    }
+
+    unsigned char *tls = memory + guard + stack_size;
+    thread->stack_memory = memory;
+    thread->cpu = (void *)(((uintptr_t)(thread + 1) + 15) & ~(uintptr_t)15);
+    thread->stack_top = startup_guest_ptr(cpu, tls);
+    thread->guest_errno = startup_guest_ptr(cpu, tls + 0x100);
+    thread->locale = UINT64_MAX; /* LC_GLOBAL_LOCALE */
+    cpu_ptr(thread->cpu, SNX_CPU_MEM, startup_host_ptr(cpu, 0));
+    cpu_ptr(thread->cpu, SNX_CPU_DISP, startup.dispatch);
+    cpu_u64(thread->cpu, SNX_CPU_CODE_LO, startup.code_lo);
+    cpu_u64(thread->cpu, SNX_CPU_CODE_HI, startup.code_hi);
+    cpu_ptr(thread->cpu, SNX_CPU_RT, *(void **)((char *)cpu + SNX_CPU_RT));
+    cpu_ptr(thread->cpu, SNX_CPU_THREAD, thread);
+    cpu_u64(thread->cpu, SNX_CPU_TPIDR, startup_guest_ptr(cpu, tls));
+    const unsigned long long tpidr = *(unsigned long long *)((char *)cpu + SNX_CPU_TPIDR);
+    memcpy(tls + 0x28, startup_host_ptr(cpu, tpidr + 0x28), sizeof(uint64_t)); /* stack canary */
+    cpu_x(thread->cpu)[31] = thread->stack_top;
+    return thread;
+}
+
 static int startup_create_thread(void *cpu, unsigned long long *x)
 {
     const startup_thread_attr *attr = x[1] ?
@@ -378,50 +415,19 @@ static int startup_create_thread(void *cpu, unsigned long long *x)
         x[0] = 11; /* EAGAIN */
         return 1;
     }
-
-    startup_thread *thread = (startup_thread *)HeapAlloc(startup.heap, HEAP_ZERO_MEMORY,
-                                                         sizeof *thread + 15 + SNX_CPU_SIZE);
+    startup_thread *thread = startup_allocate_thread(cpu, requested, requested_guard);
     if (!thread) {
         x[0] = 11; /* EAGAIN */
         return 1;
     }
-    SYSTEM_INFO system;
-    GetSystemInfo(&system);
-    const size_t page = system.dwPageSize;
-    const size_t stack_size = ((size_t)requested + page - 1) & ~(page - 1);
-    const size_t guard = ((size_t)requested_guard + page - 1) & ~(page - 1);
-    unsigned char *memory = (unsigned char *)VirtualAlloc(NULL, guard + stack_size + page,
-                                                          MEM_RESERVE, PAGE_NOACCESS);
-    if (!memory || !VirtualAlloc(memory + guard, stack_size + page, MEM_COMMIT, PAGE_READWRITE)) {
-        if (memory) VirtualFree(memory, 0, MEM_RELEASE);
-        HeapFree(startup.heap, 0, thread);
-        x[0] = 11; /* EAGAIN */
-        return 1;
-    }
-
-    unsigned char *tls = memory + guard + stack_size;
-    thread->stack_memory = memory;
-    thread->cpu = (void *)(((uintptr_t)(thread + 1) + 15) & ~(uintptr_t)15);
     thread->entry = x[2];
     thread->argument = x[3];
-    thread->stack_top = startup_guest_ptr(cpu, tls);
-    thread->guest_errno = startup_guest_ptr(cpu, tls + 0x100);
-    thread->locale = UINT64_MAX; /* LC_GLOBAL_LOCALE */
     thread->id = startup.worker_count + 2;
     thread->detached = attr && (attr->flags & 1);
-    cpu_ptr(thread->cpu, SNX_CPU_MEM, startup_host_ptr(cpu, 0));
-    cpu_ptr(thread->cpu, SNX_CPU_DISP, startup.dispatch);
-    cpu_u64(thread->cpu, SNX_CPU_CODE_LO, startup.code_lo);
-    cpu_u64(thread->cpu, SNX_CPU_CODE_HI, startup.code_hi);
-    cpu_ptr(thread->cpu, SNX_CPU_RT, *(void **)((char *)cpu + SNX_CPU_RT));
-    cpu_ptr(thread->cpu, SNX_CPU_THREAD, thread);
-    cpu_u64(thread->cpu, SNX_CPU_TPIDR, startup_guest_ptr(cpu, tls));
-    const unsigned long long tpidr = *(unsigned long long *)((char *)cpu + SNX_CPU_TPIDR);
-    memcpy(tls + 0x28, startup_host_ptr(cpu, tpidr + 0x28), sizeof(uint64_t)); /* stack canary */
 
     thread->handle = CreateThread(NULL, 0, startup_worker, thread, 0, NULL);
     if (!thread->handle) {
-        VirtualFree(memory, 0, MEM_RELEASE);
+        VirtualFree(thread->stack_memory, 0, MEM_RELEASE);
         HeapFree(startup.heap, 0, thread);
         x[0] = 11; /* EAGAIN */
         return 1;
@@ -472,11 +478,21 @@ static void startup_stop_workers(void)
 {
     startup.stopping = 1;
     startup_wake_workers();
+#ifdef PVZ2_GUEST_AUDIO
+    if (startup.sl_ready) SetEvent(startup.sl_ready);
+#endif
     LeaveCriticalSection(&startup.execution);
     for (startup_thread *thread = startup.workers; thread; thread = thread->next) {
         WaitForSingleObject(thread->handle, INFINITE);
         CloseHandle(thread->handle);
         VirtualFree(thread->stack_memory, 0, MEM_RELEASE);
     }
+#ifdef PVZ2_GUEST_AUDIO
+    if (startup.sl_thread) {
+        WaitForSingleObject(startup.sl_thread->handle, INFINITE);
+        CloseHandle(startup.sl_thread->handle);
+        VirtualFree(startup.sl_thread->stack_memory, 0, MEM_RELEASE);
+    }
+#endif
     DeleteCriticalSection(&startup.execution);
 }
