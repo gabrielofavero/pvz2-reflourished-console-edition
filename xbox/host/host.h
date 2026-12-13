@@ -17,6 +17,7 @@
 
 #include <windows.h>
 #include <stdint.h>
+#include "game_input.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -81,6 +82,10 @@ typedef struct phase0_metrics {
     int pad_connected;
     uint32_t pad_buttons;
     int pad_samples;         /* frames that saw a reading */
+    unsigned game_input_events;
+    int game_keyboard;
+    int game_keyboard_visible;
+    int game_controller_screen, game_controller_settings;
 
     /* housekeeping */
     unsigned int frames;
@@ -202,6 +207,8 @@ int  phase0_load_probe_dll(phase0_metrics* m);          /* gate 1 */
 void phase0_memory_probe(phase0_metrics* m, bool measure_ceiling); /* gate 2 */
 void phase0_memory_numbers(unsigned long long *usage, unsigned long long *limit);
 int  phase0_pad_poll(phase0_pad* out);                  /* gate 4; 1 when a pad was read */
+int  phase0_pad_poll_at(unsigned index, phase0_pad* out, unsigned* count);
+void phase0_pad_vibrate_at(unsigned index, double low, double high);
 void phase0_identity(phase0_metrics* m);                /* package version and family */
 /* Which graphics modules this SystemOS has. Every one of them is delay-loaded,
  * so the app starts and reports even when one is missing. */
@@ -214,7 +221,8 @@ void phase0_aot_probe(phase0_metrics* m);
 void phase0_exec_probe(phase0_metrics* m);
 /* The real guest: its translated image, its memory image, and calls through host stubs. */
 void phase0_guest_image_probe(phase0_metrics* m, HMODULE gles, void* context,
-                              int (*present)(void*, unsigned), void (*progress)(void*, const char*, unsigned long long));
+                              int (*present)(void*, unsigned), void (*progress)(void*, const char*, unsigned long long),
+                              game_input_poll input);
 
 /* ---- rendering ---------------------------------------------------------- */
 int  phase0_render_create(void* core_window, phase0_metrics* m);  /* IDXGI core window */

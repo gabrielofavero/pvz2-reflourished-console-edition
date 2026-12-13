@@ -5,6 +5,7 @@
 
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
 
+#include "game_input.h"
 #include <errno.h>
 #include <math.h>
 
@@ -108,6 +109,8 @@ enum {
     CLASS_NIMBLE_INETWORK,
     CLASS_NIMBLE_NETWORK_STATUS,
     CLASS_ENUM,
+    CLASS_NIMBLE_SYNERGY,
+    CLASS_NIMBLE_ISYNERGY,
     REF_CLASS_LOADER,
     METHOD_GET_CLASS_LOADER,
     METHOD_LOAD_CLASS,
@@ -115,6 +118,8 @@ enum {
     METHOD_LOG_COMPONENT,
     METHOD_MTX_COMPONENT,
     METHOD_NETWORK_COMPONENT,
+    METHOD_SYNERGY_COMPONENT,
+    METHOD_SYNERGY_DATA_AVAILABLE,
     METHOD_ENUM_ORDINAL,
     METHOD_LOG_THRESHOLD,
     METHOD_LOG_WRITE,
@@ -161,6 +166,7 @@ typedef struct {
     int (*present)(void *context, unsigned frames_drawn);
     void (*progress)(void *context, const char *step, unsigned long long obb_bytes_read);
     void (*memory)(unsigned long long *usage, unsigned long long *limit);
+    game_input_poll input;
 } guest_startup_video;
 
 typedef struct startup_exit_callback {
@@ -236,6 +242,8 @@ static const char *const kStartupClasses[] = {
     "com/ea/nimble/INetwork",
     "com/ea/nimble/Network$Status",
     "java/lang/Enum",
+    "com/ea/nimble/SynergyEnvironment",
+    "com/ea/nimble/ISynergyEnvironment",
 };
 static const struct {
     unsigned class_handle;
@@ -287,6 +295,8 @@ static const struct {
     const char *signature;
     const char *string_result;
 } kGameMethods[] = {
+    {CLASS_NIMBLE_ISYNERGY, "getSynergyId", "()Ljava/lang/String;", ""},
+    {CLASS_NIMBLE_ISYNERGY, "getEADeviceId", "()Ljava/lang/String;", ""},
     {CLASS_GAME_APP, "GetBuildURL", "()Ljava/lang/String;", ""},
     {CLASS_GAME_APP, "Config_ConfigKeyExists", "(Ljava/lang/String;)Z"},
     {CLASS_GAME_APP, "Config_ConfigEraseKey", "(Ljava/lang/String;)V"},
@@ -461,6 +471,10 @@ typedef struct {
     uint64_t next_identity;
     int32_t width, height;
     const guest_startup_video *video;
+    game_input_queue input;
+    unsigned input_frame;
+    uint64_t input_bank, input_bank_for;
+    int keyboard;
     startup_config_entry *config;
     startup_aligned_allocation *aligned_allocations;
     struct startup_zlib_stream *zlib_streams;
@@ -910,6 +924,10 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
             x[0] = METHOD_LOG_THRESHOLD;
             return 1;
         }
+        if (x[1] == CLASS_NIMBLE_ISYNERGY && !strcmp(name, "isDataAvailable") && !strcmp(sig, "()Z")) {
+            x[0] = METHOD_SYNERGY_DATA_AVAILABLE;
+            return 1;
+        }
         if ((x[1] == CLASS_ENUM || x[1] == CLASS_NIMBLE_NETWORK_STATUS) &&
             !strcmp(name, "ordinal") && !strcmp(sig, "()I")) {
             x[0] = METHOD_ENUM_ORDINAL;
@@ -967,6 +985,11 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
             x[0] = METHOD_NETWORK_COMPONENT;
             return 1;
         }
+        if (x[1] == CLASS_NIMBLE_SYNERGY && !strcmp(name, "getComponent") &&
+            !strcmp(sig, "()Lcom/ea/nimble/ISynergyEnvironment;")) {
+            x[0] = METHOD_SYNERGY_COMPONENT;
+            return 1;
+        }
         if (x[1] == CLASS_NIMBLE_UTILITY && !strcmp(name, "registerReceiver") &&
             !strcmp(sig, "(Ljava/lang/String;Landroid/content/BroadcastReceiver;)V")) {
             x[0] = METHOD_NIMBLE_REGISTER_RECEIVER;
@@ -1003,6 +1026,10 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
     if (slot == JNI_CALL_STATIC_OBJECT_METHOD || slot == JNI_CALL_STATIC_OBJECT_METHOD_V) {
         if (x[1] == CLASS_NIMBLE_MTX && x[2] == METHOD_MTX_COMPONENT) { x[0] = CLASS_NIMBLE_IMTX; return 1; }
         if (x[1] == CLASS_NIMBLE_NETWORK && x[2] == METHOD_NETWORK_COMPONENT) { x[0] = CLASS_NIMBLE_INETWORK; return 1; }
+        if (x[1] == CLASS_NIMBLE_SYNERGY && x[2] == METHOD_SYNERGY_COMPONENT) {
+            x[0] = CLASS_NIMBLE_ISYNERGY;
+            return 1;
+        }
     }
     if ((slot == JNI_CALL_STATIC_VOID_METHOD || slot == JNI_CALL_STATIC_VOID_METHOD_V) &&
         x[1] == CLASS_NIMBLE_UTILITY && x[2] == METHOD_NIMBLE_REGISTER_RECEIVER) {
@@ -1096,13 +1123,17 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
             if ((slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V) &&
                 class_handle == CLASS_GAME_APP && (!strcmp(name, "Device_IsTablet") ||
                                                    !strcmp(name, "Device_IsKeyboardShowing"))) {
-                x[0] = 0;
+                x[0] = !strcmp(name, "Device_IsKeyboardShowing") && startup.keyboard != GAME_KEYBOARD_HIDDEN;
                 return 1;
             }
             if ((slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V) &&
                 class_handle == CLASS_GAME_APP && (!strcmp(name, "Device_ShowKeyboard") ||
                 !strcmp(name, "Device_ShowNumericKeyboard") || !strcmp(name, "Device_HideKeyboard"))) {
-                return 1; /* The launcher does not expose a soft keyboard yet. */
+                if (startup.video && startup.video->input) {
+                    startup.keyboard = !strcmp(name, "Device_HideKeyboard") ? GAME_KEYBOARD_HIDDEN :
+                                       !strcmp(name, "Device_ShowNumericKeyboard") ? GAME_KEYBOARD_NUMERIC : GAME_KEYBOARD_TEXT;
+                }
+                return 1;
             }
             if ((slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V) &&
                 class_handle == CLASS_GAME_APP && !strcmp(name, "UI_DidRecieveFocus")) return 1;
@@ -1110,9 +1141,11 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
                 class_handle == CLASS_GAME_APP && !strcmp(name, "UI_ProcessEvents")) {
                 const uint64_t handle = slot == JNI_CALL_BOOLEAN_METHOD_V ? startup_jni_object_arg(cpu, x[3]) : x[3];
                 const startup_local_ref *buffer = *startup_local(cpu, handle);
-                if (buffer && buffer->is_direct_buffer && buffer->direct_capacity >= sizeof(uint32_t))
-                    *(uint32_t *)startup_host_ptr(cpu, buffer->native_handle) = 0;
-                x[0] = 0; /* No Android UI events are pending. */
+                x[0] = 0;
+                if (buffer && buffer->is_direct_buffer) {
+                    const size_t capacity = buffer->direct_capacity < 1024 ? buffer->direct_capacity : 1024;
+                    x[0] = game_input_drain(&startup.input, startup_host_ptr(cpu, buffer->native_handle), capacity) != 0;
+                }
                 return 1;
             }
             if ((slot == JNI_CALL_LONG_METHOD || slot == JNI_CALL_LONG_METHOD_V) &&
@@ -1213,6 +1246,11 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
             snprintf(startup.result->detail, sizeof startup.result->detail, "%.46s.%.40s %.37s",
                      kStartupClasses[class_handle], name, kGameMethods[i].signature);
         }
+    }
+    if ((slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V) &&
+        x[1] == CLASS_NIMBLE_ISYNERGY && x[2] == METHOD_SYNERGY_DATA_AVAILABLE) {
+        x[0] = 0; /* The offline environment has no Synergy data. */
+        return 1;
     }
     if ((slot == JNI_CALL_OBJECT_METHOD || slot == JNI_CALL_OBJECT_METHOD_V) &&
         x[1] == CLASS_GAME_APP && x[2] == METHOD_GET_UUID) {
@@ -1659,7 +1697,30 @@ static int startup_storage_svc(void *cpu, const char *name, unsigned long long *
     const size_t count = sizeof startup.storage_files / sizeof *startup.storage_files;
     int error = 0;
     uint64_t value = 0;
-    if (!strcmp(name, "mkdir") && x[0]) {
+    if (!strcmp(name, "access")) {
+        const uint32_t mode = (uint32_t)x[1];
+        if (!x[0]) error = 14; /* EFAULT */
+        else if (mode & ~7u) error = 22; /* EINVAL */
+        else {
+            const char *path = startup_storage_normalize((const char *)startup_host_ptr(cpu, x[0]));
+            const wchar_t *root = startup_storage_root_for(path);
+            wchar_t host_path[MAX_PATH];
+            error = startup_storage_path(root, path, host_path);
+            if (!error) {
+                WIN32_FILE_ATTRIBUTE_DATA info;
+                if (!GetFileAttributesExW(host_path, GetFileExInfoStandard, &info))
+                    error = startup_storage_error(GetLastError());
+                else {
+                    const int directory = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                    if (!directory && path[strlen(path) - 1] == '/') error = 20; /* ENOTDIR */
+                    else if (((mode & 1) && !directory) ||
+                             ((mode & 2) && (root != startup.storage_root ||
+                                             (!directory && (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY)))))
+                        error = 13; /* EACCES */
+                }
+            }
+        }
+    } else if (!strcmp(name, "mkdir") && x[0]) {
         wchar_t path[MAX_PATH];
         error = startup_storage_path(startup.storage_root, (const char *)startup_host_ptr(cpu, x[0]), path);
         if (!error && !CreateDirectoryW(path, NULL)) {
@@ -1785,9 +1846,60 @@ static int startup_storage_svc(void *cpu, const char *name, unsigned long long *
 #include "guest_zlib.h"
 #endif
 
+static int startup_sound_contains(const char *name, const char *part)
+{
+    const size_t length = strlen(part);
+    for (; *name; ++name) if (_strnicmp(name, part, length) == 0) return 1;
+    return 0;
+}
+
+static void startup_observe_game_sound(void *cpu, uint64_t address)
+{
+    if (!address || !startup.video || !startup.video->input) return;
+    char name[97];
+    __try {
+        const char *source = (const char *)startup_host_ptr(cpu, address);
+        unsigned i = 0;
+        while (i < sizeof name - 1 && source[i]) {
+            name[i] = source[i];
+            ++i;
+        }
+        name[i] = '\0';
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    if (strncmp(name, "Play_", 5) != 0 || startup_sound_contains(name, "_Stop")) return;
+    static const struct {
+        const char *text;
+        unsigned low, high, milliseconds;
+        int during_level;
+    } cues[] = {
+        {"LoseMusic", 100, 100, 1000, 0}, {"WinMusic", 45, 60, 600, 0}, {"_Win", 45, 60, 600, 0},
+        {"Wave_Ready", 25, 25, 120, 0}, {"Wave_Set", 35, 35, 140, 0}, {"Wave_Plant", 65, 65, 280, 0},
+        {"Siren", 70, 90, 700, 1}, {"CherryBomb", 100, 80, 400, 1}, {"Potato_Mine", 90, 70, 350, 1},
+        {"Jalepeno_Attack", 90, 70, 400, 1}, {"LavaGuava", 90, 70, 400, 1}, {"Explo", 90, 70, 350, 1},
+        {"Squash_Impact", 70, 40, 220, 1}, {"Zomboss_Damage_Impact", 60, 80, 300, 1},
+        {"Zomboss_Attack_Projectile_Impact", 70, 50, 300, 1}, {"Zomboss_Attack_Rush", 80, 60, 450, 1},
+        {"Lawnmower", 45, 35, 500, 1},
+    };
+    for (unsigned i = 0; i < sizeof cues / sizeof *cues; ++i) {
+        if (cues[i].during_level && startup.input.view.screen != GAME_SCREEN_LAWN) continue;
+        if (!startup_sound_contains(name, cues[i].text)) continue;
+        ++startup.input.sound.generation;
+        startup.input.sound.low = cues[i].low;
+        startup.input.sound.high = cues[i].high;
+        startup.input.sound.milliseconds = cues[i].milliseconds;
+        return;
+    }
+}
+
 static void startup_svc_locked(void *cpu, uint32_t imm)
 {
     unsigned long long *x = cpu_x(cpu);
+    if (imm == GAME_INPUT_SOUND_SVC) {
+        startup_observe_game_sound(cpu, x[1]);
+        return;
+    }
     const char *name = imm < SNX_GUEST_STUB_COUNT ? kStubSymbols[imm] : NULL;
     if (imm == STARTUP_VM_GET_ENV && x[0] == startup.vm && x[1]) {
         const uint32_t version = (uint32_t)x[2];
@@ -2780,6 +2892,8 @@ static int startup_main_menu_visible(void *cpu)
     }
 }
 
+#include "game_guest_input.h"
+
 static int startup_prepare_initial_surface(void *cpu, startup_call call, int width, int height)
 {
     /* The AndroidAppDriver normally sets the first-resize flag from its view.
@@ -2975,8 +3089,13 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
         startup_launch_native(cpu, call, NATIVE_SURFACE_CREATED, 0, 0, 0) &&
         startup_prepare_initial_surface(cpu, call, width, height)) {
         if (video && video->progress) video->progress(video->context, "first guest draw", result.obb_bytes_read);
-        while (startup_pump_http(cpu) && startup_launch_native(cpu, call, NATIVE_PUMP_QUEUE, 0, 0, 0) &&
-               startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0)) {
+        for (;;) {
+            if (video && video->input) {
+                startup_capture_game_input(cpu, call);
+                video->input(video->context, &startup.input, &startup.keyboard);
+            }
+            if (!startup_pump_http(cpu) || !startup_launch_native(cpu, call, NATIVE_PUMP_QUEUE, 0, 0, 0) ||
+                !startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0)) break;
             ++result.frames_drawn;
             if (!video || !video->present) break;
             LeaveCriticalSection(&startup.execution);

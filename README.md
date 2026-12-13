@@ -2,7 +2,7 @@
 
 An in-development port of *Plants vs. Zombies 2: Reflourished* 1.5.0 for Xbox Developer Mode. It uses [Reflourished-Darwin](https://github.com/oenderg/Reflourished-Darwin) and ScarletNX to translate the Android ARM64 libraries to x64 ahead of time for the Xbox UWP app.
 
-**Xbox build 0.16.11.0 reaches the native main menu.** A fresh profile shows the game's Welcome dialog. Controller navigation, text entry, and gameplay are still in development.
+**The Xbox port reaches the native main menu.** A fresh profile shows the game's Welcome dialog.
 
 ## Current status
 
@@ -14,9 +14,18 @@ An in-development port of *Plants vs. Zombies 2: Reflourished* 1.5.0 for Xbox De
 - **First guest frames (0.16.7.0).** Xbox presented at least 90 guest frames and read 75,618,304 bytes from the expansion file before its report connection stopped responding. The Windows probe completed 900 draw callbacks. Frame captures from that build showed a black screen after the initial splash. [Handoff](docs/HANDOFF.md)
 - **Main menu on Xbox (0.16.11.0).** The console reported the native main-menu state and sustained guest presentation after applying the cached startup archive. The 1080p Windows probe showed the Welcome dialog and completed 2,400 guest draw callbacks. [Handoff](docs/HANDOFF.md)
 
+## Controller controls
+
+- **Menus:** Move the cursor with the left stick and swipe with the right stick. Use the D-pad to snap between controls on the title screen and world map. Press **A** to tap or hold **A** while moving to drag. Press **B** to go back.
+- **Player name:** Press **A** on the Welcome dialog's name field to open the Xbox on-screen keyboard. Use **Done** on the keyboard to confirm the name.
+- **Lawn:** Move the tile selector with the left stick or D-pad, select seeds with **LB**, **RB**, or the right stick, and plant with **A**. Use **X** for the shovel, **Y** for Plant Food, **LT** for fast-forward, and **RT** for targeting. Press **View** to cycle powers, **Menu** to pause, and **R3** to switch to the free cursor.
+- **Seed chooser:** Use **A** to select or return a seed, **LB** to jump to the seed bank, **RB** to open upgrades, **X** to reuse the previous loadout, **LT** for the Zen Garden, **RT** to preview the lawn, and **Y** to start.
+- **World map:** **LB** opens the Almanac, **RB** opens the Zen Garden, **X** opens the Travel Log, and **Y** opens the shop. **LT** and **RT** open Vasebreaker and the event when available.
+- **Controller settings:** Press **Menu** on the main menu or hold **View** and press **Menu**. Choose a controller and adjust stick speed, deadzone, button bindings, and rumble.
+
 ## Remaining work
 
-1. **Make gameplay usable.** Add controller navigation, text entry, and gameplay inputs. Implement audio and network services and verify save persistence and suspend/resume through a full level on console.
+1. **Verify a full level on console.** Exercise the controller modes, text entry, save persistence, and suspend/resume. Implement audio and network services.
 2. **Prepare a release.** Validate clean builds and sideloading, document how players supply their game files, and automate the build and packaging checks.
 
 See the [implementation plan](docs/IMPLEMENTATION-PLAN.md) for the proposed architecture and release criteria.

@@ -111,7 +111,9 @@ unsigned long long phase0_now_us(void)
     if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    return (unsigned long long)((now.QuadPart * 1000000) / freq.QuadPart);
+    const auto seconds = now.QuadPart / freq.QuadPart;
+    const auto ticks = now.QuadPart % freq.QuadPart;
+    return seconds * 1000000 + ticks * 1000000 / freq.QuadPart;
 }
 
 /* Wide to UTF-8, for the log. A thread-local buffer keeps the call sites simple;
@@ -263,26 +265,35 @@ void phase0_memory_probe(phase0_metrics *m, bool measure_ceiling)
     for (int i = 0; i < n; ++i) VirtualFree(chunks[i], 0, MEM_RELEASE);
 }
 
-int phase0_pad_poll(phase0_pad *out)
+static ComPtr<ABI::Windows::Gaming::Input::IGamepad> gamepad_at(unsigned index, unsigned *total)
 {
     static ComPtr<ABI::Windows::Gaming::Input::IGamepadStatics> statics;
     if (!statics) {
         RoGetActivationFactory(
             HStringReference(RuntimeClass_Windows_Gaming_Input_Gamepad).Get(), IID_PPV_ARGS(&statics));
     }
-    memset(out, 0, sizeof *out);
-    if (!statics) return 0;
+    if (total) *total = 0;
+    if (!statics) return {};
 
     /* The collection's element is the runtime class pointer, but its items come
      * back as the interface: ABI class types are opaque by design. */
     ComPtr<ABI::Windows::Foundation::Collections::IVectorView<ABI::Windows::Gaming::Input::Gamepad *>> list;
-    if (FAILED(statics->get_Gamepads(&list)) || !list) return 0;
+    if (FAILED(statics->get_Gamepads(&list)) || !list) return {};
     UINT32 count = 0;
     list->get_Size(&count);
-    if (count == 0) return 0;
+    if (total) *total = count;
+    if (index >= count) return {};
 
     ComPtr<ABI::Windows::Gaming::Input::IGamepad> pad;
-    if (FAILED(list->GetAt(0, pad.GetAddressOf())) || !pad) return 0;
+    if (FAILED(list->GetAt(index, pad.GetAddressOf()))) return {};
+    return pad;
+}
+
+int phase0_pad_poll_at(unsigned index, phase0_pad *out, unsigned *count)
+{
+    memset(out, 0, sizeof *out);
+    auto pad = gamepad_at(index, count);
+    if (!pad) return 0;
     ABI::Windows::Gaming::Input::GamepadReading r = {};
     if (FAILED(pad->GetCurrentReading(&r))) return 0;
 
@@ -311,6 +322,22 @@ int phase0_pad_poll(phase0_pad *out)
     out->lt = (float)r.LeftTrigger;
     out->rt = (float)r.RightTrigger;
     return 1;
+}
+
+int phase0_pad_poll(phase0_pad *out)
+{
+    return phase0_pad_poll_at(0, out, nullptr);
+}
+
+void phase0_pad_vibrate_at(unsigned index, double low, double high)
+{
+    auto pad = gamepad_at(index, nullptr);
+    if (pad) {
+        ABI::Windows::Gaming::Input::GamepadVibration vibration = {};
+        vibration.LeftMotor = low;
+        vibration.RightMotor = high;
+        pad->put_Vibration(vibration);
+    }
 }
 
 void phase0_report(const phase0_metrics *m)
@@ -359,7 +386,8 @@ void phase0_report_text(const phase0_metrics *m, char *out, size_t cap)
              "\"w\": %d, \"h\": %d, \"d2d\": %d, \"fps_vsync\": %.2f, \"fps_free\": %.2f, "
              "\"ms_p50\": %.3f, \"ms_p99\": %.3f},\n"
              "  \"modules\": {\"d3d11\": %d, \"dxgi\": %d, \"d2d1\": %d, \"dwrite\": %d},\n"
-             "  \"gate_input\": {\"pad\": %d, \"buttons\": %u, \"samples\": %d},\n"
+             "  \"gate_input\": {\"pad\": %d, \"buttons\": %u, \"samples\": %d, \"game_events\": %u, "
+             "\"keyboard\": %d, \"keyboard_visible\": %d, \"controller_screen\": %d, \"controller_settings\": %d},\n"
              "  \"codegen\": {\"fromapp_alloc\": %d, \"fromapp_exec\": %d, \"fromapp_value\": %d, "
              "\"rwx_alloc\": %d, \"rwx_value\": %d},\n"
              "  \"guest\": {\"loaded\": %d, \"via\": \"%s\", \"init\": %d, \"entry\": %llu, "
@@ -394,7 +422,8 @@ void phase0_report_text(const phase0_metrics *m, char *out, size_t cap)
              m->device_ok, (unsigned)m->feature_level, m->swapchain_ok, m->width, m->height, m->d2d_ok,
              m->fps_vsync, m->fps_free, m->ms_p50, m->ms_p99,
              m->has_d3d11, m->has_dxgi, m->has_d2d1, m->has_dwrite,
-             m->pad_connected, m->pad_buttons, m->pad_samples,
+             m->pad_connected, m->pad_buttons, m->pad_samples, m->game_input_events, m->game_keyboard,
+             m->game_keyboard_visible, m->game_controller_screen, m->game_controller_settings,
              m->codegen_fromapp_alloc, m->codegen_fromapp_exec, m->codegen_fromapp_value,
              m->codegen_rwx_alloc, m->codegen_rwx_value,
              m->guest_loaded, m->guest_via, m->guest_init, m->guest_entry,

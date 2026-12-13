@@ -177,8 +177,35 @@ dispatch misses, or unsupported instructions.
 
 Device Portal installed and launched 0.16.11.0 on Xbox. The live report
 confirmed the main-menu state with 2,280 guest presents, 77,731,840 OBB bytes
-read, and 919 MB in use against the 1,024 MB app limit. Controller navigation
-and text entry still need a guest input bridge for first-run profile setup.
+read, and 919 MB in use against the 1,024 MB app limit.
+
+The UWP host polls `Windows.Gaming.Input` during guest rendering and reads
+the current native scene to switch between menu navigation, the world map,
+the seed chooser, and the lawn. The host translates input to Android events
+and stores controller settings in the Xbox app's local settings. The guest
+passes game cues such as waves and mowers back to the host for rumble.
+[PvZ2NativeWDRPC controller reference](https://github.com/goofyturkey/PvZ2NativeWDRPC#console-style-controller-mode)
+
+The host uses CoreText and the system input pane for text and hands edits to
+the guest through `UI_ProcessEvents`.
+[System input pane](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.inputpane)
+An isolated Xbox UWP probe confirmed that the system keyboard becomes visible
+with the Xbox input pane visibility API. The AOT build includes switch targets
+reached while editing, confirming, and displaying the name.
+
+Xbox build 0.16.20.0 reached the native main menu and reported that the
+system keyboard was visible in the game. A later sample recorded 48,840
+guest presents and 917 MB in use against the 1,024 MB app limit.
+
+A fresh-profile Windows probe tapped the name field, entered `PadTestX`,
+deleted the final character, and closed the keyboard. The game showed
+**Skip Base Game Content** and completed 540 draw callbacks without guest
+faults or AOT dispatch misses.
+The later fresh-profile run accepted the setup dialogs and displayed
+`PadTest` on the title screen.
+
+The Windows probe also sent D-pad and **A** through the Xbox controller
+handler. The guest accepted the resulting touch sequence on **Play**.
 
 ## What to run
 

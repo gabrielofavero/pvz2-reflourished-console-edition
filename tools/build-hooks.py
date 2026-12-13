@@ -37,6 +37,7 @@ Outputs, into <out-dir>:
 
 SPDX-License-Identifier: MIT
 """
+import hashlib
 import json
 import os
 import struct
@@ -46,6 +47,7 @@ PAGE = 0x1000
 HOOK_PAGE_ALIGN = 0x10000
 SVC_HOOK = 4096       # A64HookFunction
 SVC_HOOKV = 4097      # A64HookFunctionV
+SVC_GAME_SOUND = 4098  # Controller feedback for a named sound event
 CODE_VADDR = 0x1000   # the synthetic module's code, after its headers
 PREFIX_WORDS = 5      # adrp, ldr, cbnz, b(trampoline), br
 DISPLACED = 5
@@ -386,6 +388,21 @@ def main(argv):
     while len(code) % 16:
         code.extend(struct.pack("<I", 0xD503201F))
     symbols.append(("hook_selftest_tramp", victim_tramp_vaddr))
+
+    # Reflourished 1.5.0 forwards named sounds through this wrapper (x1 is the event name).
+    # Observe the name and execute the original instruction before continuing the wrapper.
+    sound_site = 0xa38d18
+    sound_image = "d3ceccfaba3b6949f5778860d011b4f16bffd26db151f5f06b4bef07a68b5d15"
+    if hashlib.sha256(pvz2["elf"].data).hexdigest() == sound_image:
+        sound_entry = pvz2_base + sound_site
+        original = word_at(pvz2_data, pvz2["elf"].phdrs, sound_site)
+        if original != 0xf9400400 or any(rec["site"] <= sound_entry < rec["site"] + 20 for rec in baked):
+            die("the controller sound observer does not match libPVZ2")
+        sound_tramp = CODE_VADDR + len(code)
+        sound_code = hooks_base + sound_tramp
+        emit_words([enc_svc(SVC_GAME_SOUND), original, enc_b(sound_code + 8, sound_entry + 4)])
+        symbols.append(("game_sound_observer", sound_tramp))
+        struct.pack_into("<I", pvz2_data, file_offset(pvz2["elf"].phdrs, sound_site), enc_b(sound_entry, sound_code))
 
     slots_len = (len(baked) + 1) * 8 + 8      # one more slot for the victim, then the miss counter
     elf_bytes, slots_vaddr = build_synthetic_elf(bytes(code), slots_len, symbols)

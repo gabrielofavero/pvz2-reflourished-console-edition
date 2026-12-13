@@ -266,7 +266,7 @@ public:
                 return !g_closed;
             }, dispatcher.Get());
         } else {
-            phase0_guest_image_probe(&m, nullptr, nullptr, nullptr, nullptr);
+            phase0_guest_image_probe(&m, nullptr, nullptr, nullptr, nullptr, nullptr);
         }
         if (!m.gi_loaded) phase0_memory_probe(&m, true);
         m.probe_ms = (unsigned int)(phase0_now_us() / 1000);

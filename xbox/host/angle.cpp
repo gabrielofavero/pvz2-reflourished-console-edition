@@ -1,15 +1,10 @@
 /* EGL/D3D11 presentation for the translated guest. SPDX-License-Identifier: MIT */
+#define NOMINMAX
 #include "host.h"
 #include "angle_surface.h"
+#include "game_surface_input.h"
 
 namespace {
-
-struct GameSurface {
-    angle_surface egl = {};
-    phase0_metrics *metrics;
-    int (*pump_window)(void *);
-    void *window_context;
-};
 
 void publish_step(void *context, const char *step, unsigned long long obb_bytes_read)
 {
@@ -25,6 +20,7 @@ int present_game_frame(void *context, unsigned frames_drawn)
     auto &state = *static_cast<GameSurface *>(context);
     auto &m = *state.metrics;
     m.boot_frames_drawn = frames_drawn;
+    state.overlay.draw(state.egl.width, state.egl.height, state.controller);
     if (!state.egl.swap(state.egl.display, state.egl.surface)) {
         m.angle_egl_error = state.egl.get_error();
         m.angle_step = "present game frame";
@@ -66,14 +62,28 @@ void phase0_angle_run(void *window, phase0_metrics *m, int (*pump_window)(void *
     if (!gles) {
         m->angle_load_error = GetLastError();
         if (egl) FreeLibrary(egl);
-        phase0_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr);
+        phase0_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr, nullptr);
         return;
     }
     m->angle_loaded = 1;
 
     /* Only one DXGI flip-model swapchain can own the CoreWindow. */
     phase0_render_destroy();
-    GameSurface state = {{}, m, pump_window, window_context};
+    GameSurface state = {{}, m, pump_window, window_context,
+                         static_cast<ABI::Windows::UI::Core::ICoreWindow *>(window), game_overlay::Overlay(gles)};
+    load_controller_settings(state.controller.settings);
+    using namespace winrt::Windows::UI::Core;
+    CoreWindow::Activated_revoker activation;
+    try {
+        const auto core_window = CoreWindow::GetForCurrentThread();
+        activation = core_window.Activated(winrt::auto_revoke,
+            [&state](auto const &, auto const &args) {
+                state.window_active = args.WindowActivationState() != CoreWindowActivationState::Deactivated;
+            });
+        bind_external_input(state, core_window);
+    } catch (const winrt::hresult_error &error) {
+        phase0_log("game input: window activation error 0x%08x", static_cast<unsigned>(error.code().value));
+    }
     const bool ready = angle_surface_open(&state.egl, egl, window, 0, 0) != 0;
     m->angle_step = state.egl.step;
     m->angle_egl_error = state.egl.error;
@@ -85,11 +95,12 @@ void phase0_angle_run(void *window, phase0_metrics *m, int (*pump_window)(void *
     phase0_report(m);
 
     if (ready && m->angle_width > 8 && m->angle_height > 8)
-        phase0_guest_image_probe(m, gles, &state, present_game_frame, publish_step);
+        phase0_guest_image_probe(m, gles, &state, present_game_frame, publish_step, poll_game_input);
     else
-        phase0_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr);
+        phase0_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr, nullptr);
 
     phase0_report(m);
+    if (state.vibration.low || state.vibration.high) phase0_pad_vibrate_at(state.vibration_device, 0, 0);
     angle_surface_close(&state.egl);
     FreeLibrary(gles);
     FreeLibrary(egl);

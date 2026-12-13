@@ -327,6 +327,76 @@ def apply_relocations(lib, image, defined, host_symbols, imports, relocated):
     return counts
 
 
+def aarch64_pc_delta(word):
+    immediate = ((word >> 29) & 3) | (((word >> 5) & 0x7ffff) << 2)
+    return immediate - 0x200000 if immediate & 0x100000 else immediate
+
+
+def compact_jump_targets(image, image_base, lo, hi, pos):
+    """Recognize switches with signed byte or halfword instruction offsets."""
+    def word_at(offset):
+        return struct.unpack_from("<I", image, offset)[0]
+
+    beginning = lo - image_base
+    load, anchor, offset_add, branch = struct.unpack_from("<4I", image, pos - 12)
+    halfword = offset_add & 0xffe0fc00 == 0x8b20a800  # add Xjump, Xbase, Woff, sxth #2
+    load_opcode = 0x78605800 if halfword else 0x38604800
+    offset_register = load & 31
+    selector, table_register = (load >> 16) & 31, (load >> 5) & 31
+    if (load & 0xffe0fc00 != load_opcode or
+        anchor & 0x9f000000 != 0x10000000 or  # adr Xbase, cases
+        (anchor & 31) == offset_register or
+        ((offset_add >> 16) & 31) != offset_register or
+        ((offset_add >> 5) & 31) != (anchor & 31) or
+        (offset_add & 31) != ((branch >> 5) & 31)):
+        return []
+
+    add_pos = pos - 16
+    add_low = word_at(add_pos)
+    if add_low & 0xffe0ffe0 == 0xaa0003e0 and add_low & 31 not in (table_register, selector):
+        add_pos -= 4  # unrelated MOV between ADD and LDRB
+        add_low = word_at(add_pos)
+    page_pos = add_pos - 4
+    page = word_at(page_pos)
+    if (add_low & 0xffc003ff != (0x91000000 | table_register << 5 | table_register) or
+        page & 0x9f00001f != (0x90000000 | table_register) or
+        selector == table_register):
+        return []
+
+    # The compiler can branch into the switch past the default return sequence.
+    entry_pos = page_pos
+    if page_pos - 4 >= beginning:
+        previous = word_at(page_pos - 4)
+        if previous & 0xffe0ffe0 == 0xaa0003e0 and previous & 31 != selector:
+            entry_pos -= 4
+    for guard_pos in range(entry_pos - 4, max(beginning + 4, entry_pos - 48) - 1, -4):
+        guard = word_at(guard_pos)
+        condition = guard & 0xff00001f
+        enters_switch = (condition == 0x54000009 and  # b.ls forward to the switch
+                          guard_pos + ((guard >> 5) & 0x7ffff) * 4 == entry_pos)
+        skips_switch = condition == 0x54000008 and guard_pos + 4 == entry_pos  # b.hi
+        if not (enters_switch or skips_switch):
+            continue
+        bound_pos = guard_pos - 4
+        bound = word_at(bound_pos)
+        if (bound & 0x3fc00000 == 0x39400000 and bound & 31 != selector and bound_pos > beginning):
+            bound = word_at(bound_pos - 4)
+        if bound & 0xffc003ff != (0x7100001f | selector << 5):  # cmp Wselector, #limit
+            continue
+        count = ((bound >> 10) & 0xfff) + 1
+        table = (((image_base + page_pos) & ~0xfff) + (aarch64_pc_delta(page) << 12) +
+                 ((add_low >> 10) & 0xfff))
+        table_pos = table - image_base
+        if not 0 <= table_pos <= len(image) - count * (2 if halfword else 1):
+            continue
+        origin = image_base + pos - 8 + aarch64_pc_delta(anchor)
+        displacements = struct.unpack_from(f"<{count}{'h' if halfword else 'b'}", image, table_pos)
+        cases = [origin + displacement * 4 for displacement in displacements]
+        if all(lo <= target < hi and target % 4 == 0 for target in cases):
+            return cases
+    return []
+
+
 def relative_jump_targets(image, image_base, code_ranges):
     """Find bounded AArch64 switches that load signed offsets from a table."""
     import re
@@ -342,6 +412,9 @@ def relative_jump_targets(image, image_base, code_ranges):
             instructions = struct.unpack_from("<12I", image, pos - 44)
             branch = instructions[-1]
             add_offset = instructions[-2]
+            if add_offset & 0xffe0fc00 in (0x8b208800, 0x8b20a800):  # add SXTB/SXTH #2
+                targets.update(compact_jump_targets(image, image_base, lo, hi, pos))
+                continue
             if (add_offset & 0xffe0fc00) != 0x8b000000 or ((branch >> 5) & 31) != (add_offset & 31):
                 continue
 
@@ -359,7 +432,9 @@ def relative_jump_targets(image, image_base, code_ranges):
                 continue
             # Code in the switch can initialize unrelated registers before branching.
             if not all(word == 0x2f00e400 or (  # movi d0, #0
-                ((word & 0xffc00000) == 0x91000000 or (word & 0xffe0ffe0) == 0x2a0003e0) and
+                ((word & 0xffc00000) == 0x91000000 or  # add immediate
+                 (word & 0xffe0ffe0) == 0x2a0003e0 or  # mov register
+                 (word & 0x3fc00000) == 0x39400000) and  # ldr unsigned immediate
                 (word & 31) not in (table_register, offset_register)
             ) for word in instructions[load_index + 1:-2]):
                 continue
@@ -380,30 +455,36 @@ def relative_jump_targets(image, image_base, code_ranges):
                 source_register = (possible_move >> 16) & 31
                 page_index -= 1
             page = instructions[page_index]
-            guard = instructions[page_index - 1]
+            guard_index = page_index - 1
+            possible_move = instructions[guard_index]
+            if (page_index == add_index - 1 and
+                (possible_move & 0xffe0ffff) == (0x2a0003e0 | index_register)):
+                source_register = (possible_move >> 16) & 31
+                guard_index -= 1
+            guard = instructions[guard_index]
             if ((page & 0x9f00001f) != (0x90000000 | address_register) or
                 (guard & 0xff00001f) != 0x54000008):  # b.hi
                 continue
 
-            # Stores can separate CMP from B.HI without changing the flags or selector.
-            bound_index = page_index - 2
+            # A flag-preserving instruction can sit between CMP and B.HI.
+            bound_index = guard_index - 1
             while bound_index > 0:
                 word = instructions[bound_index]
                 single_store = word & 0xffe00000 == 0xf8000000
                 writes_back = word & 0xc00 in (0x400, 0xc00)
                 changes_selector = writes_back and (word >> 5) & 31 == source_register
+                unrelated_eor = word & 0x7f800000 == 0x52000000 and word & 31 != source_register
+                unrelated_move = (word & 0x7fe0ffe0) == 0x2a0003e0 and word & 31 != source_register
                 if not ((single_store and not changes_selector) or
-                        word & 0xbfc00000 == 0xb9000000 or
-                        word & 0xffc00000 == 0xa9000000):
+                        word & 0x3fc00000 == 0x39000000 or
+                        word & 0xffc00000 == 0xa9000000 or unrelated_eor or unrelated_move):
                     break
                 bound_index -= 1
             bound = instructions[bound_index]
             if (bound & 0xffc003ff) != (0x7100001f | source_register << 5):
                 continue
             count = ((bound >> 10) & 0xfff) + 1
-            page_delta = ((page >> 29) & 3) | (((page >> 5) & 0x7ffff) << 2)
-            if page_delta & 0x100000:
-                page_delta -= 0x200000
+            page_delta = aarch64_pc_delta(page)
             page_pc = image_base + pos - (len(instructions) - 1 - page_index) * 4
             table = (page_pc & ~0xfff) + (page_delta << 12) + ((add_low >> 10) & 0xfff)
             table_pos = table - image_base
