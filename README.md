@@ -16,7 +16,7 @@ An in-development port of *Plants vs. Zombies 2: Reflourished* 1.5.0 for Xbox De
 
 ## Xbox startup
 
-The Xbox shell centers a small UWP splash image during activation. As soon as the game surface is ready, the host shows the artwork full-screen while the translated game loads. The package build extracts the clean Reflourished title artwork from the supplied `-Obb` when it recognizes the atlas. Builds without compatible game artwork use `assets/splashscreen.png`. The game uses the active Xbox display resolution at launch, with the window size as a fallback.
+The Xbox shell and the game host use the same widescreen Reflourished title artwork. The host shows it full-screen as soon as the game surface is ready and keeps it visible while the translated game loads. The package build extracts the title artwork from the supplied `-Obb` when it recognizes the atlas. Builds without compatible game artwork use `assets/splashscreen.png`. The game uses the active Xbox display resolution at launch, with the window size as a fallback.
 
 If Xbox starts the game in App Mode, the launch prompt lets you continue or exit. To switch modes, highlight PvZ2 Reflourished in Dev Home, open **View details**, set **App type** to **Game**, and relaunch.
 

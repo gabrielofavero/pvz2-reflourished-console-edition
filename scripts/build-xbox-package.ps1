@@ -75,25 +75,17 @@ $exeName = "PvZ2Reflourished.exe"
 # Size the supplied artwork for the shell.
 Write-Host "   generating cover tiles"
 Add-Type -AssemblyName System.Drawing
-function Save-ShellImage([System.Drawing.Image]$image, [string]$name, [int]$width, [int]$height = $width, [switch]$Fit) {
+function Save-ShellImage([System.Drawing.Image]$image, [string]$name, [int]$width, [int]$height = $width) {
     $tile = [System.Drawing.Bitmap]::new($width, $height)
     try {
         $graphics = [System.Drawing.Graphics]::FromImage($tile)
         try {
             $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-            if ($Fit) {
-                $scale = [Math]::Min($width / $image.Width, $height / $image.Height)
-                $drawWidth = [single]($image.Width * $scale)
-                $drawHeight = [single]($image.Height * $scale)
-                $graphics.DrawImage($image, [single](($width - $drawWidth) / 2),
-                    [single](($height - $drawHeight) / 2), $drawWidth, $drawHeight)
-            } else {
-                $cropHeight = [single]($image.Width * $height / $width)
-                $cropTop = [single](($image.Height - $cropHeight) / 2)
-                $bounds = [System.Drawing.Rectangle]::new(0, 0, $width, $height)
-                $graphics.DrawImage($image, $bounds, [single]0, $cropTop, [single]$image.Width,
-                                   $cropHeight, [System.Drawing.GraphicsUnit]::Pixel)
-            }
+            $cropHeight = [single]($image.Width * $height / $width)
+            $cropTop = [single](($image.Height - $cropHeight) / 2)
+            $bounds = [System.Drawing.Rectangle]::new(0, 0, $width, $height)
+            $graphics.DrawImage($image, $bounds, [single]0, $cropTop, [single]$image.Width,
+                               $cropHeight, [System.Drawing.GraphicsUnit]::Pixel)
         } finally { $graphics.Dispose() }
         $tile.Save((Join-Path $stage "Assets\$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     } finally { $tile.Dispose() }
@@ -240,9 +232,8 @@ if ($Obb -and $haveZstd) {
 }
 $splash = [System.Drawing.Image]::FromFile($splashPath)
 try {
-    Save-ShellImage $splash 'SplashScreen' 620 300 -Fit
-    Save-ShellImage $splash 'SplashScreen.scale-200' 1240 600 -Fit
     Save-ShellImage $splash 'StartupArtwork' 1920 1080
+    Save-ShellImage $splash 'StartupArtwork.scale-200' 3840 2160
 } finally {
     $splash.Dispose()
 }

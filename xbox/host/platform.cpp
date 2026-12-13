@@ -407,6 +407,7 @@ void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
              "  \"game_launch\": {\"step\": \"%s\", \"initialized\": %d, \"will_finish\": %d, "
              "\"additional_natives\": %u, \"frames_drawn\": %u, \"frames_presented\": %u, "
              "\"obb_bytes_read\": %llu, \"detail\": \"%s\"},\n"
+             "  \"shell_splash\": {\"w\": %d, \"h\": %d, \"window_w\": %d, \"window_h\": %d},\n"
              "  \"angle\": {\"loaded\": %d, \"step\": \"%s\", \"w\": %d, \"h\": %d, "
              "\"display_w\": %d, \"display_h\": %d, "
              "\"presented\": %d, \"load_error\": %lu, \"egl_error\": %d},\n"
@@ -446,6 +447,7 @@ void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
              m->boot_launch_step ? m->boot_launch_step : "", m->boot_game_initialized,
              m->boot_will_finish, m->boot_launch_natives, m->boot_frames_drawn, m->boot_frames_presented,
              m->boot_obb_bytes_read, detail,
+             m->splash_width, m->splash_height, m->splash_window_width, m->splash_window_height,
              m->angle_loaded, m->angle_step ? m->angle_step : "", m->angle_width, m->angle_height,
              m->display_width, m->display_height,
              m->angle_presented, m->angle_load_error, m->angle_egl_error,

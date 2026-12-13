@@ -172,6 +172,7 @@ typedef struct xbox_metrics {
     int display_width, display_height;
     int boot_ok;
     unsigned long long boot_entry, boot_stop_pc, boot_worker_entry, boot_first_uninstalled_hook;
+    int splash_width, splash_height, splash_window_width, splash_window_height;
 } xbox_metrics;
 
 /* ---- paths, log, report ------------------------------------------------- */

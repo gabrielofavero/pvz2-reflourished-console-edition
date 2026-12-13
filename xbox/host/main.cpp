@@ -12,6 +12,8 @@
 #include <windows.foundation.h>
 #include <windows.applicationmodel.core.h>
 #include <windows.ui.core.h>
+#include <winrt/Windows.ApplicationModel.Activation.h>
+#include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Graphics.Display.h>
@@ -151,7 +153,8 @@ bool confirm_app_mode(ICoreDispatcher *dispatcher, xbox_metrics &m)
     }
 }
 
-void run_game(ICoreWindow *window, ICoreDispatcher *dispatcher, xbox_metrics &m)
+void run_game(ICoreWindow *window, ICoreDispatcher *dispatcher, xbox_metrics &m,
+              const winrt::Windows::Foundation::Rect &splash_bounds)
 {
     using winrt::Windows::System::Profile::AnalyticsInfo;
     using namespace winrt::Windows::UI::ViewManagement;
@@ -165,6 +168,13 @@ void run_game(ICoreWindow *window, ICoreDispatcher *dispatcher, xbox_metrics &m)
         xbox_log("Xbox window bounds: 0x%08x", static_cast<unsigned>(error.code().value));
     }
     pump(dispatcher);
+    ABI::Windows::Foundation::Rect window_bounds{};
+    if (SUCCEEDED(window->get_Bounds(&window_bounds))) {
+        m.splash_window_width = static_cast<int>(window_bounds.Width);
+        m.splash_window_height = static_cast<int>(window_bounds.Height);
+    }
+    m.splash_width = static_cast<int>(splash_bounds.Width);
+    m.splash_height = static_cast<int>(splash_bounds.Height);
     if (xbox) read_xbox_display(m);
     xbox_memory_numbers(&m.mem_usage, &m.mem_limit);
     /* Xbox App Mode has a 1 GiB budget. Game Mode receives substantially more. */
@@ -267,7 +277,24 @@ frame_stats measure(ICoreWindow *window, ICoreDispatcher *dispatcher, xbox_metri
 class XboxView : public RuntimeClass<RuntimeClassFlags<WinRtClassicComMix>, IFrameworkView>
 {
 public:
-    HRESULT STDMETHODCALLTYPE Initialize(ICoreApplicationView *) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Initialize(ICoreApplicationView *view) override
+    {
+        try {
+            using winrt::Windows::ApplicationModel::Core::CoreApplicationView;
+            CoreApplicationView app_view{nullptr};
+            winrt::copy_from_abi(app_view, view);
+            activated_ = app_view.Activated(winrt::auto_revoke, [this](auto const &, auto const &args) {
+                try {
+                    if (const auto splash = args.SplashScreen()) splash_bounds_ = splash.ImageLocation();
+                } catch (const winrt::hresult_error &) {
+                    // Some Xbox activation paths do not expose splash geometry.
+                }
+            });
+        } catch (const winrt::hresult_error &) {
+            // Launch can continue without splash geometry.
+        }
+        return S_OK;
+    }
 
     HRESULT STDMETHODCALLTYPE SetWindow(ICoreWindow *window) override
     {
@@ -299,7 +326,7 @@ public:
                 closed = core.Closed(winrt::auto_revoke, [](auto const &, auto const &) { g_closed = true; });
             }
             if (xbox_game_packaged()) {
-                run_game(window_.Get(), dispatcher.Get(), m);
+                run_game(window_.Get(), dispatcher.Get(), m, splash_bounds_);
                 return S_OK;
             }
         } else {
@@ -410,6 +437,8 @@ public:
 
 private:
     ComPtr<ICoreWindow> window_;
+    winrt::Windows::Foundation::Rect splash_bounds_{};
+    winrt::Windows::ApplicationModel::Core::CoreApplicationView::Activated_revoker activated_;
 };
 
 class XboxViewSource
