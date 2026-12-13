@@ -186,6 +186,12 @@ typedef struct {
     char reserved[16];
 } startup_thread_attr;
 
+typedef struct {
+    int32_t fields[9];
+    int64_t gmtoff;
+    uint64_t zone;
+} startup_tm;
+
 typedef struct startup_thread {
     struct startup_thread *next;
     HANDLE handle;
@@ -198,6 +204,8 @@ typedef struct startup_thread {
     int running_unlocked;
     char error_text[96];
     char path_part[4096];
+    startup_tm local_time;
+    char time_zone[64];
 } startup_thread;
 
 typedef struct startup_condition {
@@ -395,8 +403,8 @@ static const struct {
     {CLASS_NOTIFICATION, "createNotificationChannel", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"},
     {CLASS_NOTIFICATION, "deleteNotificationChannel", "(Ljava/lang/String;)V"},
     {CLASS_NOTIFICATION, "scheduleBasicNotification", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;IILjava/lang/String;Ljava/lang/String;)V"},
-    {CLASS_NOTIFICATION, "getScheduledLocalNotificationsData", "()Ljava/lang/String;"},
-    {CLASS_NOTIFICATION, "getTimezone", "()Ljava/lang/String;"},
+    {CLASS_NOTIFICATION, "getScheduledLocalNotificationsData", "()Ljava/lang/String;", "[]"},
+    {CLASS_NOTIFICATION, "getTimezone", "()Ljava/lang/String;", "UTC"},
     {CLASS_NOTIFICATION, "<init>", "()V"},
 };
 
@@ -491,6 +499,7 @@ typedef struct {
     unsigned long long armcap_value;
     unsigned long long openssl_conf_value;
     unsigned long long guest_lconv;
+    unsigned long long guest_locale_name;
     unsigned long long native_pc[GUEST_NATIVE_COUNT];
     const wchar_t *storage_root;
     const wchar_t *packaged_storage_root;
@@ -1102,6 +1111,11 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
                 x[0] = startup.cdn_storage_root ? 2 : 0;
                 return 1;
             }
+            if ((slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V) &&
+                class_handle == CLASS_GAME_APP && !strcmp(name, "Web_SysOpenURL")) {
+                x[0] = 0; /* No external URL handler is configured for the Xbox host. */
+                return 1;
+            }
             if (class_handle == CLASS_PLAY_CONNECT &&
                 (slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V) &&
                 !strcmp(name, "Play_IsConnected")) {
@@ -1124,8 +1138,8 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
             }
             if ((slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V) &&
                 class_handle == CLASS_NOTIFICATION &&
-                (!strcmp(name, "createNotificationChannel") || !strcmp(name, "deleteNotificationChannel"))) {
-                /* The Xbox host has no platform reminder channels. */
+                !strcmp(strchr(kGameMethods[i].signature, ')') + 1, "V")) {
+                /* Android reminder mutations are offline on Xbox. */
                 return 1;
             }
             if ((slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V) &&
@@ -2248,6 +2262,20 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
         x[0] = 0;
         return;
     }
+    if (name && !strcmp(name, "setlocale")) {
+        const unsigned category = (unsigned)x[0];
+        const char *requested = x[1] ? (const char *)startup_host_ptr(cpu, x[1]) : NULL;
+        /* Match the C locale used by the guest's numeric and character conversions. */
+        x[0] = 0;
+        if (category > 6) { /* Bionic LC_ALL */
+            startup_set_errno(cpu, EINVAL);
+        } else if (requested && *requested && strcmp(requested, "C") && strcmp(requested, "POSIX")) {
+            startup_set_errno(cpu, ENOENT);
+        } else {
+            x[0] = startup.guest_locale_name;
+        }
+        return;
+    }
     if (name && !strcmp(name, "newlocale") && (!x[2] || x[2] == (uintptr_t)startup.c_locale)) {
         const char *locale_name = (const char *)startup_host_ptr(cpu, x[1]);
         if (!strcmp(locale_name, "C") || !strcmp(locale_name, "POSIX")) {
@@ -2352,11 +2380,35 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
         x[0] = (uint64_t)(seconds + cycles * INT64_C(12622780800));
         return;
     }
-    if (name && !strcmp(name, "strftime_l") && x[4] == (uintptr_t)startup.c_locale) {
+    if (name && !strcmp(name, "localtime") && x[0]) {
+        const __time64_t seconds = *(const int64_t *)startup_host_ptr(cpu, x[0]);
+        struct tm time;
+        x[0] = 0;
+        if (_localtime64_s(&time, &seconds)) {
+            startup_set_errno(cpu, 75); /* EOVERFLOW */
+            return;
+        }
+        startup_thread *thread = startup_current_thread(cpu);
+        const int32_t fields[] = {time.tm_sec, time.tm_min, time.tm_hour, time.tm_mday,
+            time.tm_mon, time.tm_year, time.tm_wday, time.tm_yday, time.tm_isdst};
+        memcpy(thread->local_time.fields, fields, sizeof fields);
+        size_t zone_size;
+        if (_get_tzname(&zone_size, thread->time_zone, sizeof thread->time_zone, time.tm_isdst > 0))
+            thread->time_zone[0] = '\0';
+        thread->local_time.zone = startup_guest_ptr(cpu, thread->time_zone);
+        thread->local_time.gmtoff = _mkgmtime64(&time) - seconds;
+        x[0] = startup_guest_ptr(cpu, &thread->local_time);
+        return;
+    }
+    if (name && (!strcmp(name, "strftime") ||
+        (!strcmp(name, "strftime_l") && x[4] == (uintptr_t)startup.c_locale))) {
         const int32_t *in = (const int32_t *)startup_host_ptr(cpu, x[3]);
         const struct tm time = {in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8]};
-        x[0] = _strftime_l((char *)startup_host_ptr(cpu, x[0]), (size_t)x[1],
-                           (const char *)startup_host_ptr(cpu, x[2]), &time, startup.c_locale);
+        const char *format = (const char *)startup_host_ptr(cpu, x[2]);
+        /* The journal requests Bionic's alternate date format, which is %c in the C locale. */
+        if (!strcmp(format, "%Ec")) format = "%c";
+        if (!startup.c_locale) startup.c_locale = _create_locale(LC_ALL, "C");
+        x[0] = _strftime_l((char *)startup_host_ptr(cpu, x[0]), (size_t)x[1], format, &time, startup.c_locale);
         return;
     }
     if (name && !strcmp(name, "gettimeofday") && !x[1]) {
@@ -2429,11 +2481,16 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
                (size_t)x[2] * sizeof(uint32_t));
         return;
     }
-    if (name && !strcmp(name, "wcscmp")) {
+    if (name && (!strcmp(name, "wcscmp") || !strcmp(name, "wcsncmp"))) {
         const uint32_t *a = (const uint32_t *)startup_host_ptr(cpu, x[0]);
         const uint32_t *b = (const uint32_t *)startup_host_ptr(cpu, x[1]);
-        while (*a && *a == *b) { ++a; ++b; }
-        x[0] = (uint32_t)((*a > *b) - (*a < *b));
+        size_t remaining = name[3] == 'n' ? (size_t)x[2] : SIZE_MAX;
+        while (remaining && *a && *a == *b) {
+            ++a;
+            ++b;
+            --remaining;
+        }
+        x[0] = remaining ? (uint32_t)((*a > *b) - (*a < *b)) : 0;
         return;
     }
     if (name && !strcmp(name, "strlen")) {
@@ -3052,6 +3109,8 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     unsigned long long *lconv = (unsigned long long *)startup_host_ptr(cpu, startup.guest_lconv);
     const unsigned long long decimal = startup.guest_lconv + 0x60;
     memcpy(startup_host_ptr(cpu, decimal), ".", sizeof ".");
+    startup.guest_locale_name = decimal + sizeof ".";
+    memcpy(startup_host_ptr(cpu, startup.guest_locale_name), "C", sizeof "C");
     lconv[0] = decimal;
     for (size_t i = 1; i < 10; ++i) lconv[i] = decimal + 1;
     memset(lconv + 10, 127, 14);
@@ -3167,6 +3226,12 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             const int drew = startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0);
             if (draw_flag) *draw_flag = previous_draw_flag;
             if (!drew) break;
+#ifdef PVZ2_GUEST_AUDIO
+            if (draw_flag && !startup_sl_submit_tutorial_audio(cpu)) {
+                result.fault = 1;
+                break;
+            }
+#endif
             ++result.frames_drawn;
             if (!video || !video->present) break;
             LeaveCriticalSection(&startup.execution);

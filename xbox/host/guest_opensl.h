@@ -146,6 +146,15 @@ static void startup_sl_shutdown(void)
     guest_audio_close(startup.sl_output);
     if (startup.sl_ready) CloseHandle(startup.sl_ready);
 }
+
+static int startup_sl_submit_tutorial_audio(void *cpu)
+{
+    /* Wwise's RenderAudio submits pending commands and returns immediately
+     * when the queue is empty. The direct tutorial draw skips that submission. */
+    const uint64_t render_audio = kGuestModules[2].base + 0x1819984;
+    if (!startup.sl_output || !startup_has_code(render_audio)) return 1;
+    return !startup_guest_callback(cpu, render_audio, NULL, 0);
+}
 #endif
 
 static uint64_t startup_sl_iid(void *cpu, const char *symbol)

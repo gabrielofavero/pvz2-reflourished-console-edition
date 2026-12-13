@@ -22,7 +22,7 @@ If Xbox starts the game in App Mode, the launch prompt lets you continue or exit
 
 ## Controller controls
 
-- **Menus:** Move the cursor with the left stick and swipe with the right stick. Use the D-pad to snap between controls on the title screen and world map. Press **A** to tap or hold **A** while moving to drag. Press **B** to go back.
+- **Menus:** Use the D-pad or left stick to snap between controls on the title screen and world map. Move the cursor with the right stick. Press **A** to tap or hold **A** while moving to drag. Press **B** to go back.
 - **Player name:** Press **A** on the Welcome dialog's name field to open the Xbox on-screen keyboard. Use **Done** on the keyboard to confirm the name.
 - **First tutorial:** Use left or right on the D-pad or left stick to choose **Skip Over** or **Play Through**, then press **A**. After the countdown, move along the grass and press **A** to drag the highlighted Peashooter to the focused tile. Move the selector into the sun’s column to collect it. Press **R3** for free cursor control.
 - **Lawn:** Move the tile selector with the left stick or D-pad, select seeds with **LB**, **RB**, or the right stick, and plant with **A**. Move the selector over sun and coins to collect them. Use **X** for the shovel, **Y** for Plant Food, **LT** for fast-forward, and **RT** for targeting. Press **View** to cycle powers, **L3** to start a Last Stand, **Menu** to pause, and **R3** to switch to the free cursor.

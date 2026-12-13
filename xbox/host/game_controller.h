@@ -49,12 +49,18 @@ public:
     Point cursor{0.5f, 0.5f};
     int power = 0;
 
-    void update(game_input_queue &queue, const xbox_pad &pad, bool connected, bool active,
+    void update(game_input_queue &queue, xbox_pad pad, bool connected, bool active,
                 bool editing, int device_count, int width, int height, double now)
     {
         view_ = queue.view;
         width_ = width;
         height_ = height;
+        constexpr uint32_t dpad = XBOX_PAD_UP | XBOX_PAD_DOWN | XBOX_PAD_LEFT | XBOX_PAD_RIGHT;
+        if (!(pad.buttons & dpad)) {
+            const auto direction = stick_direction(pad.lx, pad.ly, std::max(0.45f, settings.deadzone / 100.0f));
+            constexpr uint32_t buttons[] = {0, XBOX_PAD_UP, XBOX_PAD_DOWN, XBOX_PAD_LEFT, XBOX_PAD_RIGHT};
+            pad.buttons |= buttons[direction];
+        }
         const float dt = last_ ? static_cast<float>(std::clamp(now - last_, 0.0, 0.05)) : 0;
         last_ = now;
         const uint32_t pressed = was_connected_ && connected ? pad.buttons & ~buttons_ : 0;
@@ -97,7 +103,7 @@ public:
         if (settings_open && active && !editing) {
             cancel(queue, now);
             visible = true;
-            edit_settings(pad, pressed & ~XBOX_PAD_MENU, device_count, now);
+            edit_settings(pad.buttons, pressed & ~XBOX_PAD_MENU, device_count, now);
             return;
         }
         /* Any connected controller can reopen settings after gamepad input is disabled. */
@@ -141,7 +147,7 @@ public:
         chooser = in_chooser && !toggle_selector_;
         tutorial_choice = screen_ == GAME_SCREEN_TUTORIAL_CHOICE;
         continue_focus = can_probe_dialog() && layout.continue_button && !dialog_cursor_;
-        const auto direction = repeated_direction(pad, lawn || chooser || tutorial_choice, now);
+        const auto direction = repeated_direction(pad.buttons, now);
         if (tutorial_choice) choose_tutorial(edge, direction, now);
         else if (continue_focus) {
             cursor = {0.5f, 0.7935f};
@@ -221,7 +227,7 @@ private:
     int modal_ = 0, width_ = 1, height_ = 1;
     uint32_t buttons_ = 0;
     bool was_connected_ = false, armed_ = false, lt_ = false, rt_ = false;
-    bool touching_ = false, finger_ = false, swiping_ = false, toggle_selector_ = false;
+    bool touching_ = false, finger_ = false, toggle_selector_ = false;
     bool pickup_gesture_ = false, dialog_cursor_ = false;
     std::array<bool, 3> saved_focus_{};
     std::array<Point, 3> menu_points_{};
@@ -316,7 +322,7 @@ private:
     void cancel(game_input_queue &queue, double now)
     {
         queued_ = 0;
-        finger_ = swiping_ = false;
+        finger_ = false;
         pickup_gesture_ = false;
         if (touching_) touch(queue, GAME_TOUCH_CANCEL, last_point_, now);
     }
@@ -335,7 +341,7 @@ private:
 
     void tap(Point point, double now)
     {
-        if (finger_ || swiping_ || queued_ + 2 > gestures_.size()) return;
+        if (finger_ || queued_ + 2 > gestures_.size()) return;
         if (queued_) now = std::max(now, gestures_[queued_ - 1].time + 0.013);
         gestures_[queued_++] = {point, now, GAME_TOUCH_DOWN};
         gestures_[queued_++] = {point, now + 0.025, GAME_TOUCH_UP};
@@ -367,14 +373,13 @@ private:
         return y < 0 ? Down : Up;
     }
 
-    Direction repeated_direction(const xbox_pad &pad, bool analog, double now)
+    Direction repeated_direction(uint32_t buttons, double now)
     {
         Direction d = Rest;
-        if (pad.buttons & XBOX_PAD_UP) d = Up;
-        else if (pad.buttons & XBOX_PAD_DOWN) d = Down;
-        else if (pad.buttons & XBOX_PAD_LEFT) d = Left;
-        else if (pad.buttons & XBOX_PAD_RIGHT) d = Right;
-        else if (analog) d = stick_direction(pad.lx, pad.ly, std::max(0.45f, settings.deadzone / 100.0f));
+        if (buttons & XBOX_PAD_UP) d = Up;
+        else if (buttons & XBOX_PAD_DOWN) d = Down;
+        else if (buttons & XBOX_PAD_LEFT) d = Left;
+        else if (buttons & XBOX_PAD_RIGHT) d = Right;
         if (d != direction_) {
             direction_ = d;
             repeat_at_ = now + 0.30;
@@ -385,10 +390,10 @@ private:
         return d;
     }
 
-    void edit_settings(const xbox_pad &pad, uint32_t edge, int devices, double now)
+    void edit_settings(uint32_t buttons, uint32_t edge, int devices, double now)
     {
         if (edge & XBOX_PAD_B) { settings_open = false; return; }
-        auto direction = repeated_direction(pad, true, now);
+        const auto direction = repeated_direction(buttons, now);
         if (direction == Up || direction == Down) {
             settings_row = (settings_row + (direction == Up ? -1 : 1) + SettingCount) % SettingCount;
             return;
@@ -612,23 +617,22 @@ private:
                       bool left_trigger, bool right_trigger, float dt, double now)
     {
         const float deadzone = settings.deadzone / 100.0f;
-        const float length = std::hypot(pad.lx, pad.ly);
+        const float length = std::hypot(pad.rx, pad.ry);
         const float scale = length > deadzone && length > 0 ?
             (std::min(length, 1.0f) - deadzone) / ((1.0f - deadzone) * length) : 0;
         const float speed = settings.speed * 0.01f * dt;
         const bool snapped = snap(direction);
-        if (scale > 0 || std::hypot(pad.rx, pad.ry) > 0.30f) menu_focus = false;
+        if (scale > 0) menu_focus = false;
         const float dpad_x = snapped ? 0 : 0.42f * ((pad.buttons & XBOX_PAD_RIGHT ? 1 : 0) - (pad.buttons & XBOX_PAD_LEFT ? 1 : 0));
         const float dpad_y = snapped ? 0 : 0.42f * ((pad.buttons & XBOX_PAD_DOWN ? 1 : 0) - (pad.buttons & XBOX_PAD_UP ? 1 : 0));
-        cursor.x = std::clamp(cursor.x + from_height((pad.lx * scale + dpad_x) * speed), 0.0f, 1.0f);
-        cursor.y = std::clamp(cursor.y + (-pad.ly * scale + dpad_y) * speed, 0.0f, 1.0f);
+        cursor.x = std::clamp(cursor.x + from_height((pad.rx * scale + dpad_x) * speed), 0.0f, 1.0f);
+        cursor.y = std::clamp(cursor.y + (-pad.ry * scale + dpad_y) * speed, 0.0f, 1.0f);
         if (finger_) {
             if (!(pad.buttons & XBOX_PAD_A)) { if (touch(queue, GAME_TOUCH_UP, cursor, now)) finger_ = false; }
             else if (cursor.x != last_point_.x || cursor.y != last_point_.y) touch(queue, GAME_TOUCH_MOVE, cursor, now);
-        } else if ((edge & XBOX_PAD_A) && !queued_ && !swiping_) {
+        } else if ((edge & XBOX_PAD_A) && !queued_) {
             finger_ = touch(queue, GAME_TOUCH_DOWN, cursor, now);
         }
-        if (!finger_ && !queued_) right_stick_swipe(queue, pad, speed, now);
         if (screen_ == GAME_SCREEN_MAP && !modal_) {
             constexpr uint32_t map_buttons[] = {XBOX_PAD_B, XBOX_PAD_LB, XBOX_PAD_RB, XBOX_PAD_X, XBOX_PAD_Y};
             for (uint32_t button : map_buttons) if (edge & button) tap(map_point(button), now);
@@ -641,21 +645,6 @@ private:
             if (event) event->time = now;
         }
         if ((edge & XBOX_PAD_MENU) && view_.board && !modal_) tap(pause(), now);
-    }
-
-    void right_stick_swipe(game_input_queue &queue, const xbox_pad &pad, float distance, double now)
-    {
-        const bool moving = std::hypot(pad.rx, pad.ry) > 0.30f;
-        if (moving && !swiping_ && !touching_) {
-            Point start{std::clamp(cursor.x, 0.15f, 0.85f), std::clamp(cursor.y, 0.17f, 0.83f)};
-            swiping_ = touch(queue, GAME_TOUCH_DOWN, start, now);
-        } else if (moving && swiping_) {
-            Point next{std::clamp(last_point_.x + from_height(pad.rx * distance), 0.02f, 0.98f),
-                       std::clamp(last_point_.y - pad.ry * distance, 0.02f, 0.98f)};
-            touch(queue, GAME_TOUCH_MOVE, next, now);
-        } else if (!moving && swiping_) {
-            if (touch(queue, GAME_TOUCH_UP, last_point_, now)) swiping_ = false;
-        }
     }
 };
 
