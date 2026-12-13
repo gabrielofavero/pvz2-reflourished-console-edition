@@ -387,21 +387,29 @@ static void usage(void)
             "       guest call to a host function has translated code to land in\n");
 }
 
-/* The cache folder holds exactly one DLL: the linked module. */
-static int copy_module(const char *cache_dir, const char *out)
+static int copy_module(const struct snx_recompiled *module, uint64_t lo, uint64_t hi,
+                       const char *cache_dir, const char *out)
 {
 #ifdef _WIN32
-    char pattern[800];
-    snprintf(pattern, sizeof pattern, "%s\\*.dll", cache_dir);
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE) return -1;
-    char from[1200];
-    snprintf(from, sizeof from, "%s\\%s", cache_dir, fd.cFileName);
-    FindClose(h);
-    if (!CopyFileA(from, out, FALSE)) return -1;
-    return 0;
+    (void)cache_dir;
+    /* Several translations can share the cache. Copy the image that owns this
+     * translation's code while ScarletNX still has it loaded. */
+    for (uint64_t pc = lo; pc < hi; pc += 4) {
+        GuestFn entry = snx_recompiled_function(module, pc);
+        if (!entry) continue;
+        HMODULE image;
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                (LPCSTR)(uintptr_t)entry, &image)) return -1;
+        char from[1200];
+        const DWORD length = GetModuleFileNameA(image, from, sizeof from);
+        return length && length < sizeof from && CopyFileA(from, out, FALSE) ? 0 : -1;
+    }
+    return -1;
 #else
+    (void)module;
+    (void)lo;
+    (void)hi;
     char cmd[1400];
     snprintf(cmd, sizeof cmd, "cp -f \"$(ls -t '%s'/*.dll | head -1)\" '%s'", cache_dir, out);
     return system(cmd) == 0 ? 0 : -1;
@@ -618,17 +626,17 @@ int main(int argc, char **argv)
     printf("  \"out\": \"%s\"\n", out_dll ? out_dll : "");
     printf("}\n");
 
-    snx_recompiled_free(m);
-    snx_recompiler_free(rec);
-
     int status = 0;
     if (out_dll && cache_dir) {
-        if (copy_module(cache_dir, out_dll) == 0) fprintf(stderr, "snxtl: image written to %s\n", out_dll);
+        if (copy_module(m, lo, hi, cache_dir, out_dll) == 0) fprintf(stderr, "snxtl: image written to %s\n", out_dll);
         else {
             fprintf(stderr, "snxtl: could not copy the linked module from %s\n", cache_dir);
             status = 1;
         }
     }
+
+    snx_recompiled_free(m);
+    snx_recompiler_free(rec);
 
     for (size_t i = 0; i < nlibs; i++) free(libs[i].img);
     free(H.v);

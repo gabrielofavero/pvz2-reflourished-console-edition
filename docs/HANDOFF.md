@@ -212,6 +212,31 @@ App Mode prompt before opening the renderer. A Windows probe ran the native
 main menu on a 3840×2160 ANGLE surface and finished 960 draw callbacks with
 zero guest faults or AOT dispatch misses.
 
+### Post-intro hang in 0.16.30.0
+
+With a fresh profile, choose **No** at **Skip Base Game Content**, finish setup,
+and press **Play**. The intro demo completes and the loading flower stays on
+screen. Xbox continued presenting at 3840×2160 and stamped the controller cursor
+onto the retained image as it moved.
+
+A 1920×1080 Windows replay reached the native tutorial-choice dialog in the
+next board. The dialog stayed invisible. Frames 1450 and 2200 were pixel-identical
+with zero guest faults or AOT dispatch misses. The guest still issued offscreen
+draws, and sampling that color texture also showed the static loading screen.
+
+The host now finishes the loading widgets once their requests have drained and
+draws the first tutorial board to the game surface. The guest still handles the
+**Skip Over** and **Play Through** choices. The Play Through path also needs
+pinned guest entry points and Android's 32-bit wide-character formatting.
+
+A fresh-profile 3840×2160 Windows replay with the 0.16.31.0 game DLL showed the
+tutorial choice and reached the first planting prompt after **Play Through**.
+It completed 2,200 draw callbacks with zero guest faults or AOT dispatch misses
+with runtime translation disabled.
+
+On Xbox, repeat the fresh-profile flow, select **Play Through**, and check that
+the countdown advances to **Drag a seed packet to the grass!**.
+
 ## What to run
 
 The toolchain is **outside the repository** and is not committed: MSYS2 at `D:\msys64`

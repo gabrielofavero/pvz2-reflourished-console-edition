@@ -474,6 +474,7 @@ typedef struct {
     game_input_queue input;
     unsigned input_frame;
     uint64_t input_bank, input_bank_for;
+    uint64_t tutorial_direct_board;
     int keyboard;
     startup_config_entry *config;
     startup_aligned_allocation *aligned_allocations;
@@ -2160,6 +2161,14 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
         x[0] = (size_t)(end - start);
         return;
     }
+    if (name && !strcmp(name, "wcscpy")) {
+        /* Preserve the guest's 32-bit wchar_t elements and its destination pointer. */
+        uint32_t *dest = (uint32_t *)startup_host_ptr(cpu, x[0]);
+        const uint32_t *source = (const uint32_t *)startup_host_ptr(cpu, x[1]);
+        while (*source) *dest++ = *source++;
+        *dest = 0;
+        return;
+    }
     if (name && (!strcmp(name, "malloc") || !strcmp(name, "calloc"))) {
         const int zero = name[0] == 'c';
         size_t bytes = (size_t)x[0];
@@ -2613,6 +2622,43 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
             return;
         }
         snprintf(startup.result->detail, sizeof startup.result->detail, "%.127s", format);
+    }
+    if (name && (!strcmp(name, "swprintf") || !strcmp(name, "vswprintf")) && x[0] && x[2]) {
+        /* libc++ uses ASCII numeric formats for to_wstring. Format the number
+         * with the guest ABI and widen it into the Android wchar_t buffer. */
+        const uint32_t *guest_format = (const uint32_t *)startup_host_ptr(cpu, x[2]);
+        char format[64], text[96];
+        size_t count = 0;
+        while (count + 1 < sizeof format && guest_format[count] && guest_format[count] <= 0x7f) {
+            format[count] = (char)guest_format[count];
+            ++count;
+        }
+        format[count] = '\0';
+        startup_va_list args = {0};
+        if (name[0] == 's') {
+            args.stack = x[31];
+            args.gp_top = startup_guest_ptr(cpu, x + 8);
+            args.fp_top = startup_guest_ptr(cpu, (const char *)cpu + SNX_CPU_V + 8 * 16);
+            args.gp_offset = (3 - 8) * 8;
+            args.fp_offset = -8 * 16;
+        } else if (x[3]) {
+            memcpy(&args, startup_host_ptr(cpu, x[3]), sizeof args);
+        } else {
+            x[0] = UINT32_MAX;
+            return;
+        }
+        size_t length;
+        uint32_t *dest = (uint32_t *)startup_host_ptr(cpu, x[0]);
+        const size_t capacity = (size_t)x[1];
+        if (capacity) dest[0] = 0;
+        if (guest_format[count] || !startup_format(cpu, text, sizeof text, format, &args, &length) ||
+            length >= sizeof text || length >= capacity) {
+            x[0] = UINT32_MAX;
+            return;
+        }
+        for (size_t i = 0; i <= length; ++i) dest[i] = (unsigned char)text[i];
+        x[0] = length;
+        return;
     }
     if (name && (!strcmp(name, "snprintf") || !strcmp(name, "vsnprintf") || !strcmp(name, "__vsnprintf_chk") ||
                  !strcmp(name, "sprintf") || !strcmp(name, "vsprintf"))) {
@@ -3106,8 +3152,17 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
                 startup_capture_game_input(cpu, call);
                 video->input(video->context, &startup.input, &startup.keyboard);
             }
-            if (!startup_pump_http(cpu) || !startup_launch_native(cpu, call, NATIVE_PUMP_QUEUE, 0, 0, 0) ||
-                !startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0)) break;
+            if (!startup_pump_http(cpu) || !startup_launch_native(cpu, call, NATIVE_PUMP_QUEUE, 0, 0, 0)) break;
+            uint8_t *draw_flag = NULL;
+            if (!startup_tutorial_draw_flag(cpu, &draw_flag)) {
+                result.fault = 1;
+                break;
+            }
+            const uint8_t previous_draw_flag = draw_flag ? *draw_flag : 0;
+            if (draw_flag) *draw_flag = 0;
+            const int drew = startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0);
+            if (draw_flag) *draw_flag = previous_draw_flag;
+            if (!drew) break;
             ++result.frames_drawn;
             if (!video || !video->present) break;
             LeaveCriticalSection(&startup.execution);

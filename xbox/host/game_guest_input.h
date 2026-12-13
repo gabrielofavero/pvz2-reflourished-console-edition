@@ -155,4 +155,61 @@ static void startup_capture_game_input(void *cpu, startup_call call)
     }
 }
 
+static int startup_tutorial_draw_flag(void *cpu, uint8_t **draw_flag)
+{
+    const game_input_view *view = &startup.input.view;
+    if (view->board != startup.tutorial_direct_board) startup.tutorial_direct_board = 0;
+    if (!view->board || (!startup.tutorial_direct_board && (view->phase != 4 || !view->modal))) return 1;
+
+    const uint64_t pvz2 = kGuestModules[2].base;
+    const uint64_t finish_transition = pvz2 + 0x1327ee0;
+    const uint64_t hide_busy_animation = pvz2 + 0x12c6d54;
+    __try {
+        const uint64_t app = startup_input_read64(cpu, startup_input_read64(cpu, pvz2 + 0x2511918));
+        if (!app || startup_input_read64(cpu, app + 0x9a8) != view->board) return 1;
+        if (!startup.tutorial_direct_board) {
+            const uint64_t manager = startup_input_read64(cpu, app + 0x380);
+            const uint64_t modal = manager ? startup_input_read64(cpu, manager + 0xe0) : 0;
+            if (startup_input_read64(cpu, modal) != pvz2 + 0x24936e0) return 1; /* PVZ2UIDialog */
+
+            uint64_t transition = 0, busy = 0;
+            uint64_t node = startup_input_read64(cpu, manager + 0x10);
+            for (unsigned i = 0; i < 64 && node && node != manager + 8; ++i) {
+                const uint64_t widget = startup_input_read64(cpu, node + 0x10);
+                const uint64_t type = startup_input_read64(cpu, widget);
+                if (type == pvz2 + 0x24c3e80) transition = widget; /* TransitionOverlayWidget */
+                if (type == pvz2 + 0x24bc2c0) busy = widget; /* BusyAnimationManager */
+                if (transition && busy) break;
+                node = startup_input_read64(cpu, node + 8);
+            }
+
+            uint32_t busy_requests;
+            if (!transition || !busy) return 1;
+            memcpy(&busy_requests, startup_host_ptr(cpu, busy + 0x110), sizeof busy_requests);
+            if (busy_requests || !*(const uint8_t *)startup_host_ptr(cpu, busy + 0x115) ||
+                !*(const uint8_t *)startup_host_ptr(cpu, transition + 0xf8)) return 1;
+            if (!startup_has_code(finish_transition) || !startup_has_code(hide_busy_animation)) return 1;
+
+            /* The tutorial choice can become modal before the loading widgets finish.
+             * Deliver their pending cleanup now that the busy requests have drained. */
+            const unsigned long long transition_args[] = {transition};
+            const unsigned long long busy_args[] = {busy};
+            startup.result->launch_step = "finish tutorial loading transition";
+            startup.result->entry = finish_transition;
+            if (startup_guest_callback(cpu, finish_transition, transition_args, 1)) return 0;
+            startup.result->entry = hide_busy_animation;
+            if (startup_guest_callback(cpu, hide_busy_animation, busy_args, 1)) return 0;
+            startup.result->entry = 0;
+            startup.tutorial_direct_board = view->board;
+        }
+
+        /* This board can retain the loading scene's offscreen target. Draw it
+         * directly to the game surface until the next board takes over. */
+        *draw_flag = (uint8_t *)startup_host_ptr(cpu, app + 0x868);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
 #endif
