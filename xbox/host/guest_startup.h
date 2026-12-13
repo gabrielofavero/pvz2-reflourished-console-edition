@@ -407,6 +407,7 @@ enum {
     NATIVE_LIFECYCLE_OBSERVER = 3,
     STARTUP_NATIVE_COUNT = 4,
     NATIVE_NOTIFY_APP_RUNNING = 4,
+    NATIVE_NOTIFY_AUDIO_GAINED_FOCUS = 5,
     NATIVE_NOTIFY_FOCUS = 7,
     NATIVE_NOTIFY_SURFACE_CHANGE = 8,
     NATIVE_DID_BECOME_ACTIVE = 9,
@@ -474,7 +475,7 @@ typedef struct {
     game_input_queue input;
     unsigned input_frame;
     uint64_t input_bank, input_bank_for;
-    uint64_t tutorial_direct_board;
+    uint64_t tutorial_direct_board, tutorial_choice_dialog;
     int keyboard;
     startup_config_entry *config;
     startup_aligned_allocation *aligned_allocations;
@@ -3144,6 +3145,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
         startup_launch_native(cpu, call, NATIVE_NOTIFY_SURFACE_CHANGE, 1, 0, 1) &&
         startup_launch_native(cpu, call, NATIVE_NOTIFY_FOCUS, 1, 0, 1) &&
         startup_launch_native(cpu, call, NATIVE_DID_BECOME_ACTIVE, 0, 0, 0) &&
+        startup_launch_native(cpu, call, NATIVE_NOTIFY_AUDIO_GAINED_FOCUS, 0, 0, 0) &&
         startup_launch_native(cpu, call, NATIVE_SURFACE_CREATED, 0, 0, 0) &&
         startup_prepare_initial_surface(cpu, call, width, height)) {
         if (video && video->progress) video->progress(video->context, "first guest draw", result.obb_bytes_read);

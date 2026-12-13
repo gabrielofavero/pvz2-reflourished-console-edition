@@ -48,19 +48,34 @@ static DWORD WINAPI startup_sl_worker(void *context)
 {
     startup_thread *thread = (startup_thread *)context;
     void *cpu = thread->cpu;
-    while (WaitForSingleObject(startup.sl_ready, INFINITE) == WAIT_OBJECT_0) {
+    DWORD wait_ms = INFINITE;
+    for (;;) {
+        const DWORD wake = WaitForSingleObject(startup.sl_ready, wait_ms);
+        if (wake != WAIT_OBJECT_0 && wake != WAIT_TIMEOUT) break;
+        int can_refill = wake == WAIT_TIMEOUT;
+        wait_ms = INFINITE;
         EnterCriticalSection(&startup.execution);
         while (!startup.stopping && !startup.worker_fault) {
+            startup_sl_object *starved = NULL;
             startup_sl_object *obj = startup.sl_objects;
             for (; obj; obj = obj->next) {
                 startup_sl_collect(obj);
+                if (obj->queue_callback && obj->play_state == SL_PLAYING) {
+                    wait_ms = 15;
+                    if (!obj->queued && !starved) starved = obj;
+                }
                 if (obj->completions && obj->queue_callback) break;
             }
+            /* Wwise refills and wakes its mixer from this callback. If its last
+             * queued buffer drains without a replacement, give it another turn
+             * even though XAudio2 has no buffer left to complete. */
+            if (!obj && can_refill) obj = starved;
             if (!obj) break;
+            can_refill = 0;
             const unsigned long long callback = obj->queue_callback;
             const unsigned long long queue = startup_guest_ptr(cpu, &obj->interfaces[SL_BUFFER_QUEUE_INTERFACE]);
             const unsigned long long args[] = {queue, obj->queue_context};
-            --obj->completions;
+            if (obj->completions) --obj->completions;
             if (startup_guest_callback(cpu, callback, args, 2) && !startup.stopping) {
                 PVZ2_AUDIO_LOG("OpenSL: buffer callback failed at 0x%llx", callback);
                 for (obj = startup.sl_objects; obj; obj = obj->next) {
@@ -80,10 +95,29 @@ static DWORD WINAPI startup_sl_worker(void *context)
     return 0;
 }
 
+static int startup_sl_start_worker(void *cpu)
+{
+    if (startup.sl_thread) return 1;
+    if (!startup.sl_ready) startup.sl_ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!startup.sl_ready) return 0;
+    startup_thread *thread = startup_allocate_thread(cpu, 1024 * 1024, 4096);
+    if (!thread) return 0;
+    thread->id = 0xffff; /* Reserved outside the guest pthread ID range. */
+    thread->handle = CreateThread(NULL, 0, startup_sl_worker, thread, 0, NULL);
+    if (!thread->handle) {
+        VirtualFree(thread->stack_memory, 0, MEM_RELEASE);
+        HeapFree(startup.heap, 0, thread);
+        return 0;
+    }
+    startup.sl_thread = thread;
+    SetEvent(startup.sl_ready);
+    return 1;
+}
+
 static int startup_sl_open_voice(void *cpu, startup_sl_object *obj)
 {
     if (obj->voice) return 1;
-    if (obj->voice_failed) return 0;
+    if (obj->voice_failed || !startup_sl_start_worker(cpu)) return 0;
     if (!startup.sl_output_attempted) {
         HRESULT status;
         startup.sl_output_attempted = 1;
@@ -92,20 +126,6 @@ static int startup_sl_open_voice(void *cpu, startup_sl_object *obj)
             PVZ2_AUDIO_LOG("OpenSL: XAudio2 output unavailable (0x%08x)", (unsigned)status);
     }
     if (!startup.sl_output) return 0;
-    if (!startup.sl_ready) startup.sl_ready = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (!startup.sl_ready) return 0;
-    if (!startup.sl_thread) {
-        startup_thread *thread = startup_allocate_thread(cpu, 1024 * 1024, 4096);
-        if (!thread) return 0;
-        thread->id = 0xffff; /* Reserved outside the guest pthread ID range. */
-        thread->handle = CreateThread(NULL, 0, startup_sl_worker, thread, 0, NULL);
-        if (!thread->handle) {
-            VirtualFree(thread->stack_memory, 0, MEM_RELEASE);
-            HeapFree(startup.heap, 0, thread);
-            return 0;
-        }
-        startup.sl_thread = thread;
-    }
     obj->voice = guest_audio_create_voice(startup.sl_output, startup.sl_ready,
                                           obj->channels, obj->rate, obj->bits);
     if (obj->voice && obj->play_state == SL_PLAYING && FAILED(guest_audio_play(obj->voice, 1))) {
@@ -263,6 +283,9 @@ static int startup_opensl(void *cpu, const char *name, uint32_t imm, unsigned lo
         }
 #endif
         obj->play_state = (uint32_t)x[1];
+#ifdef PVZ2_GUEST_AUDIO
+        if (startup.sl_ready) SetEvent(startup.sl_ready);
+#endif
         result = SL_OK;
         break;
     case SL_GET_PLAY_STATE:
@@ -325,6 +348,7 @@ static int startup_opensl(void *cpu, const char *name, uint32_t imm, unsigned lo
         obj->queue_callback = x[1];
         obj->queue_context = x[2];
         obj->completions = 0;
+        if (startup.sl_ready) SetEvent(startup.sl_ready);
 #endif
         result = SL_OK;
         break;

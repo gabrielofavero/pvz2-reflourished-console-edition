@@ -1,6 +1,9 @@
 /* Xbox platform services for storage, memory, input, and diagnostic reporting.
  * SPDX-License-Identifier: MIT */
 #include "host.h"
+#ifdef PVZ2_GUEST_AUDIO
+#include "guest_audio.h"
+#endif
 
 #include <roapi.h>
 #include <winstring.h>
@@ -372,6 +375,10 @@ void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
         }
     }
     *escaped = 0;
+    unsigned audio_buffers_played = 0, audio_non_silent_played = 0;
+#ifdef PVZ2_GUEST_AUDIO
+    guest_audio_progress(&audio_buffers_played, &audio_non_silent_played);
+#endif
     snprintf(out, cap,
              "{\n"
              "  \"app_version\": \"%s\",\n"
@@ -407,6 +414,7 @@ void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
              "  \"game_launch\": {\"step\": \"%s\", \"initialized\": %d, \"will_finish\": %d, "
              "\"additional_natives\": %u, \"frames_drawn\": %u, \"frames_presented\": %u, "
              "\"obb_bytes_read\": %llu, \"detail\": \"%s\"},\n"
+             "  \"game_audio\": {\"buffers_played\": %u, \"non_silent_played\": %u},\n"
              "  \"shell_splash\": {\"w\": %d, \"h\": %d, \"window_w\": %d, \"window_h\": %d},\n"
              "  \"angle\": {\"loaded\": %d, \"step\": \"%s\", \"w\": %d, \"h\": %d, "
              "\"display_w\": %d, \"display_h\": %d, "
@@ -447,6 +455,7 @@ void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
              m->boot_launch_step ? m->boot_launch_step : "", m->boot_game_initialized,
              m->boot_will_finish, m->boot_launch_natives, m->boot_frames_drawn, m->boot_frames_presented,
              m->boot_obb_bytes_read, detail,
+             audio_buffers_played, audio_non_silent_played,
              m->splash_width, m->splash_height, m->splash_window_width, m->splash_window_height,
              m->angle_loaded, m->angle_step ? m->angle_step : "", m->angle_width, m->angle_height,
              m->display_width, m->display_height,

@@ -24,6 +24,7 @@ If Xbox starts the game in App Mode, the launch prompt lets you continue or exit
 
 - **Menus:** Move the cursor with the left stick and swipe with the right stick. Use the D-pad to snap between controls on the title screen and world map. Press **A** to tap or hold **A** while moving to drag. Press **B** to go back.
 - **Player name:** Press **A** on the Welcome dialog's name field to open the Xbox on-screen keyboard. Use **Done** on the keyboard to confirm the name.
+- **First tutorial:** Use left or right on the D-pad or left stick to choose **Skip Over** or **Play Through**, then press **A**. On the first lawn, move along the grass with the D-pad or left stick and press **A** to drag the highlighted Peashooter to that tile. Press **R3** for free cursor control.
 - **Lawn:** Move the tile selector with the left stick or D-pad, select seeds with **LB**, **RB**, or the right stick, and plant with **A**. Use **X** for the shovel, **Y** for Plant Food, **LT** for fast-forward, and **RT** for targeting. Press **View** to cycle powers, **Menu** to pause, and **R3** to switch to the free cursor.
 - **Seed chooser:** Use **A** to select or return a seed, **LB** to jump to the seed bank, **RB** to open upgrades, **X** to reuse the previous loadout, **LT** for the Zen Garden, **RT** to preview the lawn, and **Y** to start.
 - **World map:** **LB** opens the Almanac, **RB** opens the Zen Garden, **X** opens the Travel Log, and **Y** opens the shop. **LT** and **RT** open Vasebreaker and the event when available.

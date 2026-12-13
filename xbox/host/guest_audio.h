@@ -17,6 +17,7 @@ void guest_audio_destroy_voice(guest_audio_voice *voice);
 HRESULT guest_audio_play(guest_audio_voice *voice, int playing);
 HRESULT guest_audio_enqueue(guest_audio_voice *voice, const void *data, unsigned size);
 unsigned guest_audio_collect(guest_audio_voice *voice);
+void guest_audio_progress(unsigned *buffers_played, unsigned *non_silent_played);
 
 #ifdef __cplusplus
 }

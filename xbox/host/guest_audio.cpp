@@ -6,13 +6,16 @@
 #include <string.h>
 #include "guest_audio.h"
 
+static volatile LONG pcm_buffers_played;
+static volatile LONG non_silent_pcm_played;
+
 struct guest_audio_output {
     IXAudio2 *engine = nullptr;
     IXAudio2MasteringVoice *master = nullptr;
 };
 
 struct guest_audio_voice : IXAudio2VoiceCallback {
-    explicit guest_audio_voice(HANDLE event) : ready(event) {}
+    guest_audio_voice(HANDLE event, BYTE silent_sample) : ready(event), silence(silent_sample) {}
 
     void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) override {}
     void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() override {}
@@ -25,7 +28,9 @@ struct guest_audio_voice : IXAudio2VoiceCallback {
     HANDLE ready;
     IXAudio2SourceVoice *source = nullptr;
     BYTE *buffers[XAUDIO2_MAX_QUEUED_BUFFERS] = {};
+    bool has_signal[XAUDIO2_MAX_QUEUED_BUFFERS] = {};
     unsigned head = 0, count = 0;
+    BYTE silence;
 };
 
 guest_audio_output *guest_audio_open(HRESULT *status)
@@ -61,7 +66,7 @@ void guest_audio_close(guest_audio_output *output)
 guest_audio_voice *guest_audio_create_voice(guest_audio_output *output, HANDLE ready,
                                           unsigned channels, unsigned rate, unsigned bits)
 {
-    auto *voice = new (std::nothrow) guest_audio_voice(ready);
+    auto *voice = new (std::nothrow) guest_audio_voice(ready, bits == 8 ? 0x80 : 0);
     if (!voice) return nullptr;
     WAVEFORMATEX format = {};
     format.wFormatTag = WAVE_FORMAT_PCM;
@@ -104,7 +109,15 @@ HRESULT guest_audio_enqueue(guest_audio_voice *voice, const void *data, unsigned
         delete[] copy;
         return hr;
     }
-    voice->buffers[(voice->head + voice->count) % _countof(voice->buffers)] = copy;
+    const unsigned tail = (voice->head + voice->count) % _countof(voice->buffers);
+    voice->buffers[tail] = copy;
+    voice->has_signal[tail] = false;
+    for (unsigned i = 0; i < size; ++i) {
+        if (copy[i] != voice->silence) {
+            voice->has_signal[tail] = true;
+            break;
+        }
+    }
     ++voice->count;
     return S_OK;
 }
@@ -114,11 +127,21 @@ unsigned guest_audio_collect(guest_audio_voice *voice)
     XAUDIO2_VOICE_STATE state = {};
     voice->source->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
     const unsigned ended = voice->count - state.BuffersQueued;
+    LONG signal_ended = 0;
     while (voice->count > state.BuffersQueued) {
+        signal_ended += voice->has_signal[voice->head];
         delete[] voice->buffers[voice->head];
         voice->buffers[voice->head] = nullptr;
         voice->head = (voice->head + 1) % _countof(voice->buffers);
         --voice->count;
     }
+    if (ended) InterlockedAdd(&pcm_buffers_played, static_cast<LONG>(ended));
+    if (signal_ended) InterlockedAdd(&non_silent_pcm_played, signal_ended);
     return ended;
+}
+
+void guest_audio_progress(unsigned *buffers_played, unsigned *non_silent_played)
+{
+    *non_silent_played = static_cast<unsigned>(InterlockedCompareExchange(&non_silent_pcm_played, 0, 0));
+    *buffers_played = static_cast<unsigned>(InterlockedCompareExchange(&pcm_buffers_played, 0, 0));
 }

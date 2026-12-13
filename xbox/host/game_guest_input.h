@@ -81,10 +81,11 @@ static void startup_input_read_hud(void *cpu, startup_call call, game_input_view
     const uint64_t pvz2 = kGuestModules[2].base;
     if (!startup_has_code(pvz2 + 0x5beb44)) return;
     if (view->board) {
-        const uint64_t chooser = startup_input_widget(cpu, call, "UISeedChooser");
-        if (view->phase < 5 && startup_input_widget_visible(cpu, chooser)) view->screen = GAME_SCREEN_CHOOSER;
-        else if (view->phase == 5) view->screen = GAME_SCREEN_LAWN;
-        else return;
+        if (!view->tutorial && view->phase < 5) {
+            const uint64_t chooser = startup_input_widget(cpu, call, "UISeedChooser");
+            view->screen = startup_input_widget_visible(cpu, chooser) ? GAME_SCREEN_CHOOSER : GAME_SCREEN_UNKNOWN;
+        }
+        if (view->screen != GAME_SCREEN_CHOOSER && view->screen != GAME_SCREEN_LAWN) return;
         view->conveyor = startup_input_widget_visible(cpu, startup_input_widget(cpu, call, "UIConveyorSeedBank"));
         for (unsigned i = GAME_SPOT_PAUSE; i <= GAME_SPOT_FOOD; ++i)
             startup_input_spot(cpu, &view->spots[i], startup_input_widget(cpu, call, names[i]), design_height);
@@ -124,7 +125,10 @@ static void startup_capture_game_input(void *cpu, startup_call call)
         const int title = !board && menu && startup_input_read64(cpu, menu) == pvz2 + 0x2388368;
         const uint64_t parent = board ? board : title ? menu : 0;
         const uint64_t manager = parent ? startup_input_read64(cpu, parent + 0x20) : 0;
-        view.modal = manager && startup_input_read64(cpu, manager + 0xe0) != 0;
+        const uint64_t modal = manager ? startup_input_read64(cpu, manager + 0xe0) : 0;
+        view.modal = modal != 0;
+        const int tutorial_choice = modal && modal == startup.tutorial_choice_dialog;
+        if (!tutorial_choice) startup.tutorial_choice_dialog = 0;
         if (board) {
             int32_t grid[3];
             memcpy(grid, startup_host_ptr(cpu, board + 0xd8), sizeof grid);
@@ -132,9 +136,15 @@ static void startup_capture_game_input(void *cpu, startup_call call)
             view.rows = grid[1] > 0 && grid[1] <= 6 ? grid[1] : 5;
             view.phase = grid[2];
             view.targeting = startup_input_read64(cpu, board + 0x408) != 0;
-            if (view.phase == 5) view.screen = GAME_SCREEN_LAWN;
+            /* The first interactive tutorial uses the intro phase for both its
+             * choice dialog and its playable lawn. The preceding demo has a different board. */
+            view.tutorial = board == startup.tutorial_direct_board && view.phase == 4;
+            if (view.tutorial) {
+                view.screen = tutorial_choice ? GAME_SCREEN_TUTORIAL_CHOICE : GAME_SCREEN_LAWN;
+                view.seed_count = 1;
+            } else if (view.phase == 5) view.screen = GAME_SCREEN_LAWN;
             else if (view.phase != previous.phase) view.screen = GAME_SCREEN_UNKNOWN;
-            if (startup.input_bank_for == board && startup.input_bank) {
+            if (!view.tutorial && startup.input_bank_for == board && startup.input_bank) {
                 const int count = *(const int8_t *)startup_host_ptr(cpu, startup.input_bank + 0x1f8);
                 view.seed_count = count >= 0 && count <= 10 ? count : 0;
             }
@@ -142,7 +152,8 @@ static void startup_capture_game_input(void *cpu, startup_call call)
             view.screen = GAME_SCREEN_TITLE;
         }
         if (++startup.input_frame % 16 == 0 || board != previous.board || view.phase != previous.phase) {
-            if (board && !startup.input_bank && (view.phase == 5 || view.screen == GAME_SCREEN_CHOOSER))
+            if (board && !view.tutorial && !startup.input_bank &&
+                (view.screen == GAME_SCREEN_LAWN || view.screen == GAME_SCREEN_CHOOSER))
                 startup.input_bank = startup_input_call(cpu, call, pvz2 + 0xaa1be8, board);
             if (!board) view.screen = title ? GAME_SCREEN_TITLE : GAME_SCREEN_UNKNOWN;
             const float design_height = *(const float *)startup_host_ptr(cpu, app + 0x9c4);
@@ -201,6 +212,7 @@ static int startup_tutorial_draw_flag(void *cpu, uint8_t **draw_flag)
             if (startup_guest_callback(cpu, hide_busy_animation, busy_args, 1)) return 0;
             startup.result->entry = 0;
             startup.tutorial_direct_board = view->board;
+            startup.tutorial_choice_dialog = modal;
         }
 
         /* This board can retain the loading scene's offscreen target. Draw it

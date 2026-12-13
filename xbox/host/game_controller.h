@@ -36,7 +36,7 @@ public:
     Settings settings;
     bool settings_open = false, changed = false;
     int settings_row = Device;
-    bool visible = false, lawn = false, chooser = false;
+    bool visible = false, lawn = false, chooser = false, tutorial_choice = false, menu_focus = false;
     Point cursor{0.5f, 0.5f};
     int power = 0;
 
@@ -60,6 +60,7 @@ public:
         const bool changed_screen = view_.screen != screen_ || view_.board != board_ || view_.modal != modal_;
         if (changed_screen) {
             cancel(queue, now);
+            menu_focus = false;
             if (view_.board != board_) reset_lawn();
             screen_ = view_.screen;
             board_ = view_.board;
@@ -114,8 +115,11 @@ public:
         }
         lawn = in_lawn && !toggle_selector_ && !power_active_;
         chooser = in_chooser && !toggle_selector_;
-        const auto direction = repeated_direction(pad, lawn || chooser, now);
-        if (lawn) play_lawn(pad, edge, direction, left_trigger, right_trigger, dt, now);
+        tutorial_choice = screen_ == GAME_SCREEN_TUTORIAL_CHOICE;
+        const auto direction = repeated_direction(pad, lawn || chooser || tutorial_choice, now);
+        if (tutorial_choice) choose_tutorial(edge, direction, now);
+        else if (lawn && view_.tutorial) play_tutorial(edge, direction, now);
+        else if (lawn) play_lawn(pad, edge, direction, left_trigger, right_trigger, dt, now);
         else if (chooser) choose_seeds(edge, direction, left_trigger, right_trigger, now);
         else move_pointer(queue, pad, edge, direction, left_trigger, right_trigger, dt, now);
         flush(queue, now);
@@ -124,8 +128,20 @@ public:
     Point seed_focus() const { return packet(seed_); }
     bool seed_selected() const { return lawn && seed_ >= 0; }
     Point power_button(int index) const { return right(0.54f - index * 0.127f, 0.94f); }
-    float marker_width() const { return lawn ? tile_step_x() : from_height(chooser ? 0.15f : 0.028f); }
-    float marker_height() const { return lawn ? tile_step_y() : chooser ? 0.095f : 0.028f; }
+    float marker_width() const
+    {
+        if (lawn) return tile_step_x();
+        if (tutorial_choice) return from_height(0.30f);
+        if (menu_focus) return from_height(0.10f);
+        return from_height(chooser ? 0.15f : 0.028f);
+    }
+    float marker_height() const
+    {
+        if (lawn) return tile_step_y();
+        if (tutorial_choice) return 0.09f;
+        if (menu_focus) return 0.06f;
+        return chooser ? 0.095f : 0.028f;
+    }
     Vibration vibration(double time) const
     {
         return settings.rumble && time < rumble_end_ ? rumble_ : Vibration{};
@@ -133,12 +149,15 @@ public:
 
     std::array<Prompt, 8> prompts() const
     {
-        if (!visible || settings_open || modal_) return {};
+        if (!visible || settings_open) return {};
+        if (tutorial_choice || (menu_focus && screen_ == GAME_SCREEN_TITLE)) return {{{cursor, "A"}}};
+        if (modal_) return {};
         if (chooser) return {{{spot(GAME_SPOT_ROCK, right(0.153f, 0.94f)), "Y"},
                               {spot(GAME_SPOT_RESELECT, left(0.083f, 0.944f)), "X"},
                               {spot(GAME_SPOT_UPGRADE, left(0.571f, 0.382f)), "RB"},
                               {left(0.056f, 0.051f), "LT"},
                               {spot(GAME_SPOT_VIEW_LAWN, right(0.060f, 0.162f)), "RT"}, {pause(), "MENU"}}};
+        if (lawn && view_.tutorial) return {{{pause(), "MENU"}, {cursor, "A"}}};
         if (lawn) return {{{pause(), "MENU"}, {speed(), "LT"},
                             {packet(0), "LB/RB"}, {shovel(), binding_label(Shovel)},
                             {plant_food(), binding_label(PlantFood)}, {cursor, "A"}}};
@@ -165,6 +184,7 @@ private:
     double last_ = 0, repeat_at_ = 0;
     Direction direction_ = Rest;
     int row_ = 0, col_ = 0, seed_ = -1, card_row_ = 0, card_col_ = 0;
+    bool play_through_ = true;
     float conveyor_y_ = 0.051f;
     bool power_active_ = false, aiming_ = false;
     double power_end_ = 0, aim_end_ = 0, pickup_at_ = 0;
@@ -181,7 +201,10 @@ private:
     int slots() const { return std::clamp(view_.seed_count, 1, 10); }
     float tile_step_x() const { return std::min(0.072f, 0.572f / std::max(1, columns() - 1)); }
     float tile_step_y() const { return std::min(0.153f, 0.725f / std::max(1, rows() - 1)); }
-    Point tile() const { return {0.363f + col_ * tile_step_x(), 0.208f + row_ * tile_step_y()}; }
+    Point tile() const
+    {
+        return {0.363f + col_ * tile_step_x(), view_.tutorial ? 0.514f : 0.208f + row_ * tile_step_y()};
+    }
     Point packet(int i) const
     {
         if (view_.conveyor && lawn) return left(0.094f, i == seed_ ? conveyor_y_ : 0.051f + i * 0.097f);
@@ -220,6 +243,7 @@ private:
         row_ = col_ = 0;
         seed_ = -1;
         card_row_ = card_col_ = 0;
+        play_through_ = true;
         toggle_selector_ = aiming_ = power_active_ = false;
         power = 0;
     }
@@ -265,13 +289,14 @@ private:
         gestures_[queued_++] = {point, now + 0.025, GAME_TOUCH_UP};
     }
 
-    void scroll(Point from, Point to, double now)
+    void drag(Point from, Point to, double now)
     {
         if (touching_ || queued_) return;
         gestures_[queued_++] = {from, now, GAME_TOUCH_DOWN};
         for (int i = 1; i <= 8; ++i) {
             const float part = i / 8.0f;
-            gestures_[queued_++] = {{from.x, from.y + (to.y - from.y) * part}, now + i * 0.024, GAME_TOUCH_MOVE};
+            gestures_[queued_++] = {{from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part},
+                                    now + i * 0.024, GAME_TOUCH_MOVE};
         }
         gestures_[queued_++] = {to, now + 0.26, GAME_TOUCH_UP};
     }
@@ -358,6 +383,24 @@ private:
         if (action != None) vibrate(action == PlantFood ? 0.55 : 0.23, 0.30, now, 0.12);
     }
 
+    void choose_tutorial(uint32_t edge, Direction direction, double now)
+    {
+        if (direction == Left) play_through_ = false;
+        if (direction == Right) play_through_ = true;
+        cursor = {play_through_ ? 0.607f : 0.372f, 0.735f};
+        if (edge & XBOX_PAD_A) tap(cursor, now);
+    }
+
+    void play_tutorial(uint32_t edge, Direction direction, double now)
+    {
+        /* The first tutorial opens with a single grass row and expects a drag from the packet. */
+        col_ = std::clamp(col_ + (direction == Right) - (direction == Left), 0, columns() - 1);
+        seed_ = 0;
+        cursor = tile();
+        if (edge & XBOX_PAD_MENU) tap(pause(), now);
+        if (edge & XBOX_PAD_A) drag(packet(seed_), cursor, now);
+    }
+
     void play_lawn(const xbox_pad &pad, uint32_t edge, Direction direction,
                    bool left_trigger, bool right_trigger, float dt, double now)
     {
@@ -434,9 +477,9 @@ private:
         } else if (card_col_ < 0) {
             card_row_ = std::clamp(card_row_ + (direction == Down) - (direction == Up), 0, 7);
         } else if (direction == Up && card_row_ == 0) {
-            scroll(left(0.53f, 0.50f), left(0.53f, 0.66f), now);
+            drag(left(0.53f, 0.50f), left(0.53f, 0.66f), now);
         } else if (direction == Down && card_row_ == 3) {
-            scroll(left(0.53f, 0.86f), left(0.53f, 0.71f), now);
+            drag(left(0.53f, 0.86f), left(0.53f, 0.71f), now);
         } else {
             card_row_ = std::clamp(card_row_ + (direction == Down) - (direction == Up), 0, 3);
         }
@@ -459,7 +502,9 @@ private:
                              map_point(XBOX_PAD_RB), map_point(XBOX_PAD_Y), {0.82f, 0.85f}};
         const Point *points = screen_ == GAME_SCREEN_TITLE ? (modal_ ? welcome : title) :
                               screen_ == GAME_SCREEN_MAP && !modal_ ? map : nullptr;
-        if (!points || d == Rest) return false;
+        if (!points) return false;
+        if (d == Rest) return true;
+        menu_focus = true;
         const int count = screen_ == GAME_SCREEN_TITLE ? 4 : 6;
         int closest = 0, target = -1;
         float distance = 10, direction_dist = 10;
@@ -488,6 +533,7 @@ private:
             (std::min(length, 1.0f) - deadzone) / ((1.0f - deadzone) * length) : 0;
         const float speed = settings.speed * 0.01f * dt;
         const bool snapped = snap(direction);
+        if (scale > 0 || std::hypot(pad.rx, pad.ry) > 0.30f) menu_focus = false;
         const float dpad_x = snapped ? 0 : 0.42f * ((pad.buttons & XBOX_PAD_RIGHT ? 1 : 0) - (pad.buttons & XBOX_PAD_LEFT ? 1 : 0));
         const float dpad_y = snapped ? 0 : 0.42f * ((pad.buttons & XBOX_PAD_DOWN ? 1 : 0) - (pad.buttons & XBOX_PAD_UP ? 1 : 0));
         cursor.x = std::clamp(cursor.x + from_height((pad.lx * scale + dpad_x) * speed), 0.0f, 1.0f);

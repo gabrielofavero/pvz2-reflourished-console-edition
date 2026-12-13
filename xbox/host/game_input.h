@@ -16,7 +16,8 @@ enum {
 };
 
 typedef enum {
-    GAME_SCREEN_UNKNOWN, GAME_SCREEN_TITLE, GAME_SCREEN_MAP, GAME_SCREEN_CHOOSER, GAME_SCREEN_LAWN
+    GAME_SCREEN_UNKNOWN, GAME_SCREEN_TITLE, GAME_SCREEN_MAP, GAME_SCREEN_CHOOSER, GAME_SCREEN_LAWN,
+    GAME_SCREEN_TUTORIAL_CHOICE
 } game_input_screen;
 
 enum {
@@ -32,7 +33,7 @@ typedef struct {
     uint64_t board;
     game_input_screen screen;
     int columns, rows, seed_count, phase;
-    int modal, conveyor, last_stand, targeting, hud_read;
+    int modal, conveyor, last_stand, targeting, hud_read, tutorial;
     game_input_spot spots[GAME_SPOT_COUNT];
 } game_input_view;
 

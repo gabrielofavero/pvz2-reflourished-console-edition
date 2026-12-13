@@ -135,7 +135,7 @@ private:
         const int x = static_cast<int>(controls.cursor.x * (width_ - 1));
         const int y = static_cast<int>(controls.cursor.y * (height_ - 1));
         const int t = std::max(2, height_ / 340), s = std::max(2, height_ / 250);
-        if (controls.lawn || controls.chooser) {
+        if (controls.lawn || controls.chooser || controls.tutorial_choice || controls.menu_focus) {
             const int w = static_cast<int>(controls.marker_width() * width_ * 0.86f);
             const int h = static_cast<int>(controls.marker_height() * height_ * 0.86f);
             color(0, 0, 0, 1);
