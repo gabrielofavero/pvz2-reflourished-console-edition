@@ -2,7 +2,9 @@
 #ifndef PVZ2_GAME_KEYBOARD_H
 #define PVZ2_GAME_KEYBOARD_H
 
+#include <algorithm>
 #include <string>
+#include <string_view>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Core.h>
@@ -88,10 +90,11 @@ private:
         text_requested_ = edit_.TextRequested(winrt::auto_revoke, [this](auto const &, auto const &args) {
             const auto request = args.Request();
             const auto range = request.Range();
-            if (valid_range(range)) {
-                request.Text(winrt::hstring(std::wstring_view(draft_).substr(range.StartCaretPosition,
-                     range.EndCaretPosition - range.StartCaretPosition)));
-            }
+            // CoreText can request more context than the draft contains for predictions.
+            const auto length = static_cast<int32_t>(draft_.size());
+            const auto start = std::clamp(range.StartCaretPosition, 0, length);
+            const auto end = std::clamp(range.EndCaretPosition, start, length);
+            request.Text(winrt::hstring(std::wstring_view(draft_).substr(start, end - start)));
         });
         text_updating_ = edit_.TextUpdating(winrt::auto_revoke, [this](auto const &, auto const &args) {
             const auto range = args.Range();
