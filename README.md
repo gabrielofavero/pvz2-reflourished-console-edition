@@ -14,6 +14,12 @@ An in-development port of *Plants vs. Zombies 2: Reflourished* 1.5.0 for Xbox De
 - **First guest frames (0.16.7.0).** Xbox presented at least 90 guest frames and read 75,618,304 bytes from the expansion file before its report connection stopped responding. The Windows probe completed 900 draw callbacks. Frame captures from that build showed a black screen after the initial splash. [Handoff](docs/HANDOFF.md)
 - **Main menu on Xbox (0.16.11.0).** The console reported the native main-menu state and sustained guest presentation after applying the cached startup archive. The 1080p Windows probe showed the Welcome dialog and completed 2,400 guest draw callbacks. [Handoff](docs/HANDOFF.md)
 
+## Xbox startup
+
+The Xbox shell displays artwork from `assets/splashscreen.png` while the game starts. The game uses the active Xbox display resolution at launch, with the window size as a fallback.
+
+If Xbox starts the game in App Mode, the launch prompt lets you continue or exit. To switch modes, highlight PvZ2 Reflourished in Dev Home, open **View details**, set **App type** to **Game**, and relaunch.
+
 ## Controller controls
 
 - **Menus:** Move the cursor with the left stick and swipe with the right stick. Use the D-pad to snap between controls on the title screen and world map. Press **A** to tap or hold **A** while moving to drag. Press **B** to go back.

@@ -1,4 +1,4 @@
-# Builds the Xbox package: binaries, manifest, cover tiles, APPX, and
+# Builds the Xbox package: binaries, manifest, shell artwork, APPX, and
 # (unless -NoSign) a self-signed dev certificate for it.
 #
 # No MSBuild and no UWP workload: cl/link drive the build, MakeAppx packs it. That
@@ -72,20 +72,28 @@ New-Item -ItemType Directory -Path (Join-Path $stage "Assets") | Out-Null
 
 $exeName = "PvZ2Reflourished.Phase0.exe"
 
-# Size the supplied square and wide covers for the shell.
-Write-Host "   generating cover tiles"
+# Size the supplied artwork for the shell.
+Write-Host "   generating cover tiles and splash screen"
 Add-Type -AssemblyName System.Drawing
-function Save-CoverTile([System.Drawing.Image]$cover, [string]$name, [int]$width, [int]$height = $width) {
+function Save-ShellImage([System.Drawing.Image]$image, [string]$name, [int]$width, [int]$height = $width, [switch]$Fit) {
     $tile = [System.Drawing.Bitmap]::new($width, $height)
     try {
         $graphics = [System.Drawing.Graphics]::FromImage($tile)
         try {
             $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-            $cropHeight = [single]($cover.Width * $height / $width)
-            $cropTop = [single](($cover.Height - $cropHeight) / 2)
-            $bounds = [System.Drawing.Rectangle]::new(0, 0, $width, $height)
-            $graphics.DrawImage($cover, $bounds, [single]0, $cropTop, [single]$cover.Width,
-                               $cropHeight, [System.Drawing.GraphicsUnit]::Pixel)
+            if ($Fit) {
+                $scale = [Math]::Min($width / $image.Width, $height / $image.Height)
+                $drawWidth = [single]($image.Width * $scale)
+                $drawHeight = [single]($image.Height * $scale)
+                $graphics.DrawImage($image, [single](($width - $drawWidth) / 2),
+                    [single](($height - $drawHeight) / 2), $drawWidth, $drawHeight)
+            } else {
+                $cropHeight = [single]($image.Width * $height / $width)
+                $cropTop = [single](($image.Height - $cropHeight) / 2)
+                $bounds = [System.Drawing.Rectangle]::new(0, 0, $width, $height)
+                $graphics.DrawImage($image, $bounds, [single]0, $cropTop, [single]$image.Width,
+                                   $cropHeight, [System.Drawing.GraphicsUnit]::Pixel)
+            }
         } finally { $graphics.Dispose() }
         $tile.Save((Join-Path $stage "Assets\$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     } finally { $tile.Dispose() }
@@ -93,23 +101,31 @@ function Save-CoverTile([System.Drawing.Image]$cover, [string]$name, [int]$width
 
 $cover = [System.Drawing.Image]::FromFile((Join-Path $app "Assets\reflourished-tile-ensemble.png"))
 try {
-    Save-CoverTile $cover "StoreLogo" 50
-    Save-CoverTile $cover "Square44x44Logo" 44
-    Save-CoverTile $cover "Square44x44Logo.scale-200" 88
-    Save-CoverTile $cover "Square150x150Logo" 150
-    Save-CoverTile $cover "Square150x150Logo.scale-200" 300
-    Save-CoverTile $cover "Square310x310Logo" 310
-    Save-CoverTile $cover "Square310x310Logo.scale-200" 620
+    Save-ShellImage $cover "StoreLogo" 50
+    Save-ShellImage $cover "Square44x44Logo" 44
+    Save-ShellImage $cover "Square44x44Logo.scale-200" 88
+    Save-ShellImage $cover "Square150x150Logo" 150
+    Save-ShellImage $cover "Square150x150Logo.scale-200" 300
+    Save-ShellImage $cover "Square310x310Logo" 310
+    Save-ShellImage $cover "Square310x310Logo.scale-200" 620
 } finally {
     $cover.Dispose()
 }
 
 $wideCover = [System.Drawing.Image]::FromFile((Join-Path $app "Assets\reflourished-tile-wide.png"))
 try {
-    Save-CoverTile $wideCover "Wide310x150Logo" 310 150
-    Save-CoverTile $wideCover "Wide310x150Logo.scale-200" 620 300
+    Save-ShellImage $wideCover "Wide310x150Logo" 310 150
+    Save-ShellImage $wideCover "Wide310x150Logo.scale-200" 620 300
 } finally {
     $wideCover.Dispose()
+}
+
+$splash = [System.Drawing.Image]::FromFile((Join-Path $root "assets\splashscreen.png"))
+try {
+    Save-ShellImage $splash "SplashScreen" 620 300 -Fit
+    Save-ShellImage $splash "SplashScreen.scale-200" 1240 600 -Fit
+} finally {
+    $splash.Dispose()
 }
 
 # Manifest with this build's identity.

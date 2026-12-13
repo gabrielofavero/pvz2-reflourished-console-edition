@@ -412,6 +412,7 @@ void phase0_report_text(const phase0_metrics *m, char *out, size_t cap)
              "\"additional_natives\": %u, \"frames_drawn\": %u, \"frames_presented\": %u, "
              "\"obb_bytes_read\": %llu, \"detail\": \"%s\"},\n"
              "  \"angle\": {\"loaded\": %d, \"step\": \"%s\", \"w\": %d, \"h\": %d, "
+             "\"display_w\": %d, \"display_h\": %d, "
              "\"presented\": %d, \"load_error\": %lu, \"egl_error\": %d},\n"
              "  \"run\": {\"frames\": %u, \"ms\": %u, \"probe_ms\": %u}\n"
              "}\n",
@@ -450,6 +451,7 @@ void phase0_report_text(const phase0_metrics *m, char *out, size_t cap)
              m->boot_will_finish, m->boot_launch_natives, m->boot_frames_drawn, m->boot_frames_presented,
              m->boot_obb_bytes_read, detail,
              m->angle_loaded, m->angle_step ? m->angle_step : "", m->angle_width, m->angle_height,
+             m->display_width, m->display_height,
              m->angle_presented, m->angle_load_error, m->angle_egl_error,
              m->frames, m->run_ms, m->probe_ms);
 }

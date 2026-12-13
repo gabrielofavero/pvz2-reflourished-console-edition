@@ -257,7 +257,7 @@ int run_function(void **disp, unsigned long long lo, void *cpu, unsigned long lo
 
 /* A data file that shipped beside the app in the package. The packaged APIs load DLLs, not
  * data files, but the module's own path is inside the package, so its neighbours are too. */
-bool read_beside_module(const wchar_t *name, void **data, size_t *size)
+HANDLE open_beside_module(const wchar_t *name)
 {
     wchar_t path[MAX_PATH] = {};
     DWORD n = GetModuleFileNameW(nullptr, path, _countof(path));
@@ -277,6 +277,12 @@ bool read_beside_module(const wchar_t *name, void **data, size_t *size)
         /* the desktop host's working directory, for a check without a package */
         h = CreateFile2(name, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, nullptr);
     }
+    return h;
+}
+
+bool read_beside_module(const wchar_t *name, void **data, size_t *size)
+{
+    HANDLE h = open_beside_module(name);
     if (h == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER len = {};
     if (!GetFileSizeEx(h, &len) || len.QuadPart <= 0 || len.QuadPart > (512ll << 20)) {
@@ -663,6 +669,17 @@ void guest_wfe(void *cpu) { (void)cpu; }
 void guest_poll(void *cpu) { (void)cpu; }
 
 } /* namespace */
+
+bool phase0_game_packaged()
+{
+    const wchar_t *files[] = {L"pvz2_guest.img", L"pvz2_native.dll"};
+    for (const wchar_t *name : files) {
+        const HANDLE file = open_beside_module(name);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        CloseHandle(file);
+    }
+    return true;
+}
 
 void phase0_guest_image_probe(phase0_metrics *m, HMODULE gles, void *context,
                               int (*present)(void *, unsigned), void (*progress)(void *, const char *, unsigned long long),

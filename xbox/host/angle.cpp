@@ -26,6 +26,7 @@ int present_game_frame(void *context, unsigned frames_drawn)
         m.angle_step = "present game frame";
         return -1;
     }
+    m.angle_presented = 1;
     ++m.boot_frames_presented;
     if (m.boot_frames_presented == 1 || m.boot_frames_presented % 120 == 0) {
         phase0_memory_numbers(&m.mem_usage, &m.mem_limit);
@@ -55,25 +56,28 @@ void check_clear(GameSurface &state, HMODULE gles)
 
 } /* namespace */
 
-void phase0_angle_run(void *window, phase0_metrics *m, int (*pump_window)(void *), void *window_context)
+void phase0_angle_run(void *window, phase0_metrics *m, int (*pump_window)(void *), void *window_context,
+                      bool diagnostics)
 {
     HMODULE egl = LoadPackagedLibrary(L"libEGL.dll", 0);
     HMODULE gles = egl ? LoadPackagedLibrary(L"libGLESv2.dll", 0) : nullptr;
     if (!gles) {
+        m->angle_step = "load ANGLE";
         m->angle_load_error = GetLastError();
         if (egl) FreeLibrary(egl);
-        phase0_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr, nullptr);
+        if (diagnostics) phase0_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr, nullptr);
         return;
     }
     m->angle_loaded = 1;
 
     /* Only one DXGI flip-model swapchain can own the CoreWindow. */
-    phase0_render_destroy();
+    if (diagnostics) phase0_render_destroy();
     GameSurface state = {{}, m, pump_window, window_context,
                          static_cast<ABI::Windows::UI::Core::ICoreWindow *>(window), game_overlay::Overlay(gles)};
     load_controller_settings(state.controller.settings);
     using namespace winrt::Windows::UI::Core;
     CoreWindow::Activated_revoker activation;
+    winrt::Windows::Foundation::Collections::PropertySet native_window{nullptr};
     try {
         const auto core_window = CoreWindow::GetForCurrentThread();
         activation = core_window.Activated(winrt::auto_revoke,
@@ -81,22 +85,42 @@ void phase0_angle_run(void *window, phase0_metrics *m, int (*pump_window)(void *
                 state.window_active = args.WindowActivationState() != CoreWindowActivationState::Deactivated;
             });
         bind_external_input(state, core_window);
+        if (m->display_width > 0 && m->display_height > 0) {
+            const winrt::Windows::Foundation::Collections::PropertySet properties;
+            properties.Insert(L"EGLNativeWindowTypeProperty", core_window);
+            properties.Insert(L"EGLRenderSurfaceSizeProperty", winrt::box_value(winrt::Windows::Foundation::Size{
+                static_cast<float>(m->display_width), static_cast<float>(m->display_height)}));
+            native_window = properties;
+        }
     } catch (const winrt::hresult_error &error) {
-        phase0_log("game input: window activation error 0x%08x", static_cast<unsigned>(error.code().value));
+        phase0_log("game window setup: 0x%08x", static_cast<unsigned>(error.code().value));
     }
-    const bool ready = angle_surface_open(&state.egl, egl, window, 0, 0) != 0;
+    bool ready = false;
+    if (native_window) {
+        ready = angle_surface_open(&state.egl, egl, winrt::get_abi(native_window), 0, 0) != 0;
+        if (!ready) {
+            phase0_log("ANGLE: display-sized surface rejected with EGL error 0x%x", state.egl.error);
+            state.egl = {};
+        }
+    }
+    if (!ready) ready = angle_surface_open(&state.egl, egl, window, 0, 0) != 0;
     m->angle_step = state.egl.step;
     m->angle_egl_error = state.egl.error;
     m->angle_width = state.egl.width;
     m->angle_height = state.egl.height;
-    if (ready) check_clear(state, gles);
+    if (ready && diagnostics) check_clear(state, gles);
+    if (ready && !diagnostics) {
+        m->width = m->angle_width;
+        m->height = m->angle_height;
+        m->device_ok = m->swapchain_ok = 1;
+    }
     phase0_log("ANGLE: %s, %dx%d, present=%d, EGL error=0x%x", m->angle_step,
                m->angle_width, m->angle_height, m->angle_presented, (unsigned)m->angle_egl_error);
     phase0_report(m);
 
     if (ready && m->angle_width > 8 && m->angle_height > 8)
         phase0_guest_image_probe(m, gles, &state, present_game_frame, publish_step, poll_game_input);
-    else
+    else if (diagnostics)
         phase0_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr, nullptr);
 
     phase0_report(m);
@@ -104,7 +128,9 @@ void phase0_angle_run(void *window, phase0_metrics *m, int (*pump_window)(void *
     angle_surface_close(&state.egl);
     FreeLibrary(gles);
     FreeLibrary(egl);
-    m->swapchain_ok = 0;
-    m->d2d_ok = 0;
-    phase0_render_create(window, m);
+    if (diagnostics) {
+        m->swapchain_ok = 0;
+        m->d2d_ok = 0;
+        phase0_render_create(window, m);
+    }
 }

@@ -1,10 +1,5 @@
-/* Phase 0 entry point: the UWP framework view chain, no XAML, no C++/CX.
- *
- * The app measures, writes the answer to LocalFolder, and then stays up showing
- * the result so a screenshot through the Device Portal tells the same story.
- *
- * SPDX-License-Identifier: MIT
- */
+/* Xbox UWP entry point and startup view. SPDX-License-Identifier: MIT */
+#define NOMINMAX
 #include "host.h"
 
 #include <roapi.h>
@@ -17,6 +12,14 @@
 #include <windows.foundation.h>
 #include <windows.applicationmodel.core.h>
 #include <windows.ui.core.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Graphics.Display.h>
+#include <winrt/Windows.Graphics.Display.Core.h>
+#include <winrt/Windows.System.Profile.h>
+#include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.Popups.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 
 #include <algorithm>
 #include <math.h>
@@ -85,6 +88,106 @@ void boot_trace(const char *step)
 void pump(ICoreDispatcher *dispatcher)
 {
     if (dispatcher) dispatcher->ProcessEvents(CoreProcessEventsOption_ProcessAllIfPresent);
+}
+
+void read_xbox_display(phase0_metrics &m)
+{
+    using namespace winrt::Windows::Graphics::Display;
+    try {
+        if (const auto hdmi = Core::HdmiDisplayInformation::GetForCurrentView()) {
+            if (const auto mode = hdmi.GetCurrentDisplayMode()) {
+                m.display_width = static_cast<int>(mode.ResolutionWidthInRawPixels());
+                m.display_height = static_cast<int>(mode.ResolutionHeightInRawPixels());
+            }
+        }
+    } catch (const winrt::hresult_error &error) {
+        phase0_log("HDMI display mode: 0x%08x", static_cast<unsigned>(error.code().value));
+    }
+    if (m.display_width > 0 && m.display_height > 0) return;
+
+    try {
+        const auto display = DisplayInformation::GetForCurrentView();
+        m.display_width = static_cast<int>(display.ScreenWidthInRawPixels());
+        m.display_height = static_cast<int>(display.ScreenHeightInRawPixels());
+    } catch (const winrt::hresult_error &error) {
+        phase0_log("display resolution: 0x%08x", static_cast<unsigned>(error.code().value));
+    }
+}
+
+winrt::Windows::UI::Popups::IUICommand wait_for_dialog(
+    const winrt::Windows::UI::Popups::MessageDialog &dialog, ICoreDispatcher *dispatcher)
+{
+    using winrt::Windows::Foundation::AsyncStatus;
+    const auto response = dialog.ShowAsync();
+    while (!g_closed && response.Status() == AsyncStatus::Started) {
+        pump(dispatcher);
+        Sleep(10);
+    }
+    if (g_closed) {
+        response.Cancel();
+        return nullptr;
+    }
+    return response.GetResults();
+}
+
+bool confirm_app_mode(ICoreDispatcher *dispatcher, phase0_metrics &m)
+{
+    using namespace winrt::Windows::UI::Popups;
+    try {
+        const MessageDialog notice(
+            L"Game Mode gives PvZ2 Reflourished more memory. In Dev Home, highlight the game, open View details, "
+            L"set App type to Game, and start it again.", L"Running in App Mode");
+        notice.Commands().Append(UICommand(L"Continue"));
+        notice.Commands().Append(UICommand(L"Exit"));
+        notice.DefaultCommandIndex(0);
+        notice.CancelCommandIndex(1);
+        m.boot_launch_step = "app mode warning";
+        phase0_report(&m);
+        const auto command = wait_for_dialog(notice, dispatcher);
+        return command && command.Label() == L"Continue";
+    } catch (const winrt::hresult_error &error) {
+        phase0_log("App Mode warning: 0x%08x", static_cast<unsigned>(error.code().value));
+        return !g_closed;
+    }
+}
+
+void run_game(ICoreWindow *window, ICoreDispatcher *dispatcher, phase0_metrics &m)
+{
+    using winrt::Windows::System::Profile::AnalyticsInfo;
+    using namespace winrt::Windows::UI::ViewManagement;
+
+    const auto start = phase0_now_us();
+    bool xbox = false;
+    try {
+        xbox = AnalyticsInfo::VersionInfo().DeviceFamily() == L"Windows.Xbox";
+        if (xbox) ApplicationView::GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode::UseCoreWindow);
+    } catch (const winrt::hresult_error &error) {
+        phase0_log("Xbox window bounds: 0x%08x", static_cast<unsigned>(error.code().value));
+    }
+    pump(dispatcher);
+    if (xbox) read_xbox_display(m);
+    phase0_memory_numbers(&m.mem_usage, &m.mem_limit);
+    /* Xbox App Mode has a 1 GiB budget. Game Mode receives substantially more. */
+    if (xbox && m.mem_limit && m.mem_limit < (2ull << 30) && !confirm_app_mode(dispatcher, m)) return;
+    if (g_closed) return;
+    m.boot_launch_step = "booting game";
+    phase0_report(&m);
+    phase0_angle_run(window, &m, [](void *context) -> int {
+        pump(static_cast<ICoreDispatcher *>(context));
+        return !g_closed;
+    }, dispatcher, false);
+    m.run_ms = static_cast<unsigned>((phase0_now_us() - start) / 1000);
+    phase0_report(&m);
+
+    if (g_closed) return;
+    try {
+        const winrt::Windows::UI::Popups::MessageDialog notice(
+            L"Try opening the game again from Dev Home.",
+            m.boot_frames_presented ? L"PvZ2 Reflourished stopped" : L"PvZ2 Reflourished could not start");
+        wait_for_dialog(notice, dispatcher);
+    } catch (const winrt::hresult_error &error) {
+        phase0_log("game exit dialog: 0x%08x", static_cast<unsigned>(error.code().value));
+    }
 }
 
 bool window_size(ICoreWindow *window, int *width, int *height)
@@ -188,22 +291,25 @@ public:
                    phase0_utf8(m.app_version[0] ? m.app_version : L"?"),
                    phase0_utf8(m.family[0] ? m.family : L"-"));
 
-        /* Gate 1 first: it is the one that decides the whole plan. */
-        phase0_load_probe_dll(&m);
-        phase0_check_modules(&m);
-        phase0_report(&m);
-
         ComPtr<ICoreDispatcher> dispatcher;
+        winrt::Windows::UI::Core::CoreWindow::Closed_revoker closed;
         if (window_) {
             window_->get_Dispatcher(dispatcher.GetAddressOf());
+            if (const auto core = winrt::Windows::UI::Core::CoreWindow::GetForCurrentThread()) {
+                closed = core.Closed(winrt::auto_revoke, [](auto const &, auto const &) { g_closed = true; });
+            }
             window_->Activate();
-            /* No Closed handler on purpose: the delegate type MIDL generates for
-             * the event is specialised for a runtime class this ABI-only app does
-             * not have. Phase 0 does not need a clean exit - its answer is on
-             * disk after the first second, and the shell kills the process. */
+            if (phase0_game_packaged()) {
+                run_game(window_.Get(), dispatcher.Get(), m);
+                return S_OK;
+            }
         } else {
             phase0_log("window: none was given to the view");
         }
+
+        phase0_load_probe_dll(&m);
+        phase0_check_modules(&m);
+        phase0_report(&m);
 
         /* Gate 3 needs a device; when there is none the other gates still run. */
         if (window_ && m.has_d3d11 && m.has_dxgi) {
@@ -264,7 +370,7 @@ public:
             phase0_angle_run(window_.Get(), &m, [](void *context) -> int {
                 pump(static_cast<ICoreDispatcher *>(context));
                 return !g_closed;
-            }, dispatcher.Get());
+            }, dispatcher.Get(), true);
         } else {
             phase0_guest_image_probe(&m, nullptr, nullptr, nullptr, nullptr, nullptr);
         }

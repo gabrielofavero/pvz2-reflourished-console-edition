@@ -181,6 +181,7 @@ typedef struct phase0_metrics {
     const char *angle_step;
     DWORD angle_load_error;
     int angle_loaded, angle_presented, angle_width, angle_height, angle_egl_error;
+    int display_width, display_height;
     int boot_ok;
     unsigned long long boot_entry, boot_stop_pc, boot_worker_entry, boot_first_uninstalled_hook;
 } phase0_metrics;
@@ -228,7 +229,9 @@ void phase0_guest_image_probe(phase0_metrics* m, HMODULE gles, void* context,
 int  phase0_render_create(void* core_window, phase0_metrics* m);  /* IDXGI core window */
 int  phase0_render_create_hwnd(void* hwnd, phase0_metrics* m);    /* full-trust window */
 void phase0_render_resize(int w, int h, phase0_metrics* m);
-void phase0_angle_run(void* core_window, phase0_metrics* m, int (*pump_window)(void*), void* window_context);
+bool phase0_game_packaged();
+void phase0_angle_run(void* core_window, phase0_metrics* m, int (*pump_window)(void*), void* window_context,
+                      bool diagnostics);
 void phase0_render_frame(float seconds, const phase0_metrics* m, const char* footer);
 int  phase0_render_present(int vsync);
 void phase0_render_destroy(void);

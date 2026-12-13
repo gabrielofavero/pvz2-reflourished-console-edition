@@ -207,6 +207,11 @@ The later fresh-profile run accepted the setup dialogs and displayed
 The Windows probe also sent D-pad and **A** through the Xbox controller
 handler. The guest accepted the resulting touch sequence on **Play**.
 
+Xbox build 0.16.24.0 reported an active 3840×2160 display and showed the
+App Mode prompt before opening the renderer. A Windows probe ran the native
+main menu on a 3840×2160 ANGLE surface and finished 960 draw callbacks with
+zero guest faults or AOT dispatch misses.
+
 ## What to run
 
 The toolchain is **outside the repository** and is not committed: MSYS2 at `D:\msys64`
