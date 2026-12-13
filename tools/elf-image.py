@@ -379,8 +379,14 @@ def compact_jump_targets(image, image_base, lo, hi, pos):
             continue
         bound_pos = guard_pos - 4
         bound = word_at(bound_pos)
-        if (bound & 0x3fc00000 == 0x39400000 and bound & 31 != selector and bound_pos > beginning):
-            bound = word_at(bound_pos - 4)
+        # Loads between the compare and branch can initialize registers used by the cases.
+        while bound_pos > max(beginning, guard_pos - 48):
+            loads_float = bound & 0xbfc00000 == 0xbd400000  # ldr Sd/Dd, unsigned offset
+            loads_other_register = bound & 0x3fc00000 == 0x39400000 and bound & 31 != selector
+            if not (loads_float or loads_other_register):
+                break
+            bound_pos -= 4
+            bound = word_at(bound_pos)
         if bound & 0xffc003ff != (0x7100001f | selector << 5):  # cmp Wselector, #limit
             continue
         count = ((bound >> 10) & 0xfff) + 1
@@ -403,8 +409,20 @@ def relative_jump_targets(image, image_base, code_ranges):
 
     targets = set()
     branch_register = re.compile(rb"[\x00\x20\x40\x60\x80\xa0\xc0\xe0][\x00-\x03]\x1f\xd6")
+    branch_lower_or_same = re.compile(rb"[\x09\x29\x49\x69\x89\xa9\xc9\xe9]..\x54", re.DOTALL)
     for lo, hi in code_ranges:
         beginning, end = lo - image_base, hi - image_base
+        forward_bounds = {}
+        for match in branch_lower_or_same.finditer(image, beginning + 4, end):
+            pos = match.start()
+            if pos & 3:
+                continue
+            bound, guard = struct.unpack_from("<2I", image, pos - 4)
+            displacement = (guard >> 5) & 0x7ffff
+            if 0 < displacement < 0x40000 and pos + displacement * 4 < end and (
+                bound & 0xffc0001f == 0xf100001f  # cmp Xselector, #limit
+            ):
+                forward_bounds[pos + displacement * 4, (bound >> 5) & 31] = bound
         for match in branch_register.finditer(image, beginning + 44, end):
             pos = match.start()
             if pos & 3:
@@ -436,6 +454,9 @@ def relative_jump_targets(image, image_base, code_ranges):
                  (word & 0xffe0ffe0) == 0x2a0003e0 or  # mov register
                  (word & 0x3fc00000) == 0x39400000) and  # ldr unsigned immediate
                 (word & 31) not in (table_register, offset_register)
+            ) or (word & 0x7fc00000 == 0x29400000 and  # ldp without writeback
+                  (word & 31) not in (table_register, offset_register) and
+                  ((word >> 10) & 31) not in (table_register, offset_register)
             ) for word in instructions[load_index + 1:-2]):
                 continue
 
@@ -462,30 +483,37 @@ def relative_jump_targets(image, image_base, code_ranges):
                 source_register = (possible_move >> 16) & 31
                 guard_index -= 1
             guard = instructions[guard_index]
-            if ((page & 0x9f00001f) != (0x90000000 | address_register) or
-                (guard & 0xff00001f) != 0x54000008):  # b.hi
+            if (page & 0x9f00001f) != (0x90000000 | address_register):
                 continue
 
-            # A flag-preserving instruction can sit between CMP and B.HI.
-            bound_index = guard_index - 1
-            while bound_index > 0:
-                word = instructions[bound_index]
-                single_store = word & 0xffe00000 == 0xf8000000
-                writes_back = word & 0xc00 in (0x400, 0xc00)
-                changes_selector = writes_back and (word >> 5) & 31 == source_register
-                unrelated_eor = word & 0x7f800000 == 0x52000000 and word & 31 != source_register
-                unrelated_move = (word & 0x7fe0ffe0) == 0x2a0003e0 and word & 31 != source_register
-                if not ((single_store and not changes_selector) or
-                        word & 0x3fc00000 == 0x39000000 or
-                        word & 0xffc00000 == 0xa9000000 or unrelated_eor or unrelated_move):
-                    break
-                bound_index -= 1
-            bound = instructions[bound_index]
-            if (bound & 0xffc003ff) != (0x7100001f | source_register << 5):
-                continue
+            page_pos = pos - (len(instructions) - 1 - page_index) * 4
+            if (guard & 0xff00001f) == 0x54000008:  # b.hi past the switch
+                # A flag-preserving instruction can sit between CMP and B.HI.
+                bound_index = guard_index - 1
+                while bound_index > 0:
+                    word = instructions[bound_index]
+                    single_store = word & 0xffe00000 == 0xf8000000
+                    writes_back = word & 0xc00 in (0x400, 0xc00)
+                    changes_selector = writes_back and (word >> 5) & 31 == source_register
+                    unrelated_eor = word & 0x7f800000 == 0x52000000 and word & 31 != source_register
+                    unrelated_move = (word & 0x7fe0ffe0) == 0x2a0003e0 and word & 31 != source_register
+                    clears_float = word & 0xffffffe0 == 0x1e2703e0  # fmov Sd, wzr
+                    if not ((single_store and not changes_selector) or
+                            word & 0x3fc00000 == 0x39000000 or
+                            word & 0xffc00000 == 0xa9000000 or unrelated_eor or unrelated_move or clears_float):
+                        break
+                    bound_index -= 1
+                bound = instructions[bound_index]
+                if (bound & 0xffc003ff) != (0x7100001f | source_register << 5):
+                    continue
+            else:
+                # An out-of-line switch can be entered by a distant B.LS.
+                bound = forward_bounds.get((page_pos, source_register))
+                if bound is None:
+                    continue
             count = ((bound >> 10) & 0xfff) + 1
             page_delta = aarch64_pc_delta(page)
-            page_pc = image_base + pos - (len(instructions) - 1 - page_index) * 4
+            page_pc = image_base + page_pos
             table = (page_pc & ~0xfff) + (page_delta << 12) + ((add_low >> 10) & 0xfff)
             table_pos = table - image_base
             if not 0 <= table_pos <= len(image) - count * 4:
