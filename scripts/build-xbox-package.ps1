@@ -73,7 +73,7 @@ New-Item -ItemType Directory -Path (Join-Path $stage "Assets") | Out-Null
 $exeName = "PvZ2Reflourished.exe"
 
 # Size the supplied artwork for the shell.
-Write-Host "   generating cover tiles and splash screen"
+Write-Host "   generating cover tiles"
 Add-Type -AssemblyName System.Drawing
 function Save-ShellImage([System.Drawing.Image]$image, [string]$name, [int]$width, [int]$height = $width, [switch]$Fit) {
     $tile = [System.Drawing.Bitmap]::new($width, $height)
@@ -120,13 +120,9 @@ try {
     $wideCover.Dispose()
 }
 
-$splash = [System.Drawing.Image]::FromFile((Join-Path $root "assets\splashscreen.png"))
-try {
-    Save-ShellImage $splash "SplashScreen" 620 300 -Fit
-    Save-ShellImage $splash "SplashScreen.scale-200" 1240 600 -Fit
-    Save-ShellImage $splash "StartupArtwork" 1920 1080
-} finally {
-    $splash.Dispose()
+if ($Obb) {
+    $sourceObb = Get-Item -LiteralPath $Obb
+    if ($sourceObb.PSIsContainer -or $sourceObb.Length -eq 0) { throw "provide a nonempty OBB file" }
 }
 
 # Manifest with this build's identity.
@@ -144,6 +140,9 @@ $rel = '%PVZ2_XBOX_REPO%\xbox\host'
 $zlibFlags = ""
 $zlibObject = ""
 $zlibCompile = ""
+$zstdDir = Join-Path $root 'deps\reflourished-darwin\runtime\tools\vendor\zstd'
+$zstdDecoder = Join-Path $zstdDir 'zstddeclib.c'
+$haveZstd = Test-Path -LiteralPath $zstdDecoder -PathType Leaf
 if ($ZlibSource) {
     $zlibDir = New-Item -ItemType Directory -Path (Join-Path $obj "zlib")
     $zlibSources = @("adler32", "crc32", "deflate", "trees", "inflate", "inffast", "inftrees", "zutil",
@@ -154,9 +153,7 @@ if ($ZlibSource) {
         Copy-Item -LiteralPath (Join-Path $ZlibSource $file) -Destination $zlibDir.FullName
     }
     $zlibFlags = "/DPVZ2_GUEST_ZLIB /Iobj\zlib"
-    $zstdDir = Join-Path $root 'deps\reflourished-darwin\runtime\tools\vendor\zstd'
-    $zstdDecoder = Join-Path $zstdDir 'zstddeclib.c'
-    if (Test-Path -LiteralPath $zstdDecoder) {
+    if ($haveZstd) {
         Copy-Item -LiteralPath $zstdDecoder -Destination $zlibDir.FullName
         Copy-Item -LiteralPath (Join-Path $zstdDir 'LICENSE') -Destination (Join-Path $stage 'Zstandard-LICENSE.txt')
         $zlibSources += 'zstddeclib'
@@ -165,6 +162,29 @@ if ($ZlibSource) {
     $zlibObject = ($zlibSources | ForEach-Object { "obj\$_.obj" }) -join " "
     $zlibInputs = ($zlibSources | ForEach-Object { "obj\zlib\$_.c" }) -join " "
     $zlibCompile = "cl /nologo /c /MD /O2 /W3 /DWINAPI_FAMILY=WINAPI_FAMILY_APP /Foobj\ $zlibInputs`r`nif errorlevel 1 exit /b 1"
+}
+
+$splashBuildPath = $null
+if ($Obb -and $haveZstd) {
+    $splashZstd = ""
+    if (-not $ZlibSource) {
+        Copy-Item -LiteralPath $zstdDecoder -Destination $obj
+        $splashZstd = "cl /nologo /c /MD /O2 /Foobj\zstddeclib.obj obj\zstddeclib.c`r`nif errorlevel 1 exit /b 1"
+    }
+    # The extractor runs on Windows at build time and uses the desktop CRT.
+    $splashBuild = @"
+@echo off
+setlocal
+call "$vcvars" x64 10.0.26100.0 >nul
+if errorlevel 1 exit /b 1
+cd /d "%~dp0"
+if errorlevel 1 exit /b 1
+$splashZstd
+cl /nologo /std:c++17 /EHsc /MD /O2 /W3 /Foobj\extract-splash.obj /Feobj\extract-splash.exe "%PVZ2_XBOX_REPO%\tools\extract-splash.cpp" obj\zstddeclib.obj
+exit /b %errorlevel%
+"@
+    $splashBuildPath = Join-Path $OutDir 'build-splash.cmd'
+    Set-Content -LiteralPath $splashBuildPath -Value $splashBuild -Encoding ASCII
 }
 
 $cmd = @"
@@ -198,8 +218,34 @@ $previousSource = $env:PVZ2_XBOX_REPO
 try {
     $env:PVZ2_XBOX_REPO = $root.Path
     & cmd.exe /c "`"$cmdPath`""
+    if ($LASTEXITCODE -ne 0) { throw "compile/link failed (exit $LASTEXITCODE); see $cmdPath" }
+    if ($splashBuildPath) {
+        & cmd.exe /c "`"$splashBuildPath`""
+        if ($LASTEXITCODE -ne 0) { throw "splash extractor build failed (exit $LASTEXITCODE); see $splashBuildPath" }
+    }
 } finally { $env:PVZ2_XBOX_REPO = $previousSource }
-if ($LASTEXITCODE -ne 0) { throw "compile/link failed (exit $LASTEXITCODE); see $cmdPath" }
+
+$splashPath = Join-Path $root 'assets\splashscreen.png'
+if ($Obb -and $haveZstd) {
+    $extractedSplash = Join-Path $obj 'game-splash.bmp'
+    & (Join-Path $obj 'extract-splash.exe') $sourceObb.FullName $extractedSplash
+    if ($LASTEXITCODE -eq 0) {
+        $splashPath = $extractedSplash
+        Write-Host '   splash: using the game title artwork'
+    } else {
+        Write-Warning 'Could not extract the title artwork from this OBB. Using the bundled splash artwork.'
+    }
+} elseif ($Obb) {
+    Write-Warning 'The vendored Zstandard source is unavailable. Using the bundled splash artwork.'
+}
+$splash = [System.Drawing.Image]::FromFile($splashPath)
+try {
+    Save-ShellImage $splash 'SplashScreen' 620 300 -Fit
+    Save-ShellImage $splash 'SplashScreen.scale-200' 1240 600 -Fit
+    Save-ShellImage $splash 'StartupArtwork' 1920 1080
+} finally {
+    $splash.Dispose()
+}
 
 # The translated image, when one was given. It is not built here: it comes from the
 # translator, which needs a different compiler and a different repository.
@@ -246,8 +292,6 @@ if ($AngleDir) {
     if (Test-Path -LiteralPath $compiler) { Copy-Item -LiteralPath $compiler -Destination $stage }
 }
 if ($Obb) {
-    $sourceObb = Get-Item -LiteralPath $Obb
-    if ($sourceObb.PSIsContainer -or $sourceObb.Length -eq 0) { throw "provide a nonempty OBB file" }
     $obbDir = Join-Path $stage "Android\obb\com.ea.game.pvz2_rfl"
     New-Item -ItemType Directory -Path $obbDir -Force | Out-Null
     Copy-Item -LiteralPath $sourceObb.FullName -Destination (Join-Path $obbDir "main.675.com.ea.game.pvz2_rfl.obb")
