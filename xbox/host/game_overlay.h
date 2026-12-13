@@ -2,6 +2,8 @@
 #ifndef PVZ2_GAME_OVERLAY_H
 #define PVZ2_GAME_OVERLAY_H
 
+#include <vector>
+
 namespace game_overlay {
 
 class Overlay {
@@ -13,6 +15,7 @@ class Overlay {
     using Box = void (WINAPI *)(int, int, int, int);
     using Color = void (WINAPI *)(float, float, float, float);
     using Mask = void (WINAPI *)(unsigned char, unsigned char, unsigned char, unsigned char);
+    using ReadPixels = void (WINAPI *)(int, int, int, int, unsigned, unsigned, void *);
 
     GetInt get_int;
     GetBool get_bool;
@@ -22,6 +25,9 @@ class Overlay {
     Box scissor;
     Color color;
     Mask mask;
+    ReadPixels read_pixels;
+    std::vector<unsigned char> pixels_;
+    unsigned long long next_probe_ = 0;
     int width_ = 0, height_ = 0;
 
 public:
@@ -35,9 +41,10 @@ public:
           bind(reinterpret_cast<Bind>(GetProcAddress(gles, "glBindFramebuffer"))),
           scissor(reinterpret_cast<Box>(GetProcAddress(gles, "glScissor"))),
           color(reinterpret_cast<Color>(GetProcAddress(gles, "glClearColor"))),
-          mask(reinterpret_cast<Mask>(GetProcAddress(gles, "glColorMask"))) {}
+          mask(reinterpret_cast<Mask>(GetProcAddress(gles, "glColorMask"))),
+          read_pixels(reinterpret_cast<ReadPixels>(GetProcAddress(gles, "glReadPixels"))) {}
 
-    void draw(int width, int height, const game_controller::Controller &controls)
+    void draw(int width, int height, game_controller::Controller &controls)
     {
         if (!controls.visible || !get_int || !get_bool || !get_float || !enable || !disable || !clear ||
             !bind || !scissor || !color || !mask) return;
@@ -53,6 +60,7 @@ public:
         get_bool(0x0c23, old_mask);  // GL_COLOR_WRITEMASK
         get_float(0x0c22, old_color);  // GL_COLOR_CLEAR_VALUE
         bind(framebuffer, 0);
+        if (!controls.settings_open) probe_controls(controls);
         enable(scissor_test);
         mask(1, 1, 1, 1);
         if (controls.settings_open) draw_settings(controls);
@@ -65,6 +73,125 @@ public:
     }
 
 private:
+    void read(int x, int y, int w, int h, void *pixels) const
+    {
+        read_pixels(x, height_ - y - h, w, h, 0x1908, 0x1401, pixels);  // GL_RGBA, GL_UNSIGNED_BYTE
+    }
+
+    bool probe_continue() const
+    {
+        // Objectives and similar single-button dialogs use a cream panel and a green centered button.
+        constexpr game_controller::Point panel[] = {{0.30f, 0.52f}, {0.40f, 0.66f}, {0.50f, 0.52f},
+                                                    {0.60f, 0.66f}, {0.70f, 0.52f}, {0.65f, 0.70f}};
+        int cream = 0;
+        for (auto p : panel) {
+            unsigned char pixel[4] = {};
+            read(static_cast<int>(p.x * width_), static_cast<int>(p.y * height_), 1, 1, pixel);
+            cream += pixel[0] > 215 && pixel[1] > 205 && pixel[2] > 160 && pixel[2] < 225 && pixel[0] - pixel[2] > 15;
+        }
+        if (cream < 5) return false;
+        int green = 0;
+        for (float x : {-0.07f, 0.0f, 0.07f}) for (float y : {0.776f, 0.805f}) {
+            unsigned char pixel[4] = {};
+            read(width_ / 2 + static_cast<int>(x * height_), static_cast<int>(y * height_), 1, 1, pixel);
+            green += pixel[1] > 70 && pixel[1] > pixel[0] + 15 && pixel[1] > pixel[2] + 15;
+        }
+        return green >= 2;
+    }
+
+    void probe_cards(game_controller::ScreenLayout &layout)
+    {
+        // The chooser uses height-relative columns. Dark gutters separate the visible rows.
+        const int left = static_cast<int>(0.204f * height_);
+        const int top = static_cast<int>(0.44f * height_);
+        // An even number of RGBA pixels needs no padding at any GLES pack alignment.
+        const int w = (std::min(width_, height_) - left) & ~1;
+        const int h = static_cast<int>(0.975f * height_) - top;
+        if (w < 32 || h < 32) return;
+        pixels_.resize(static_cast<size_t>(w) * h * 4);
+        read(left, top, w, h, pixels_.data());
+        const int stride = std::max(1, height_ / 360);
+        auto bright = [&](int x, int y) {
+            const auto *pixel = &pixels_[4 * (static_cast<size_t>(h - 1 - y) * w + x)];
+            return pixel[0] + pixel[1] + pixel[2] >= 225;
+        };
+        int start = -1;
+        for (int y = 0; y <= h; y += stride) {
+            int lit = 0;
+            if (y < h) for (int x = 0; x < w; x += w / 32) lit += bright(x, y);
+            if (lit >= 4) {
+                if (start < 0) start = y;
+                continue;
+            }
+            const int row_height = y - start;
+            if (start > 0 && row_height > 0.080f * height_ && row_height < 0.125f * height_) {
+                int cards = 0;
+                for (int col = 0; col < 5; ++col) {
+                    const int cx = static_cast<int>((0.270f + col * 0.165f) * height_) - left;
+                    if (cx >= w) break;
+                    int samples = 0;
+                    for (int dy : {-1, 0, 1}) for (int dx : {-1, 0, 1})
+                        samples += bright(std::clamp(cx + dx * w / 30, 0, w - 1),
+                                          start + row_height / 2 + dy * row_height / 4);
+                    if (samples >= 2) cards = col + 1;
+                }
+                if (cards) layout.rows[layout.row_count++] = {(top + start + row_height * 0.5f) / height_, cards};
+                if (layout.row_count == static_cast<int>(layout.rows.size())) break;
+            }
+            start = -1;
+        }
+    }
+
+    void probe_controls(game_controller::Controller &controls)
+    {
+        const bool tutorial = controls.can_probe_tutorial_sun();
+        if (!read_pixels || (!controls.can_probe_dialog() && !controls.can_probe_chooser() && !tutorial)) return;
+        const auto now = xbox_now_us();
+        if (controls.layout.sampled && now < next_probe_) return;
+        next_probe_ = now + 120000;
+        game_controller::ScreenLayout layout;
+        layout.sampled = true;
+        if (controls.can_probe_dialog()) layout.continue_button = probe_continue();
+        else if (tutorial) layout.sun = probe_sun(controls.cursor.x, controls.marker_width());
+        else probe_cards(layout);
+        controls.layout = layout;
+    }
+
+    game_controller::Point probe_sun(float column, float tile_width)
+    {
+        // The first sun can land outside the grass lane. Search the column under the selector.
+        const int top = height_ / 5;
+        const int h = static_cast<int>(height_ * 0.67f);
+        const int radius = std::max(1, height_ / 85);
+        const int center = static_cast<int>(column * width_);
+        const int half_tile = static_cast<int>(tile_width * width_ * 0.5f);
+        const int left = std::max(0, center - half_tile - radius);
+        const int right = std::min(width_, center + half_tile + radius);
+        const int w = (right - left) & ~1;
+        if (w <= 2 * radius || h <= 2 * radius) return {-1, -1};
+        pixels_.resize(static_cast<size_t>(w) * h * 4);
+        read(left, top, w, h, pixels_.data());
+        auto gold = [&](int x, int y) {
+            const auto *rgb = &pixels_[4 * (static_cast<size_t>(h - 1 - y) * w + x)];
+            return rgb[0] >= 245 && rgb[1] >= 190 && rgb[2] <= 90;
+        };
+        int strongest = 0;
+        game_controller::Point result{-1, -1};
+        const int step = std::max(1, height_ / 300);
+        for (int y = radius; y < h - radius; y += step) {
+            for (int x = radius; x < w - radius; x += step) {
+                if (std::abs(left + x - center) > half_tile || !gold(x, y)) continue;
+                int score = 0;
+                for (int dy : {-radius, 0, radius}) for (int dx : {-radius, 0, radius})
+                    score += gold(x + dx, y + dy);
+                if (score < 6 || score <= strongest) continue;
+                strongest = score;
+                result = {static_cast<float>(left + x) / width_, static_cast<float>(top + y) / height_};
+            }
+        }
+        return result;
+    }
+
     void fill(int x, int y, int w, int h) const
     {
         if (w <= 0 || h <= 0) return;
@@ -124,7 +251,11 @@ private:
         const int w = static_cast<int>(strlen(label)) * 4 * size + size;
         x = std::clamp(x, 0, std::max(0, width_ - w));
         y = std::clamp(y, 0, std::max(0, height_ - size * 7));
-        color(0.07f, 0.12f, 0.17f, 1);
+        if (!strcmp(label, "A")) color(0.12f, 0.36f, 0.14f, 1);
+        else if (!strcmp(label, "B")) color(0.50f, 0.12f, 0.12f, 1);
+        else if (!strcmp(label, "X")) color(0.10f, 0.27f, 0.53f, 1);
+        else if (!strcmp(label, "Y")) color(0.44f, 0.31f, 0.08f, 1);
+        else color(0.07f, 0.12f, 0.17f, 1);
         fill(x, y, w, size * 7);
         color(0.92f, 1.0f, 1.0f, 1);
         text(x + size, y + size, size, label);
@@ -135,7 +266,8 @@ private:
         const int x = static_cast<int>(controls.cursor.x * (width_ - 1));
         const int y = static_cast<int>(controls.cursor.y * (height_ - 1));
         const int t = std::max(2, height_ / 340), s = std::max(2, height_ / 250);
-        if (controls.lawn || controls.chooser || controls.tutorial_choice || controls.menu_focus) {
+        if (controls.lawn || controls.chooser || controls.tutorial_choice || controls.continue_focus ||
+            controls.menu_focus) {
             const int w = static_cast<int>(controls.marker_width() * width_ * 0.86f);
             const int h = static_cast<int>(controls.marker_height() * height_ * 0.86f);
             color(0, 0, 0, 1);

@@ -30,10 +30,10 @@ enum {
 typedef struct { float x, y; int present; } game_input_spot;
 
 typedef struct {
-    uint64_t board;
+    uint64_t board, dialog;
     game_input_screen screen;
     int columns, rows, seed_count, phase;
-    int modal, conveyor, last_stand, targeting, hud_read, tutorial;
+    int modal, conveyor, last_stand, targeting, hud_read, tutorial, tutorial_ready;
     game_input_spot spots[GAME_SPOT_COUNT];
 } game_input_view;
 

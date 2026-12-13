@@ -1877,6 +1877,8 @@ static void startup_observe_game_sound(void *cpu, uint64_t address)
         return;
     }
     if (strncmp(name, "Play_", 5) != 0 || startup_sound_contains(name, "_Stop")) return;
+    if (startup.input.view.tutorial && !strcmp(name, "Play_UI_Game_Wave_Plant"))
+        startup.input.view.tutorial_ready = 1;
     static const struct {
         const char *text;
         unsigned low, high, milliseconds;

@@ -126,6 +126,7 @@ static void startup_capture_game_input(void *cpu, startup_call call)
         const uint64_t parent = board ? board : title ? menu : 0;
         const uint64_t manager = parent ? startup_input_read64(cpu, parent + 0x20) : 0;
         const uint64_t modal = manager ? startup_input_read64(cpu, manager + 0xe0) : 0;
+        view.dialog = modal;
         view.modal = modal != 0;
         const int tutorial_choice = modal && modal == startup.tutorial_choice_dialog;
         if (!tutorial_choice) startup.tutorial_choice_dialog = 0;

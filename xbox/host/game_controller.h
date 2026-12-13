@@ -10,6 +10,14 @@ namespace game_controller {
 
 struct Point { float x, y; };
 struct Prompt { Point point; const char *button; };
+struct CardRow { float y; int cards; };
+struct ScreenLayout {
+    std::array<CardRow, 6> rows{};
+    Point sun{-1.0f, -1.0f};
+    int row_count = 0;
+    bool sampled = false;
+    bool continue_button = false;
+};
 
 enum Action { None, Shovel, PlantFood, PowerOne, PowerTwo, PowerThree, Pause, FastForward, ActionCount };
 enum Setting { Device, Speed, Deadzone, BindB, BindX, BindY, BindLS, BindRS, Rumble, SettingCount };
@@ -37,6 +45,7 @@ public:
     bool settings_open = false, changed = false;
     int settings_row = Device;
     bool visible = false, lawn = false, chooser = false, tutorial_choice = false, menu_focus = false;
+    bool continue_focus = false;
     Point cursor{0.5f, 0.5f};
     int power = 0;
 
@@ -57,14 +66,25 @@ public:
         lt_ = lt;
         rt_ = rt;
 
-        const bool changed_screen = view_.screen != screen_ || view_.board != board_ || view_.modal != modal_;
+        const bool changed_screen = view_.screen != screen_ || view_.board != board_ || view_.dialog != dialog_ ||
+                                    view_.modal != modal_;
         if (changed_screen) {
             cancel(queue, now);
             menu_focus = false;
+            dialog_cursor_ = false;
+            layout = {};
             if (view_.board != board_) reset_lawn();
+            if (view_.screen == GAME_SCREEN_CHOOSER && screen_ != GAME_SCREEN_CHOOSER)
+                card_row_ = card_col_ = 0;
             screen_ = view_.screen;
             board_ = view_.board;
+            dialog_ = view_.dialog;
             modal_ = view_.modal;
+            const int menu = menu_index();
+            if (menu >= 0 && saved_focus_[menu]) {
+                cursor = menu_points_[menu];
+                menu_focus = true;
+            }
         }
         const bool in_lawn = screen_ == GAME_SCREEN_LAWN && !modal_;
         const bool in_chooser = screen_ == GAME_SCREEN_CHOOSER && !modal_;
@@ -95,6 +115,7 @@ public:
         }
         uint32_t edge = armed_ ? pressed : 0;
         armed_ = true;
+        if (pickup_gesture_ && (edge || left_trigger || right_trigger)) cancel(queue, now);
         if (changed_screen && in_lawn) vibrate(0.45, 0.42, now, 0.24);
         if (changed_screen && view_.phase >= 6 && view_.board) vibrate(0.40, 0.44, now, 0.32);
 
@@ -108,22 +129,38 @@ public:
             power_active_ = false;
         }
         const auto right_bind = settings.bind[4];
-        if ((edge & XBOX_PAD_RS) && in_lawn && right_bind == None) {
+        if ((edge & XBOX_PAD_RS) && can_probe_dialog() && layout.continue_button && right_bind == None) {
+            dialog_cursor_ = !dialog_cursor_;
+            cancel(queue, now);
+        } else if ((edge & XBOX_PAD_RS) && (in_lawn || in_chooser) && right_bind == None) {
             toggle_selector_ = !toggle_selector_;
-            cursor = tile();
+            cursor = in_lawn ? tile() : card();
             cancel(queue, now);
         }
         lawn = in_lawn && !toggle_selector_ && !power_active_;
         chooser = in_chooser && !toggle_selector_;
         tutorial_choice = screen_ == GAME_SCREEN_TUTORIAL_CHOICE;
+        continue_focus = can_probe_dialog() && layout.continue_button && !dialog_cursor_;
         const auto direction = repeated_direction(pad, lawn || chooser || tutorial_choice, now);
         if (tutorial_choice) choose_tutorial(edge, direction, now);
-        else if (lawn && view_.tutorial) play_tutorial(edge, direction, now);
+        else if (continue_focus) {
+            cursor = {0.5f, 0.7935f};
+            if (edge & XBOX_PAD_A) tap(cursor, now);
+        } else if (lawn && view_.tutorial) play_tutorial(edge, direction, now);
         else if (lawn) play_lawn(pad, edge, direction, left_trigger, right_trigger, dt, now);
         else if (chooser) choose_seeds(edge, direction, left_trigger, right_trigger, now);
         else move_pointer(queue, pad, edge, direction, left_trigger, right_trigger, dt, now);
         flush(queue, now);
+        if (!queued_) pickup_gesture_ = false;
     }
+
+    bool can_probe_dialog() const
+    {
+        return modal_ && board_ && screen_ != GAME_SCREEN_TUTORIAL_CHOICE;
+    }
+    bool can_probe_chooser() const { return screen_ == GAME_SCREEN_CHOOSER && !modal_; }
+    bool can_probe_tutorial_sun() const { return lawn && view_.tutorial && view_.tutorial_ready; }
+    ScreenLayout layout;
 
     Point seed_focus() const { return packet(seed_); }
     bool seed_selected() const { return lawn && seed_ >= 0; }
@@ -131,14 +168,14 @@ public:
     float marker_width() const
     {
         if (lawn) return tile_step_x();
-        if (tutorial_choice) return from_height(0.30f);
+        if (tutorial_choice || continue_focus) return from_height(0.30f);
         if (menu_focus) return from_height(0.10f);
         return from_height(chooser ? 0.15f : 0.028f);
     }
     float marker_height() const
     {
         if (lawn) return tile_step_y();
-        if (tutorial_choice) return 0.09f;
+        if (tutorial_choice || continue_focus) return 0.09f;
         if (menu_focus) return 0.06f;
         return chooser ? 0.095f : 0.028f;
     }
@@ -147,20 +184,25 @@ public:
         return settings.rumble && time < rumble_end_ ? rumble_ : Vibration{};
     }
 
-    std::array<Prompt, 8> prompts() const
+    std::array<Prompt, 12> prompts() const
     {
         if (!visible || settings_open) return {};
-        if (tutorial_choice || (menu_focus && screen_ == GAME_SCREEN_TITLE)) return {{{cursor, "A"}}};
+        if (tutorial_choice || continue_focus || (menu_focus && screen_ == GAME_SCREEN_TITLE))
+            return {{{cursor, "A"}}};
         if (modal_) return {};
         if (chooser) return {{{spot(GAME_SPOT_ROCK, right(0.153f, 0.94f)), "Y"},
                               {spot(GAME_SPOT_RESELECT, left(0.083f, 0.944f)), "X"},
                               {spot(GAME_SPOT_UPGRADE, left(0.571f, 0.382f)), "RB"},
                               {left(0.056f, 0.051f), "LT"},
                               {spot(GAME_SPOT_VIEW_LAWN, right(0.060f, 0.162f)), "RT"}, {pause(), "MENU"}}};
-        if (lawn && view_.tutorial) return {{{pause(), "MENU"}, {cursor, "A"}}};
+        if (lawn && view_.tutorial)
+            return {{{pause(), "MENU"}, {cursor, view_.tutorial_ready ? "A" : nullptr}}};
         if (lawn) return {{{pause(), "MENU"}, {speed(), "LT"},
                             {packet(0), "LB/RB"}, {shovel(), binding_label(Shovel)},
-                            {plant_food(), binding_label(PlantFood)}, {cursor, "A"}}};
+                            {plant_food(), binding_label(PlantFood)}, {cursor, "A"},
+                            {power_button(power ? power - 1 : 0), "VIEW"},
+                            {spot(GAME_SPOT_LAST_STAND, right(0.613f, 0.055f)),
+                             view_.last_stand && settings.bind[3] == None ? "L3" : nullptr}}};
         if (screen_ == GAME_SCREEN_MAP) return {{{map_point(XBOX_PAD_LB), "LB"}, {map_point(XBOX_PAD_RB), "RB"},
             {map_point(XBOX_PAD_X), "X"}, {map_point(XBOX_PAD_Y), "Y"}, {map_point(XBOX_PAD_B), "B"},
             {spot(GAME_SPOT_VASEBREAKER, {0.24f, 0.06f}), view_.spots[GAME_SPOT_VASEBREAKER].present ? "LT" : nullptr},
@@ -175,11 +217,14 @@ private:
     unsigned queued_ = 0;
     game_input_view view_{};
     game_input_screen screen_ = GAME_SCREEN_UNKNOWN;
-    uint64_t board_ = 0;
+    uint64_t board_ = 0, dialog_ = 0;
     int modal_ = 0, width_ = 1, height_ = 1;
     uint32_t buttons_ = 0;
     bool was_connected_ = false, armed_ = false, lt_ = false, rt_ = false;
     bool touching_ = false, finger_ = false, swiping_ = false, toggle_selector_ = false;
+    bool pickup_gesture_ = false, dialog_cursor_ = false;
+    std::array<bool, 3> saved_focus_{};
+    std::array<Point, 3> menu_points_{};
     Point last_point_{};
     double last_ = 0, repeat_at_ = 0;
     Direction direction_ = Rest;
@@ -210,7 +255,13 @@ private:
         if (view_.conveyor && lawn) return left(0.094f, i == seed_ ? conveyor_y_ : 0.051f + i * 0.097f);
         return left(0.095f, 0.162f + i * 0.098f);
     }
-    Point card() const { return card_col_ < 0 ? packet(card_row_) : left(0.270f + card_col_ * 0.165f, 0.504f + card_row_ * 0.107f); }
+    int card_rows() const { return layout.row_count ? layout.row_count : 4; }
+    int cards_in_row(int row) const { return layout.row_count ? layout.rows[row].cards : 5; }
+    float card_row_y(int row) const { return layout.row_count ? layout.rows[row].y : 0.504f + row * 0.107f; }
+    Point card() const
+    {
+        return card_col_ < 0 ? packet(card_row_) : left(0.270f + card_col_ * 0.165f, card_row_y(card_row_));
+    }
     Point spot(unsigned control, Point fallback) const
     {
         const auto &target = view_.spots[control];
@@ -266,6 +317,7 @@ private:
     {
         queued_ = 0;
         finger_ = swiping_ = false;
+        pickup_gesture_ = false;
         if (touching_) touch(queue, GAME_TOUCH_CANCEL, last_point_, now);
     }
 
@@ -398,7 +450,15 @@ private:
         seed_ = 0;
         cursor = tile();
         if (edge & XBOX_PAD_MENU) tap(pause(), now);
-        if (edge & XBOX_PAD_A) drag(packet(seed_), cursor, now);
+        if (!view_.tutorial_ready) return;
+        if (edge & XBOX_PAD_A) {
+            drag(packet(seed_), cursor, now);
+        } else if (!queued_ && !touching_ && layout.sun.y >= 0 &&
+                   std::abs(layout.sun.x - cursor.x) <= 0.5f * tile_step_x() && now >= pickup_at_) {
+            pickup_at_ = now + 0.16;
+            pickup_gesture_ = true;
+            tap(layout.sun, now);
+        }
     }
 
     void play_lawn(const xbox_pad &pad, uint32_t edge, Direction direction,
@@ -410,7 +470,6 @@ private:
         cursor = tile();
         if (aiming_ && (now >= aim_end_ || (!view_.targeting && now > aim_end_ - 7.7))) aiming_ = false;
         const bool moved = old_row != row_ || old_col != col_;
-        if (moved) pickup_at_ = now;
         if (edge & XBOX_PAD_LB) bank_step(-1);
         if (edge & XBOX_PAD_RB) bank_step(1);
         if (view_.conveyor && view_.seed_count > 0 && std::abs(pad.ry) > 0.25f) {
@@ -455,12 +514,18 @@ private:
                 vibrate(0.27, 0.19, now, 0.07);
             }
         }
-        if (!queued_ && !aiming_ && !power_active_ && !view_.targeting && now >= pickup_at_) {
-            pickup_at_ = now + 0.30;
-            tap(cursor, now);
-            for (int dx : {-1, 1}) for (int dy : {-1, 1})
-                tap({cursor.x + dx * tile_step_x() * 0.25f, cursor.y + dy * tile_step_y() * 0.24f}, now);
-        }
+        if (!aiming_ && !power_active_ && !view_.targeting && !power) sweep_tile(moved, now);
+    }
+
+    void sweep_tile(bool moved, double now)
+    {
+        if (moved) pickup_at_ = now;
+        if (queued_ || touching_ || now < pickup_at_) return;
+        pickup_at_ = now + 0.30;
+        pickup_gesture_ = true;
+        tap(cursor, now);
+        for (int dx : {-1, 1}) for (int dy : {-1, 1})
+            tap({cursor.x + dx * tile_step_x() * 0.32f, cursor.y + dy * tile_step_y() * 0.24f}, now);
     }
 
     int bank_dir_ = 0;
@@ -468,20 +533,30 @@ private:
 
     void choose_seeds(uint32_t edge, Direction direction, bool left_trigger, bool right_trigger, double now)
     {
+        if (card_col_ >= 0) {
+            card_row_ = std::min(card_row_, card_rows() - 1);
+            card_col_ = std::min(card_col_, cards_in_row(card_row_) - 1);
+        }
         if (direction == Left) {
             if (card_col_ == 0) card_row_ = std::clamp(static_cast<int>(std::round((card().y - 0.162f) / 0.098f)), 0, 7);
             card_col_ = std::max(-1, card_col_ - 1);
         } else if (direction == Right) {
-            if (card_col_ < 0) card_row_ = std::clamp(static_cast<int>(std::round((card().y - 0.504f) / 0.107f)), 0, 3);
-            card_col_ = std::min(4, card_col_ + 1);
+            if (card_col_ < 0) {
+                const float y = card().y;
+                card_row_ = 0;
+                for (int row = 1; row < card_rows(); ++row)
+                    if (std::abs(card_row_y(row) - y) < std::abs(card_row_y(card_row_) - y)) card_row_ = row;
+            }
+            card_col_ = std::min(cards_in_row(card_row_) - 1, card_col_ + 1);
         } else if (card_col_ < 0) {
             card_row_ = std::clamp(card_row_ + (direction == Down) - (direction == Up), 0, 7);
         } else if (direction == Up && card_row_ == 0) {
             drag(left(0.53f, 0.50f), left(0.53f, 0.66f), now);
-        } else if (direction == Down && card_row_ == 3) {
+        } else if (direction == Down && card_row_ == card_rows() - 1) {
             drag(left(0.53f, 0.86f), left(0.53f, 0.71f), now);
         } else {
-            card_row_ = std::clamp(card_row_ + (direction == Down) - (direction == Up), 0, 3);
+            card_row_ = std::clamp(card_row_ + (direction == Down) - (direction == Up), 0, card_rows() - 1);
+            card_col_ = std::min(card_col_, cards_in_row(card_row_) - 1);
         }
         if (edge & XBOX_PAD_LB) card_col_ = -1;
         cursor = card();
@@ -492,6 +567,12 @@ private:
         if (edge & XBOX_PAD_MENU) tap(pause(), now);
         if (left_trigger) tap(left(view_.last_stand ? 0.269f : 0.056f, 0.051f), now);
         if (right_trigger) tap(spot(GAME_SPOT_VIEW_LAWN, right(0.060f, 0.162f)), now);
+    }
+
+    int menu_index() const
+    {
+        if (screen_ == GAME_SCREEN_TITLE) return modal_ ? 1 : 0;
+        return screen_ == GAME_SCREEN_MAP && !modal_ ? 2 : -1;
     }
 
     bool snap(Direction d)
@@ -521,6 +602,9 @@ private:
         }
         if (target < 0 && distance < 0.002f) return true;
         cursor = points[target < 0 ? closest : target];
+        const int menu = menu_index();
+        menu_points_[menu] = cursor;
+        saved_focus_[menu] = true;
         return true;
     }
 
