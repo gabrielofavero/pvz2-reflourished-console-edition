@@ -1,8 +1,5 @@
-/* WinRT plumbing for Phase 0: where to write, what the OS says about memory,
- * the packaged DLL, and the pad. No rendering here.
- *
- * SPDX-License-Identifier: MIT
- */
+/* Xbox platform services for storage, memory, input, and diagnostic reporting.
+ * SPDX-License-Identifier: MIT */
 #include "host.h"
 
 #include <roapi.h>
@@ -44,8 +41,7 @@ bool hstring_copy(HSTRING s, wchar_t *out, size_t cch)
     return true;
 }
 
-/* The package's LocalFolder. Empty when the app is not running packaged, which
- * is itself a Phase 0 answer: the log then only reaches the debugger. */
+/* Resolve the package's LocalFolder through ApplicationData. */
 bool resolve_local_folder(wchar_t *out, size_t cch)
 {
     using namespace ABI::Windows::Storage;
@@ -67,7 +63,7 @@ bool resolve_local_folder(wchar_t *out, size_t cch)
     return hstring_copy(path.Get(), out, cch);
 }
 
-void read_package_identity(phase0_metrics *m)
+void read_package_identity(xbox_metrics *m)
 {
     using namespace ABI::Windows::ApplicationModel;
     ComPtr<IActivationFactory> factory;
@@ -93,7 +89,7 @@ void read_package_identity(phase0_metrics *m)
 
 } /* namespace */
 
-void phase0_memory_numbers(unsigned long long *usage, unsigned long long *limit)
+void xbox_memory_numbers(unsigned long long *usage, unsigned long long *limit)
 {
     *usage = 0;
     *limit = 0;
@@ -105,7 +101,7 @@ void phase0_memory_numbers(unsigned long long *usage, unsigned long long *limit)
     statics->get_AppMemoryUsageLimit(limit);
 }
 
-unsigned long long phase0_now_us(void)
+unsigned long long xbox_now_us(void)
 {
     static LARGE_INTEGER freq = {};
     if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
@@ -118,7 +114,7 @@ unsigned long long phase0_now_us(void)
 
 /* Wide to UTF-8, for the log. A thread-local buffer keeps the call sites simple;
  * the log is written as bytes, never through a CRT code-page mode. */
-const char *phase0_utf8(const wchar_t *in)
+const char *xbox_utf8(const wchar_t *in)
 {
     /* A ring, not one buffer: the report hands several of these to a single snprintf,
      * and with one buffer every field would carry whichever argument was converted
@@ -134,9 +130,9 @@ const char *phase0_utf8(const wchar_t *in)
     return buf;
 }
 
-void phase0_log_start(void)
+void xbox_log_start(void)
 {
-    g_t0 = phase0_now_us();
+    g_t0 = xbox_now_us();
     if (!resolve_local_folder(g_dir, _countof(g_dir))) {
         /* Unpackaged (a desktop smoke run), or a package whose ApplicationData
          * cannot be resolved: use the process's local app data, then temp. */
@@ -150,7 +146,7 @@ void phase0_log_start(void)
             n = GetTempPathW(_countof(tmp), tmp);
             if (n == 0 || n >= _countof(tmp)) {
                 g_dir[0] = 0;
-                OutputDebugStringW(L"phase0: nowhere to write\n");
+                OutputDebugStringW(L"Xbox host: nowhere to write\n");
                 return;
             }
             swprintf_s(g_dir, L"%sPvZ2ReflourishedPhase0", tmp);
@@ -161,18 +157,18 @@ void phase0_log_start(void)
     swprintf_s(path, L"%s\\phase0.log", g_dir);
     g_log = _wfopen(path, L"wb");   /* bytes: the caller already wrote UTF-8 */
     if (!g_log) {
-        OutputDebugStringW(L"phase0: the log could not be opened\n");
+        OutputDebugStringW(L"Xbox host: the log could not be opened\n");
         return;
     }
-    phase0_log("phase0 log: %s", phase0_utf8(path));
+    xbox_log("Xbox host log: %s", xbox_utf8(path));
 }
 
-const wchar_t *phase0_local_folder(void)
+const wchar_t *xbox_local_folder(void)
 {
     return g_dir;
 }
 
-void phase0_log(const char *fmt, ...)
+void xbox_log(const char *fmt, ...)
 {
     char line[1024];
     va_list ap;
@@ -181,7 +177,7 @@ void phase0_log(const char *fmt, ...)
     va_end(ap);
 
     char stamped[1152];
-    double sec = g_t0 ? (double)(phase0_now_us() - g_t0) / 1e6 : 0.0;
+    double sec = g_t0 ? (double)(xbox_now_us() - g_t0) / 1e6 : 0.0;
     snprintf(stamped, sizeof stamped, "[%8.3fs] %s\n", sec, line);
     OutputDebugStringA(stamped);
     if (g_log) {
@@ -190,36 +186,36 @@ void phase0_log(const char *fmt, ...)
     }
 }
 
-int phase0_load_probe_dll(phase0_metrics *m)
+int xbox_load_probe_dll(xbox_metrics *m)
 {
-    HMODULE dll = LoadPackagedLibrary(L"phase0_probe.dll", 0);
+    HMODULE dll = LoadPackagedLibrary(L"xbox_probe.dll", 0);
     if (dll) {
         strncpy_s(m->dll_via, sizeof m->dll_via, "packaged", _TRUNCATE);
     } else {
         DWORD err = GetLastError();
-        phase0_log("probe dll: LoadPackagedLibrary failed (%lu), trying LoadLibraryW", err);
-        dll = LoadLibraryW(L"phase0_probe.dll");
+        xbox_log("probe dll: LoadPackagedLibrary failed (%lu), trying LoadLibraryW", err);
+        dll = LoadLibraryW(L"xbox_probe.dll");
         if (dll) strncpy_s(m->dll_via, sizeof m->dll_via, "loadlibrary", _TRUNCATE);
     }
     if (!dll) {
-        phase0_log("probe dll: not loadable at all, GetLastError=%lu", GetLastError());
+        xbox_log("probe dll: not loadable at all, GetLastError=%lu", GetLastError());
         return 0;
     }
     m->dll_loaded = 1;
-    phase0_log("probe dll: loaded via %s", m->dll_via);
+    xbox_log("probe dll: loaded via %s", m->dll_via);
 
     typedef int(__cdecl * value_fn)(void);
     typedef const char *(__cdecl * build_fn)(void);
     typedef int(__cdecl * mix_fn)(int, int);
     typedef int(__cdecl * packaged_fn)(void);
 
-    value_fn value = (value_fn)(void *)GetProcAddress(dll, "phase0_probe_value");
-    build_fn build = (build_fn)(void *)GetProcAddress(dll, "phase0_probe_build");
-    mix_fn mix = (mix_fn)(void *)GetProcAddress(dll, "phase0_probe_mix");
-    packaged_fn packaged = (packaged_fn)(void *)GetProcAddress(dll, "phase0_probe_packaged");
+    value_fn value = (value_fn)(void *)GetProcAddress(dll, "xbox_probe_value");
+    build_fn build = (build_fn)(void *)GetProcAddress(dll, "xbox_probe_build");
+    mix_fn mix = (mix_fn)(void *)GetProcAddress(dll, "xbox_probe_mix");
+    packaged_fn packaged = (packaged_fn)(void *)GetProcAddress(dll, "xbox_probe_packaged");
 
     if (!value || !build || !mix || !packaged) {
-        phase0_log("probe dll: loaded but an export is missing (value=%d build=%d mix=%d packaged=%d)",
+        xbox_log("probe dll: loaded but an export is missing (value=%d build=%d mix=%d packaged=%d)",
                    value != nullptr, build != nullptr, mix != nullptr, packaged != nullptr);
         return 1;
     }
@@ -230,16 +226,16 @@ int phase0_load_probe_dll(phase0_metrics *m)
     int mixed = mix(1000, 7);
 
     m->dll_called = (m->dll_value == 20260101 && mixed == 31007 && packaged() != 0) ? 1 : 0;
-    phase0_log("probe dll: loaded, value=%d mix=%d packaged=%d build=\"%s\" -> %s",
+    xbox_log("probe dll: loaded, value=%d mix=%d packaged=%d build=\"%s\" -> %s",
                m->dll_value, mixed, packaged(), m->dll_build,
                m->dll_called ? "GATE PASS" : "GATE FAIL");
     return 1;
 }
 
-void phase0_memory_probe(phase0_metrics *m, bool measure_ceiling)
+void xbox_memory_probe(xbox_metrics *m, bool measure_ceiling)
 {
-    phase0_memory_numbers(&m->mem_usage, &m->mem_limit);
-    phase0_log("memory: AppMemoryUsage=%llu MB  AppMemoryUsageLimit=%llu MB",
+    xbox_memory_numbers(&m->mem_usage, &m->mem_limit);
+    xbox_log("memory: AppMemoryUsage=%llu MB  AppMemoryUsageLimit=%llu MB",
                m->mem_usage / (1024 * 1024), m->mem_limit / (1024 * 1024));
     if (!measure_ceiling) return;
 
@@ -260,7 +256,7 @@ void phase0_memory_probe(phase0_metrics *m, bool measure_ceiling)
     }
     m->mem_ceiling = total;
     m->mem_ceiling_complete = 1;
-    phase0_log("memory: could commit and touch %llu MB before the allocator refused",
+    xbox_log("memory: could commit and touch %llu MB before the allocator refused",
                total / (1024 * 1024));
     for (int i = 0; i < n; ++i) VirtualFree(chunks[i], 0, MEM_RELEASE);
 }
@@ -289,7 +285,7 @@ static ComPtr<ABI::Windows::Gaming::Input::IGamepad> gamepad_at(unsigned index, 
     return pad;
 }
 
-int phase0_pad_poll_at(unsigned index, phase0_pad *out, unsigned *count)
+int xbox_pad_poll_at(unsigned index, xbox_pad *out, unsigned *count)
 {
     memset(out, 0, sizeof *out);
     auto pad = gamepad_at(index, count);
@@ -299,20 +295,20 @@ int phase0_pad_poll_at(unsigned index, phase0_pad *out, unsigned *count)
 
     using namespace ABI::Windows::Gaming::Input;
     uint32_t b = 0;
-    if (r.Buttons & GamepadButtons_Menu) b |= P0_MENU;
-    if (r.Buttons & GamepadButtons_View) b |= P0_VIEW;
-    if (r.Buttons & GamepadButtons_A) b |= P0_A;
-    if (r.Buttons & GamepadButtons_B) b |= P0_B;
-    if (r.Buttons & GamepadButtons_X) b |= P0_X;
-    if (r.Buttons & GamepadButtons_Y) b |= P0_Y;
-    if (r.Buttons & GamepadButtons_DPadUp) b |= P0_UP;
-    if (r.Buttons & GamepadButtons_DPadDown) b |= P0_DOWN;
-    if (r.Buttons & GamepadButtons_DPadLeft) b |= P0_LEFT;
-    if (r.Buttons & GamepadButtons_DPadRight) b |= P0_RIGHT;
-    if (r.Buttons & GamepadButtons_LeftShoulder) b |= P0_LB;
-    if (r.Buttons & GamepadButtons_RightShoulder) b |= P0_RB;
-    if (r.Buttons & GamepadButtons_LeftThumbstick) b |= P0_LS;
-    if (r.Buttons & GamepadButtons_RightThumbstick) b |= P0_RS;
+    if (r.Buttons & GamepadButtons_Menu) b |= XBOX_PAD_MENU;
+    if (r.Buttons & GamepadButtons_View) b |= XBOX_PAD_VIEW;
+    if (r.Buttons & GamepadButtons_A) b |= XBOX_PAD_A;
+    if (r.Buttons & GamepadButtons_B) b |= XBOX_PAD_B;
+    if (r.Buttons & GamepadButtons_X) b |= XBOX_PAD_X;
+    if (r.Buttons & GamepadButtons_Y) b |= XBOX_PAD_Y;
+    if (r.Buttons & GamepadButtons_DPadUp) b |= XBOX_PAD_UP;
+    if (r.Buttons & GamepadButtons_DPadDown) b |= XBOX_PAD_DOWN;
+    if (r.Buttons & GamepadButtons_DPadLeft) b |= XBOX_PAD_LEFT;
+    if (r.Buttons & GamepadButtons_DPadRight) b |= XBOX_PAD_RIGHT;
+    if (r.Buttons & GamepadButtons_LeftShoulder) b |= XBOX_PAD_LB;
+    if (r.Buttons & GamepadButtons_RightShoulder) b |= XBOX_PAD_RB;
+    if (r.Buttons & GamepadButtons_LeftThumbstick) b |= XBOX_PAD_LS;
+    if (r.Buttons & GamepadButtons_RightThumbstick) b |= XBOX_PAD_RS;
 
     out->buttons = b;
     out->lx = (float)r.LeftThumbstickX;
@@ -324,12 +320,12 @@ int phase0_pad_poll_at(unsigned index, phase0_pad *out, unsigned *count)
     return 1;
 }
 
-int phase0_pad_poll(phase0_pad *out)
+int xbox_pad_poll(xbox_pad *out)
 {
-    return phase0_pad_poll_at(0, out, nullptr);
+    return xbox_pad_poll_at(0, out, nullptr);
 }
 
-void phase0_pad_vibrate_at(unsigned index, double low, double high)
+void xbox_pad_vibrate_at(unsigned index, double low, double high)
 {
     auto pad = gamepad_at(index, nullptr);
     if (pad) {
@@ -340,28 +336,28 @@ void phase0_pad_vibrate_at(unsigned index, double low, double high)
     }
 }
 
-void phase0_report(const phase0_metrics *m)
+void xbox_report(const xbox_metrics *m)
 {
     char text[4096];
-    phase0_report_text(m, text, sizeof text);
+    xbox_report_text(m, text, sizeof text);
 
     /* Always publish: the TCP listener is the channel that works on this console. */
-    phase0_net_publish(text, strlen(text));
+    xbox_net_publish(text, strlen(text));
 
     if (!g_dir[0]) return;
     wchar_t path[MAX_PATH];
     swprintf_s(path, L"%s\\phase0-report.json", g_dir);
     FILE *f = _wfopen(path, L"wb");
     if (!f) {
-        phase0_log("report: cannot open %s", phase0_utf8(path));
+        xbox_log("report: cannot open %s", xbox_utf8(path));
         return;
     }
     fputs(text, f);
     fclose(f);
-    phase0_log("report: written to %s", phase0_utf8(path));
+    xbox_log("report: written to %s", xbox_utf8(path));
 }
 
-void phase0_report_text(const phase0_metrics *m, char *out, size_t cap)
+void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
 {
     const char hex[] = "0123456789abcdef";
     char detail[6 * sizeof m->boot_detail + 1];
@@ -416,7 +412,7 @@ void phase0_report_text(const phase0_metrics *m, char *out, size_t cap)
              "\"presented\": %d, \"load_error\": %lu, \"egl_error\": %d},\n"
              "  \"run\": {\"frames\": %u, \"ms\": %u, \"probe_ms\": %u}\n"
              "}\n",
-             phase0_utf8(m->app_version), phase0_utf8(m->family),
+             xbox_utf8(m->app_version), xbox_utf8(m->family),
              m->dll_loaded, m->dll_called, m->dll_value, m->dll_via, m->dll_build,
              m->mem_usage / (1024 * 1024), m->mem_limit / (1024 * 1024),
              m->mem_ceiling / (1024 * 1024), m->mem_ceiling_complete,
@@ -456,7 +452,7 @@ void phase0_report_text(const phase0_metrics *m, char *out, size_t cap)
              m->frames, m->run_ms, m->probe_ms);
 }
 
-void phase0_identity(phase0_metrics *m)
+void xbox_identity(xbox_metrics *m)
 {
     read_package_identity(m);
 }
@@ -474,7 +470,7 @@ static int call_codegen(void *code)
     }
 }
 
-void phase0_codegen_probe(phase0_metrics *m)
+void xbox_codegen_probe(xbox_metrics *m)
 {
     /* mov eax, 42; ret */
     unsigned char code[8] = {0xB8, 42, 0, 0, 0, 0xC3, 0, 0};
@@ -497,7 +493,7 @@ void phase0_codegen_probe(phase0_metrics *m)
     } else {
         m->codegen_fromapp_value = -3;
     }
-    phase0_log("codegen: fromapp alloc=%d exec=%d value=%d",
+    xbox_log("codegen: fromapp alloc=%d exec=%d value=%d",
                m->codegen_fromapp_alloc, m->codegen_fromapp_exec, m->codegen_fromapp_value);
 
     /* The plain Win32 route. */
@@ -511,10 +507,10 @@ void phase0_codegen_probe(phase0_metrics *m)
     } else {
         m->codegen_rwx_value = -3;
     }
-    phase0_log("codegen: rwx alloc=%d value=%d", m->codegen_rwx_alloc, m->codegen_rwx_value);
+    xbox_log("codegen: rwx alloc=%d value=%d", m->codegen_rwx_alloc, m->codegen_rwx_value);
 }
 
-void phase0_check_modules(phase0_metrics *m)
+void xbox_check_modules(xbox_metrics *m)
 {
     /* Delay-loaded everywhere else, so this is the app's first honest look at
      * what the console provides. Keep the handles: the delay-load thunks reuse
@@ -532,7 +528,7 @@ void phase0_check_modules(phase0_metrics *m)
         if (!mod) mod = LoadLibraryExW(wanted[i].name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!mod) mod = LoadPackagedLibrary(wanted[i].name, 0);
         *wanted[i].flag = mod ? 1 : 0;
-        phase0_log("module %-12s %s", phase0_utf8(wanted[i].name), mod ? "present" : "MISSING");
+        xbox_log("module %-12s %s", xbox_utf8(wanted[i].name), mod ? "present" : "MISSING");
     }
 }
 

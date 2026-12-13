@@ -70,7 +70,7 @@ foreach ($d in @($stage, $obj)) {
 }
 New-Item -ItemType Directory -Path (Join-Path $stage "Assets") | Out-Null
 
-$exeName = "PvZ2Reflourished.Phase0.exe"
+$exeName = "PvZ2Reflourished.exe"
 
 # Size the supplied artwork for the shell.
 Write-Host "   generating cover tiles and splash screen"
@@ -139,7 +139,7 @@ Write-Host "== compiling =="
 # The working copy may live under a non-ASCII path ("Área de Trabalho"), and a
 # .cmd file is read with the console code page. Pass the source path in the
 # environment and start the batch in its output directory.
-$rel = '%PVZ2_PHASE0_REPO%\xbox\host'
+$rel = '%PVZ2_XBOX_REPO%\xbox\host'
 $zlibFlags = ""
 $zlibObject = ""
 $zlibCompile = ""
@@ -174,16 +174,16 @@ if errorlevel 1 exit /b 1
 cd /d "%~dp0"
 if errorlevel 1 exit /b 1
 $zlibCompile
-cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 $zlibFlags /Foobj\ /Fdobj\phase0.pdb "$rel\main.cpp" "$rel\platform.cpp" "$rel\render.cpp" "$rel\angle.cpp" "$rel\net.cpp" "$rel\guest.cpp" "$rel\fulltrust_stub.cpp"
+cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 $zlibFlags /Foobj\ /Fdobj\xbox-host.pdb "$rel\main.cpp" "$rel\platform.cpp" "$rel\render.cpp" "$rel\angle.cpp" "$rel\net.cpp" "$rel\guest.cpp" "$rel\fulltrust_stub.cpp"
 if errorlevel 1 exit /b 1
-link /nologo /OUT:stage\$exeName /SUBSYSTEM:WINDOWS /APPCONTAINER /ENTRY:wWinMainCRTStartup /PDB:obj\phase0-link.pdb /IMPLIB:obj\phase0.lib obj\main.obj obj\platform.obj obj\render.obj obj\angle.obj obj\net.obj obj\guest.obj obj\fulltrust_stub.obj $zlibObject WindowsApp.lib d3d11.lib ws2_32.lib
+link /nologo /OUT:stage\$exeName /SUBSYSTEM:WINDOWS /APPCONTAINER /ENTRY:wWinMainCRTStartup /PDB:obj\xbox-host-link.pdb /IMPLIB:obj\xbox-host.lib obj\main.obj obj\platform.obj obj\render.obj obj\angle.obj obj\net.obj obj\guest.obj obj\fulltrust_stub.obj $zlibObject WindowsApp.lib d3d11.lib ws2_32.lib
 if errorlevel 1 exit /b 1
 cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\probe\ /Fdobj\probe.pdb "$rel\probe\package_probe.cpp"
 if errorlevel 1 exit /b 1
-link /nologo /DLL /OUT:stage\phase0_probe.dll /IMPLIB:obj\probe\phase0_probe.lib /PDB:obj\probe\phase0_probe.pdb obj\probe\package_probe.obj WindowsApp.lib
+link /nologo /DLL /OUT:stage\xbox_probe.dll /IMPLIB:obj\probe\xbox_probe.lib /PDB:obj\probe\xbox_probe.pdb obj\probe\package_probe.obj WindowsApp.lib
 if errorlevel 1 exit /b 1
 rem The guest image. A stand-in today; the build-time translation replaces it.
-cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\guest\ /Fdobj\guest.pdb "%PVZ2_PHASE0_REPO%\xbox\guest\guest_stub.cpp"
+cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\guest\ /Fdobj\guest.pdb "%PVZ2_XBOX_REPO%\xbox\guest\guest_stub.cpp"
 if errorlevel 1 exit /b 1
 link /nologo /DLL /OUT:stage\pvz2_guest.dll /IMPLIB:obj\guest\pvz2_guest.lib /PDB:obj\guest\pvz2_guest.pdb obj\guest\guest_stub.obj WindowsApp.lib
 if errorlevel 1 exit /b 1
@@ -193,11 +193,11 @@ $cmdPath = Join-Path $OutDir "build.cmd"
 New-Item -ItemType Directory -Path (Join-Path $obj "probe") -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $obj "guest") -Force | Out-Null
 Set-Content -Path $cmdPath -Value $cmd -Encoding ASCII
-$previousSource = $env:PVZ2_PHASE0_REPO
+$previousSource = $env:PVZ2_XBOX_REPO
 try {
-    $env:PVZ2_PHASE0_REPO = $root.Path
+    $env:PVZ2_XBOX_REPO = $root.Path
     & cmd.exe /c "`"$cmdPath`""
-} finally { $env:PVZ2_PHASE0_REPO = $previousSource }
+} finally { $env:PVZ2_XBOX_REPO = $previousSource }
 if ($LASTEXITCODE -ne 0) { throw "compile/link failed (exit $LASTEXITCODE); see $cmdPath" }
 
 # The translated image, when one was given. It is not built here: it comes from the

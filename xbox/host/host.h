@@ -1,17 +1,5 @@
-/* Phase 0 bring-up: the go/no-go gate for the Xbox target.
- *
- * Answers exactly four questions on the console, and nothing else:
- *   1. does a DLL shipped inside the MSIX load (LoadPackagedLibrary) and execute?
- *   2. what is the real memory budget, both as reported (MemoryManager) and as
- *      measured (how much a commit loop can actually touch)?
- *   3. can we present frames at vsync, and how fast without it?
- *   4. does Windows.Gaming.Input see the pad, and what does it report?
- *
- * Everything is written to phase0-report.json in the app's LocalFolder, so the
- * answer survives even if the overlay cannot draw.
- *
- * SPDX-License-Identifier: MIT
- */
+/* Shared Xbox host interfaces for game startup, rendering, input, and diagnostics.
+ * SPDX-License-Identifier: MIT */
 #ifndef PVZ2_XBOX_HOST_H
 #define PVZ2_XBOX_HOST_H
 
@@ -25,30 +13,30 @@ extern "C" {
 
 /* ---- pad ---------------------------------------------------------------- */
 enum {
-    P0_MENU   = 1u << 0,
-    P0_VIEW   = 1u << 1,
-    P0_A      = 1u << 2,
-    P0_B      = 1u << 3,
-    P0_X      = 1u << 4,
-    P0_Y      = 1u << 5,
-    P0_UP     = 1u << 6,
-    P0_DOWN   = 1u << 7,
-    P0_LEFT   = 1u << 8,
-    P0_RIGHT  = 1u << 9,
-    P0_LB     = 1u << 10,
-    P0_RB     = 1u << 11,
-    P0_LS     = 1u << 12,
-    P0_RS     = 1u << 13,
+    XBOX_PAD_MENU   = 1u << 0,
+    XBOX_PAD_VIEW   = 1u << 1,
+    XBOX_PAD_A      = 1u << 2,
+    XBOX_PAD_B      = 1u << 3,
+    XBOX_PAD_X      = 1u << 4,
+    XBOX_PAD_Y      = 1u << 5,
+    XBOX_PAD_UP     = 1u << 6,
+    XBOX_PAD_DOWN   = 1u << 7,
+    XBOX_PAD_LEFT   = 1u << 8,
+    XBOX_PAD_RIGHT  = 1u << 9,
+    XBOX_PAD_LB     = 1u << 10,
+    XBOX_PAD_RB     = 1u << 11,
+    XBOX_PAD_LS     = 1u << 12,
+    XBOX_PAD_RS     = 1u << 13,
 };
 
-typedef struct phase0_pad {
+typedef struct xbox_pad {
     uint32_t buttons;
     float lx, ly, rx, ry;
     float lt, rt;
-} phase0_pad;
+} xbox_pad;
 
 /* ---- results ------------------------------------------------------------ */
-typedef struct phase0_metrics {
+typedef struct xbox_metrics {
     /* gate 1: packaged code runs */
     int dll_loaded;          /* 1 when LoadPackagedLibrary succeeded */
     int dll_called;          /* 1 when its export returned the expected value */
@@ -184,64 +172,64 @@ typedef struct phase0_metrics {
     int display_width, display_height;
     int boot_ok;
     unsigned long long boot_entry, boot_stop_pc, boot_worker_entry, boot_first_uninstalled_hook;
-} phase0_metrics;
+} xbox_metrics;
 
 /* ---- paths, log, report ------------------------------------------------- */
 /* Creates/truncates phase0.log in LocalFolder; safe to call before anything else. */
-void phase0_log_start(void);
-void phase0_log(const char* fmt, ...);
-const char* phase0_utf8(const wchar_t* in);
-const wchar_t* phase0_local_folder(void);
+void xbox_log_start(void);
+void xbox_log(const char* fmt, ...);
+const char* xbox_utf8(const wchar_t* in);
+const wchar_t* xbox_local_folder(void);
 /* Writes phase0-report.json beside the log. Call after each probe so a later
  * hang or kill still leaves the last known answer on disk. */
-void phase0_report(const phase0_metrics* m);
+void xbox_report(const xbox_metrics* m);
 /* The same report as text, for the channels that do not use a file. */
-void phase0_report_text(const phase0_metrics* m, char* out, size_t cap);
+void xbox_report_text(const xbox_metrics* m, char* out, size_t cap);
 
 /* The report channel that works on this console: a TCP listener the PC connects
  * to, since the portal cannot read our files and Direct2D is missing there. */
-void phase0_net_start(void);
-void phase0_net_publish(const char* text, size_t len);
+void xbox_net_start(void);
+void xbox_net_publish(const char* text, size_t len);
 
 /* ---- probes ------------------------------------------------------------- */
-int  phase0_load_probe_dll(phase0_metrics* m);          /* gate 1 */
-void phase0_memory_probe(phase0_metrics* m, bool measure_ceiling); /* gate 2 */
-void phase0_memory_numbers(unsigned long long *usage, unsigned long long *limit);
-int  phase0_pad_poll(phase0_pad* out);                  /* gate 4; 1 when a pad was read */
-int  phase0_pad_poll_at(unsigned index, phase0_pad* out, unsigned* count);
-void phase0_pad_vibrate_at(unsigned index, double low, double high);
-void phase0_identity(phase0_metrics* m);                /* package version and family */
+int  xbox_load_probe_dll(xbox_metrics* m);          /* gate 1 */
+void xbox_memory_probe(xbox_metrics* m, bool measure_ceiling); /* gate 2 */
+void xbox_memory_numbers(unsigned long long *usage, unsigned long long *limit);
+int  xbox_pad_poll(xbox_pad* out);                  /* gate 4; 1 when a pad was read */
+int  xbox_pad_poll_at(unsigned index, xbox_pad* out, unsigned* count);
+void xbox_pad_vibrate_at(unsigned index, double low, double high);
+void xbox_identity(xbox_metrics* m);                /* package version and family */
 /* Which graphics modules this SystemOS has. Every one of them is delay-loaded,
  * so the app starts and reports even when one is missing. */
-void phase0_check_modules(phase0_metrics* m);
+void xbox_check_modules(xbox_metrics* m);
 /* Runtime code generation, the question Phase 1 turns on. */
-void phase0_codegen_probe(phase0_metrics* m);
+void xbox_codegen_probe(xbox_metrics* m);
 /* Loads the guest image from the package and exercises the host API contract. */
-void phase0_guest_probe(phase0_metrics* m);
-void phase0_aot_probe(phase0_metrics* m);
-void phase0_exec_probe(phase0_metrics* m);
+void xbox_guest_probe(xbox_metrics* m);
+void xbox_aot_probe(xbox_metrics* m);
+void xbox_exec_probe(xbox_metrics* m);
 /* The real guest: its translated image, its memory image, and calls through host stubs. */
-void phase0_guest_image_probe(phase0_metrics* m, HMODULE gles, void* context,
+void xbox_guest_image_probe(xbox_metrics* m, HMODULE gles, void* context,
                               int (*present)(void*, unsigned), void (*progress)(void*, const char*, unsigned long long),
                               game_input_poll input);
 
 /* ---- rendering ---------------------------------------------------------- */
-int  phase0_render_create(void* core_window, phase0_metrics* m);  /* IDXGI core window */
-int  phase0_render_create_hwnd(void* hwnd, phase0_metrics* m);    /* full-trust window */
-void phase0_render_resize(int w, int h, phase0_metrics* m);
-bool phase0_game_packaged();
-void phase0_angle_run(void* core_window, phase0_metrics* m, int (*pump_window)(void*), void* window_context,
+int  xbox_render_create(void* core_window, xbox_metrics* m);  /* IDXGI core window */
+int  xbox_render_create_hwnd(void* hwnd, xbox_metrics* m);    /* full-trust window */
+void xbox_render_resize(int w, int h, xbox_metrics* m);
+bool xbox_game_packaged();
+void xbox_angle_run(void* core_window, xbox_metrics* m, int (*pump_window)(void*), void* window_context,
                       bool diagnostics);
-void phase0_render_frame(float seconds, const phase0_metrics* m, const char* footer);
-int  phase0_render_present(int vsync);
-void phase0_render_destroy(void);
+void xbox_render_frame(float seconds, const xbox_metrics* m, const char* footer);
+int  xbox_render_present(int vsync);
+void xbox_render_destroy(void);
 
 /* monotonic microseconds */
-unsigned long long phase0_now_us(void);
+unsigned long long xbox_now_us(void);
 
 /* The full-trust path: a plain Win32 window, used when the process was started
  * as a full-trust app (runFullTrust) instead of a UWP CoreWindow app. */
-int  phase0_fulltrust_main(void);
+int  xbox_fulltrust_main(void);
 
 #ifdef __cplusplus
 }

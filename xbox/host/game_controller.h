@@ -40,7 +40,7 @@ public:
     Point cursor{0.5f, 0.5f};
     int power = 0;
 
-    void update(game_input_queue &queue, const phase0_pad &pad, bool connected, bool active,
+    void update(game_input_queue &queue, const xbox_pad &pad, bool connected, bool active,
                 bool editing, int device_count, int width, int height, double now)
     {
         view_ = queue.view;
@@ -67,16 +67,16 @@ public:
         }
         const bool in_lawn = screen_ == GAME_SCREEN_LAWN && !modal_;
         const bool in_chooser = screen_ == GAME_SCREEN_CHOOSER && !modal_;
-        if (active && !editing && (pressed & P0_MENU) &&
+        if (active && !editing && (pressed & XBOX_PAD_MENU) &&
             (settings_open || (!in_lawn && !in_chooser && !view_.board) || settings.device < 0 ||
-             (pad.buttons & P0_VIEW))) {
+             (pad.buttons & XBOX_PAD_VIEW))) {
             cancel(queue, now);
             settings_open = !settings_open;
         }
         if (settings_open && active && !editing) {
             cancel(queue, now);
             visible = true;
-            edit_settings(pad, pressed & ~P0_MENU, device_count, now);
+            edit_settings(pad, pressed & ~XBOX_PAD_MENU, device_count, now);
             return;
         }
         /* Any connected controller can reopen settings after gamepad input is disabled. */
@@ -97,17 +97,17 @@ public:
         if (changed_screen && in_lawn) vibrate(0.45, 0.42, now, 0.24);
         if (changed_screen && view_.phase >= 6 && view_.board) vibrate(0.40, 0.44, now, 0.32);
 
-        if (power_active_ && (edge & P0_B)) {
+        if (power_active_ && (edge & XBOX_PAD_B)) {
             cancel(queue, now);
             power_active_ = false;
-            edge &= ~P0_B;
+            edge &= ~XBOX_PAD_B;
             auto *event = game_input_push(&queue, GAME_INPUT_KEY, GAME_KEY_BACK);
             if (event) event->time = now;
         } else if (power_active_ && now >= power_end_) {
             power_active_ = false;
         }
         const auto right_bind = settings.bind[4];
-        if ((edge & P0_RS) && in_lawn && right_bind == None) {
+        if ((edge & XBOX_PAD_RS) && in_lawn && right_bind == None) {
             toggle_selector_ = !toggle_selector_;
             cursor = tile();
             cancel(queue, now);
@@ -142,8 +142,8 @@ public:
         if (lawn) return {{{pause(), "MENU"}, {speed(), "LT"},
                             {packet(0), "LB/RB"}, {shovel(), binding_label(Shovel)},
                             {plant_food(), binding_label(PlantFood)}, {cursor, "A"}}};
-        if (screen_ == GAME_SCREEN_MAP) return {{{map_point(P0_LB), "LB"}, {map_point(P0_RB), "RB"},
-            {map_point(P0_X), "X"}, {map_point(P0_Y), "Y"}, {map_point(P0_B), "B"},
+        if (screen_ == GAME_SCREEN_MAP) return {{{map_point(XBOX_PAD_LB), "LB"}, {map_point(XBOX_PAD_RB), "RB"},
+            {map_point(XBOX_PAD_X), "X"}, {map_point(XBOX_PAD_Y), "Y"}, {map_point(XBOX_PAD_B), "B"},
             {spot(GAME_SPOT_VASEBREAKER, {0.24f, 0.06f}), view_.spots[GAME_SPOT_VASEBREAKER].present ? "LT" : nullptr},
             {spot(GAME_SPOT_EVENT, {0.154f, 0.884f}), view_.spots[GAME_SPOT_EVENT].present ? "RT" : nullptr}}};
         return {};
@@ -200,10 +200,10 @@ private:
     Point map_point(uint32_t key) const
     {
         switch (key) {
-            case P0_B: return spot(GAME_SPOT_BACK, {0.041f, 0.060f});
-            case P0_LB: return spot(GAME_SPOT_ALMANAC, {0.102f, 0.048f});
-            case P0_RB: return spot(GAME_SPOT_ZEN, {0.30f, 0.060f});
-            case P0_X: return spot(GAME_SPOT_TRAVEL_LOG, {0.047f, 0.185f});
+            case XBOX_PAD_B: return spot(GAME_SPOT_BACK, {0.041f, 0.060f});
+            case XBOX_PAD_LB: return spot(GAME_SPOT_ALMANAC, {0.102f, 0.048f});
+            case XBOX_PAD_RB: return spot(GAME_SPOT_ZEN, {0.30f, 0.060f});
+            case XBOX_PAD_X: return spot(GAME_SPOT_TRAVEL_LOG, {0.047f, 0.185f});
             default: return spot(GAME_SPOT_SHOP, {0.953f, 0.060f});
         }
     }
@@ -290,13 +290,13 @@ private:
         return y < 0 ? Down : Up;
     }
 
-    Direction repeated_direction(const phase0_pad &pad, bool analog, double now)
+    Direction repeated_direction(const xbox_pad &pad, bool analog, double now)
     {
         Direction d = Rest;
-        if (pad.buttons & P0_UP) d = Up;
-        else if (pad.buttons & P0_DOWN) d = Down;
-        else if (pad.buttons & P0_LEFT) d = Left;
-        else if (pad.buttons & P0_RIGHT) d = Right;
+        if (pad.buttons & XBOX_PAD_UP) d = Up;
+        else if (pad.buttons & XBOX_PAD_DOWN) d = Down;
+        else if (pad.buttons & XBOX_PAD_LEFT) d = Left;
+        else if (pad.buttons & XBOX_PAD_RIGHT) d = Right;
         else if (analog) d = stick_direction(pad.lx, pad.ly, std::max(0.45f, settings.deadzone / 100.0f));
         if (d != direction_) {
             direction_ = d;
@@ -308,15 +308,15 @@ private:
         return d;
     }
 
-    void edit_settings(const phase0_pad &pad, uint32_t edge, int devices, double now)
+    void edit_settings(const xbox_pad &pad, uint32_t edge, int devices, double now)
     {
-        if (edge & P0_B) { settings_open = false; return; }
+        if (edge & XBOX_PAD_B) { settings_open = false; return; }
         auto direction = repeated_direction(pad, true, now);
         if (direction == Up || direction == Down) {
             settings_row = (settings_row + (direction == Up ? -1 : 1) + SettingCount) % SettingCount;
             return;
         }
-        if (direction == Rest && !(edge & P0_A)) return;
+        if (direction == Rest && !(edge & XBOX_PAD_A)) return;
         const int delta = direction == Left ? -1 : 1;
         switch (settings_row) {
             case Device: settings.device = (settings.device + delta + devices + 2) % std::max(2, devices + 1) - 1; break;
@@ -358,7 +358,7 @@ private:
         if (action != None) vibrate(action == PlantFood ? 0.55 : 0.23, 0.30, now, 0.12);
     }
 
-    void play_lawn(const phase0_pad &pad, uint32_t edge, Direction direction,
+    void play_lawn(const xbox_pad &pad, uint32_t edge, Direction direction,
                    bool left_trigger, bool right_trigger, float dt, double now)
     {
         const int old_row = row_, old_col = col_;
@@ -368,8 +368,8 @@ private:
         if (aiming_ && (now >= aim_end_ || (!view_.targeting && now > aim_end_ - 7.7))) aiming_ = false;
         const bool moved = old_row != row_ || old_col != col_;
         if (moved) pickup_at_ = now;
-        if (edge & P0_LB) bank_step(-1);
-        if (edge & P0_RB) bank_step(1);
+        if (edge & XBOX_PAD_LB) bank_step(-1);
+        if (edge & XBOX_PAD_RB) bank_step(1);
         if (view_.conveyor && view_.seed_count > 0 && std::abs(pad.ry) > 0.25f) {
             conveyor_y_ = std::clamp(conveyor_y_ - pad.ry * dt * 0.90f, 0.051f, 0.051f + (slots() - 1) * 0.097f);
             seed_ = static_cast<int>(std::round((conveyor_y_ - 0.051f) / 0.097f));
@@ -381,8 +381,8 @@ private:
             }
             bank_dir_ = step;
         }
-        if (edge & P0_VIEW) { power = power % 3 + 1; vibrate(0.0, 0.12, now, 0.04); }
-        if (edge & P0_MENU) action_on_tile(Pause, now);
+        if (edge & XBOX_PAD_VIEW) { power = power % 3 + 1; vibrate(0.0, 0.12, now, 0.04); }
+        if (edge & XBOX_PAD_MENU) action_on_tile(Pause, now);
         if (left_trigger) action_on_tile(FastForward, now);
         if (right_trigger) {
             tap(cursor, now);
@@ -390,19 +390,19 @@ private:
             if (aiming_) { aim_from_ = cursor; aim_end_ = now + 8; }
             vibrate(0.22, 0.28, now, 0.09);
         }
-        constexpr uint32_t binds[] = {P0_B, P0_X, P0_Y, P0_LS, P0_RS};
+        constexpr uint32_t binds[] = {XBOX_PAD_B, XBOX_PAD_X, XBOX_PAD_Y, XBOX_PAD_LS, XBOX_PAD_RS};
         for (size_t i = 0; i < settings.bind.size(); ++i)
             if ((edge & binds[i]) && settings.bind[i] != None)
                 action_on_tile(static_cast<Action>(settings.bind[i]), now);
-        if ((edge & P0_LS) && settings.bind[3] == None && view_.last_stand)
+        if ((edge & XBOX_PAD_LS) && settings.bind[3] == None && view_.last_stand)
             tap(spot(GAME_SPOT_LAST_STAND, right(0.613f, 0.055f)), now);
-        if ((edge & P0_B) && settings.bind[0] == None) {
+        if ((edge & XBOX_PAD_B) && settings.bind[0] == None) {
             if (aiming_) tap(aim_from_, now);
             aiming_ = false;
             seed_ = -1;
             power = 0;
         }
-        if (edge & P0_A) {
+        if (edge & XBOX_PAD_A) {
             if (power) action_on_tile(static_cast<Action>(PowerOne + power - 1), now);
             else {
                 const bool plant = !aiming_ && seed_ >= 0 && view_.seed_count > 0;
@@ -440,13 +440,13 @@ private:
         } else {
             card_row_ = std::clamp(card_row_ + (direction == Down) - (direction == Up), 0, 3);
         }
-        if (edge & P0_LB) card_col_ = -1;
+        if (edge & XBOX_PAD_LB) card_col_ = -1;
         cursor = card();
-        if (edge & P0_A) { tap(cursor, now); vibrate(0.18, 0.16, now, 0.06); }
-        if (edge & P0_X) tap(spot(GAME_SPOT_RESELECT, left(0.083f, 0.944f)), now);
-        if (edge & P0_Y) { tap(spot(GAME_SPOT_ROCK, right(0.153f, 0.94f)), now); vibrate(0.40, 0.38, now, 0.14); }
-        if (edge & P0_RB) tap(spot(GAME_SPOT_UPGRADE, left(0.571f, 0.382f)), now);
-        if (edge & P0_MENU) tap(pause(), now);
+        if (edge & XBOX_PAD_A) { tap(cursor, now); vibrate(0.18, 0.16, now, 0.06); }
+        if (edge & XBOX_PAD_X) tap(spot(GAME_SPOT_RESELECT, left(0.083f, 0.944f)), now);
+        if (edge & XBOX_PAD_Y) { tap(spot(GAME_SPOT_ROCK, right(0.153f, 0.94f)), now); vibrate(0.40, 0.38, now, 0.14); }
+        if (edge & XBOX_PAD_RB) tap(spot(GAME_SPOT_UPGRADE, left(0.571f, 0.382f)), now);
+        if (edge & XBOX_PAD_MENU) tap(pause(), now);
         if (left_trigger) tap(left(view_.last_stand ? 0.269f : 0.056f, 0.051f), now);
         if (right_trigger) tap(spot(GAME_SPOT_VIEW_LAWN, right(0.060f, 0.162f)), now);
     }
@@ -455,8 +455,8 @@ private:
     {
         constexpr Point title[] = {{0.17f, 0.92f}, {0.50f, 0.81f}, {0.50f, 0.915f}, {0.817f, 0.92f}};
         constexpr Point welcome[] = {{0.50f, 0.316f}, {0.645f, 0.785f}, {0.645f, 0.835f}, {0.50f, 0.915f}};
-        const Point map[] = {map_point(P0_B), map_point(P0_LB), map_point(P0_X),
-                             map_point(P0_RB), map_point(P0_Y), {0.82f, 0.85f}};
+        const Point map[] = {map_point(XBOX_PAD_B), map_point(XBOX_PAD_LB), map_point(XBOX_PAD_X),
+                             map_point(XBOX_PAD_RB), map_point(XBOX_PAD_Y), {0.82f, 0.85f}};
         const Point *points = screen_ == GAME_SCREEN_TITLE ? (modal_ ? welcome : title) :
                               screen_ == GAME_SCREEN_MAP && !modal_ ? map : nullptr;
         if (!points || d == Rest) return false;
@@ -479,7 +479,7 @@ private:
         return true;
     }
 
-    void move_pointer(game_input_queue &queue, const phase0_pad &pad, uint32_t edge, Direction direction,
+    void move_pointer(game_input_queue &queue, const xbox_pad &pad, uint32_t edge, Direction direction,
                       bool left_trigger, bool right_trigger, float dt, double now)
     {
         const float deadzone = settings.deadzone / 100.0f;
@@ -488,32 +488,32 @@ private:
             (std::min(length, 1.0f) - deadzone) / ((1.0f - deadzone) * length) : 0;
         const float speed = settings.speed * 0.01f * dt;
         const bool snapped = snap(direction);
-        const float dpad_x = snapped ? 0 : 0.42f * ((pad.buttons & P0_RIGHT ? 1 : 0) - (pad.buttons & P0_LEFT ? 1 : 0));
-        const float dpad_y = snapped ? 0 : 0.42f * ((pad.buttons & P0_DOWN ? 1 : 0) - (pad.buttons & P0_UP ? 1 : 0));
+        const float dpad_x = snapped ? 0 : 0.42f * ((pad.buttons & XBOX_PAD_RIGHT ? 1 : 0) - (pad.buttons & XBOX_PAD_LEFT ? 1 : 0));
+        const float dpad_y = snapped ? 0 : 0.42f * ((pad.buttons & XBOX_PAD_DOWN ? 1 : 0) - (pad.buttons & XBOX_PAD_UP ? 1 : 0));
         cursor.x = std::clamp(cursor.x + from_height((pad.lx * scale + dpad_x) * speed), 0.0f, 1.0f);
         cursor.y = std::clamp(cursor.y + (-pad.ly * scale + dpad_y) * speed, 0.0f, 1.0f);
         if (finger_) {
-            if (!(pad.buttons & P0_A)) { if (touch(queue, GAME_TOUCH_UP, cursor, now)) finger_ = false; }
+            if (!(pad.buttons & XBOX_PAD_A)) { if (touch(queue, GAME_TOUCH_UP, cursor, now)) finger_ = false; }
             else if (cursor.x != last_point_.x || cursor.y != last_point_.y) touch(queue, GAME_TOUCH_MOVE, cursor, now);
-        } else if ((edge & P0_A) && !queued_ && !swiping_) {
+        } else if ((edge & XBOX_PAD_A) && !queued_ && !swiping_) {
             finger_ = touch(queue, GAME_TOUCH_DOWN, cursor, now);
         }
         if (!finger_ && !queued_) right_stick_swipe(queue, pad, speed, now);
         if (screen_ == GAME_SCREEN_MAP && !modal_) {
-            constexpr uint32_t map_buttons[] = {P0_B, P0_LB, P0_RB, P0_X, P0_Y};
+            constexpr uint32_t map_buttons[] = {XBOX_PAD_B, XBOX_PAD_LB, XBOX_PAD_RB, XBOX_PAD_X, XBOX_PAD_Y};
             for (uint32_t button : map_buttons) if (edge & button) tap(map_point(button), now);
             if (left_trigger && view_.spots[GAME_SPOT_VASEBREAKER].present)
                 tap(spot(GAME_SPOT_VASEBREAKER, {0.24f, 0.06f}), now);
             if (right_trigger && view_.spots[GAME_SPOT_EVENT].present)
                 tap(spot(GAME_SPOT_EVENT, {0.154f, 0.884f}), now);
-        } else if (edge & P0_B && !power_active_) {
+        } else if (edge & XBOX_PAD_B && !power_active_) {
             auto *event = game_input_push(&queue, GAME_INPUT_KEY, GAME_KEY_BACK);
             if (event) event->time = now;
         }
-        if ((edge & P0_MENU) && view_.board && !modal_) tap(pause(), now);
+        if ((edge & XBOX_PAD_MENU) && view_.board && !modal_) tap(pause(), now);
     }
 
-    void right_stick_swipe(game_input_queue &queue, const phase0_pad &pad, float distance, double now)
+    void right_stick_swipe(game_input_queue &queue, const xbox_pad &pad, float distance, double now)
     {
         const bool moving = std::hypot(pad.rx, pad.ry) > 0.30f;
         if (moving && !swiping_ && !touching_) {

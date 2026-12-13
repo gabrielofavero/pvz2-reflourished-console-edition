@@ -35,7 +35,7 @@ void load_controller_settings(Settings &settings)
         loaded.rumble = rumble != 0;
         settings = loaded;
     } catch (const winrt::hresult_error &error) {
-        phase0_log("controller settings load: 0x%08x", static_cast<unsigned>(error.code().value));
+        xbox_log("controller settings load: 0x%08x", static_cast<unsigned>(error.code().value));
     }
 }
 
@@ -48,13 +48,13 @@ void save_controller_settings(const Settings &settings)
         ApplicationData::Current().LocalSettings().Values().Insert(controller_settings_key,
                                                                    winrt::box_value(winrt::hstring(text)));
     } catch (const winrt::hresult_error &error) {
-        phase0_log("controller settings save: 0x%08x", static_cast<unsigned>(error.code().value));
+        xbox_log("controller settings save: 0x%08x", static_cast<unsigned>(error.code().value));
     }
 }
 
 struct GameSurface {
     angle_surface egl = {};
-    phase0_metrics *metrics;
+    xbox_metrics *metrics;
     int (*pump_window)(void *);
     void *window_context;
     ABI::Windows::UI::Core::ICoreWindow *window;
@@ -87,7 +87,7 @@ void bind_external_input(GameSurface &state, const winrt::Windows::UI::Core::Cor
             std::clamp(position.X / bounds.Width, 0.0f, 1.0f), std::clamp(position.Y / bounds.Height, 0.0f, 1.0f)};
         if (state.controller.settings_open) {
             if (action != GAME_TOUCH_DOWN) return;
-            if (point.Properties().IsRightButtonPressed()) { state.overlay_buttons |= P0_B; return; }
+            if (point.Properties().IsRightButtonPressed()) { state.overlay_buttons |= XBOX_PAD_B; return; }
             const int row = static_cast<int>((next.y - 0.085f) / (0.83f / 13.0f)) - 2;
             if (next.x < 0.20f || next.x > 0.80f || row < 0 || row >= game_controller::SettingCount) return;
             auto &controls = state.controller;
@@ -98,7 +98,7 @@ void bind_external_input(GameSurface &state, const winrt::Windows::UI::Core::Cor
                 else controls.settings.deadzone = 5 + 5 * static_cast<int>(std::round(14 * position));
                 controls.changed = true;
             } else if (next.x > 0.50f) {
-                state.overlay_buttons |= P0_A;
+                state.overlay_buttons |= XBOX_PAD_A;
             }
             return;
         }
@@ -106,7 +106,7 @@ void bind_external_input(GameSurface &state, const winrt::Windows::UI::Core::Cor
         if (action == GAME_TOUCH_DOWN && !point.Properties().IsLeftButtonPressed()) {
             if (point.Properties().IsRightButtonPressed()) {
                 auto *event = game_input_push(&state.pointer_events, GAME_INPUT_KEY, GAME_KEY_BACK);
-                if (event) event->time = phase0_now_us() / 1000000.0;
+                if (event) event->time = xbox_now_us() / 1000000.0;
             }
             if (point.Properties().IsRightButtonPressed() || !point.IsInContact()) return;
         }
@@ -118,7 +118,7 @@ void bind_external_input(GameSurface &state, const winrt::Windows::UI::Core::Cor
         event->y = static_cast<int>(next.y * (state.egl.height - 1));
         event->previous_x = static_cast<int>(prev.x * (state.egl.width - 1));
         event->previous_y = static_cast<int>(prev.y * (state.egl.height - 1));
-        event->time = phase0_now_us() / 1000000.0;
+        event->time = xbox_now_us() / 1000000.0;
         state.pointer_last = next;
         state.pointer_down = action == GAME_TOUCH_DOWN || action == GAME_TOUCH_MOVE;
     };
@@ -136,12 +136,12 @@ void bind_external_input(GameSurface &state, const winrt::Windows::UI::Core::Cor
         if (state.controller.settings_open) {
             using game_keyboard::VirtualKey;
             switch (key) {
-                case VirtualKey::Up: state.overlay_buttons |= P0_UP; return;
-                case VirtualKey::Down: state.overlay_buttons |= P0_DOWN; return;
-                case VirtualKey::Left: state.overlay_buttons |= P0_LEFT; return;
-                case VirtualKey::Right: state.overlay_buttons |= P0_RIGHT; return;
-                case VirtualKey::Enter: state.overlay_buttons |= P0_A; return;
-                case VirtualKey::Escape: state.overlay_buttons |= P0_B; return;
+                case VirtualKey::Up: state.overlay_buttons |= XBOX_PAD_UP; return;
+                case VirtualKey::Down: state.overlay_buttons |= XBOX_PAD_DOWN; return;
+                case VirtualKey::Left: state.overlay_buttons |= XBOX_PAD_LEFT; return;
+                case VirtualKey::Right: state.overlay_buttons |= XBOX_PAD_RIGHT; return;
+                case VirtualKey::Enter: state.overlay_buttons |= XBOX_PAD_A; return;
+                case VirtualKey::Escape: state.overlay_buttons |= XBOX_PAD_B; return;
                 default: return;
             }
         }
@@ -149,7 +149,7 @@ void bind_external_input(GameSurface &state, const winrt::Windows::UI::Core::Cor
         state.external_mode = true;
         auto *event = game_input_push(&state.pointer_events, GAME_INPUT_KEY,
                                       key == game_keyboard::VirtualKey::Escape ? GAME_KEY_BACK : GAME_KEY_ENTER);
-        if (event) event->time = phase0_now_us() / 1000000.0;
+        if (event) event->time = xbox_now_us() / 1000000.0;
     });
 }
 
@@ -182,17 +182,17 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
     auto &controls = state.controller;
     unsigned index = static_cast<unsigned>(std::max(controls.settings.device, 0));
     unsigned count = 0;
-    phase0_pad pad = {};
-    bool connected = phase0_pad_poll_at(index, &pad, &count) != 0;
+    xbox_pad pad = {};
+    bool connected = xbox_pad_poll_at(index, &pad, &count) != 0;
     if (!connected && index && count) {
         index = 0;
-        connected = phase0_pad_poll_at(index, &pad, &count) != 0;
+        connected = xbox_pad_poll_at(index, &pad, &count) != 0;
     }
     boolean visible = false;
     state.window->get_Visible(&visible);
-    const double time = phase0_now_us() / 1000000.0;
+    const double time = xbox_now_us() / 1000000.0;
     const bool editing = *keyboard != GAME_KEYBOARD_HIDDEN;
-    const bool back = (pad.buttons & P0_B) && !(state.previous_buttons & P0_B);
+    const bool back = (pad.buttons & XBOX_PAD_B) && !(state.previous_buttons & XBOX_PAD_B);
     state.previous_buttons = pad.buttons;
     state.pad_moving = connected && (pad.buttons || pad.lt > 0.25f || pad.rt > 0.25f ||
                                     std::hypot(pad.lx, pad.ly) > 0.25f || std::hypot(pad.rx, pad.ry) > 0.25f);
@@ -215,11 +215,11 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
     const auto next = connected && visible && state.window_active && !editing ?
         controls.vibration(time) : game_controller::Vibration{};
     if (state.vibration_device != index && (state.vibration.low || state.vibration.high)) {
-        phase0_pad_vibrate_at(state.vibration_device, 0, 0);
+        xbox_pad_vibrate_at(state.vibration_device, 0, 0);
         state.vibration = {};
     }
     if (next.low != state.vibration.low || next.high != state.vibration.high) {
-        phase0_pad_vibrate_at(index, next.low, next.high);
+        xbox_pad_vibrate_at(index, next.low, next.high);
         state.vibration = next;
         state.vibration_device = index;
     }

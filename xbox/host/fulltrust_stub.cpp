@@ -10,8 +10,8 @@
  */
 #include "host.h"
 
-int phase0_fulltrust_main(void)
+int xbox_fulltrust_main(void)
 {
-    phase0_log("mode: full trust, but this package is built as an AppContainer app");
+    xbox_log("mode: full trust, but this package is built as an AppContainer app");
     return 1;
 }

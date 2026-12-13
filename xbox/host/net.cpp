@@ -30,13 +30,13 @@ DWORD WINAPI server_thread(LPVOID)
 {
     WSADATA wsa = {};
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
-        phase0_log("net: WSAStartup failed");
+        xbox_log("net: WSAStartup failed");
         return 1;
     }
 
     SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (listener == INVALID_SOCKET) {
-        phase0_log("net: socket failed %d", WSAGetLastError());
+        xbox_log("net: socket failed %d", WSAGetLastError());
         WSACleanup();
         return 1;
     }
@@ -50,18 +50,18 @@ DWORD WINAPI server_thread(LPVOID)
     addr.sin_port = htons(kPort);
 
     if (bind(listener, (sockaddr *)&addr, sizeof addr) != 0) {
-        phase0_log("net: bind %u failed %d", kPort, WSAGetLastError());
+        xbox_log("net: bind %u failed %d", kPort, WSAGetLastError());
         closesocket(listener);
         WSACleanup();
         return 1;
     }
     if (listen(listener, 4) != 0) {
-        phase0_log("net: listen failed %d", WSAGetLastError());
+        xbox_log("net: listen failed %d", WSAGetLastError());
         closesocket(listener);
         WSACleanup();
         return 1;
     }
-    phase0_log("net: listening on %u", kPort);
+    xbox_log("net: listening on %u", kPort);
 
     for (;;) {
         SOCKET client = accept(listener, nullptr, nullptr);
@@ -93,7 +93,7 @@ DWORD WINAPI server_thread(LPVOID)
 
 } /* namespace */
 
-void phase0_net_start(void)
+void xbox_net_start(void)
 {
     if (!g_lock_ready) {
         InitializeCriticalSection(&g_lock);
@@ -101,10 +101,10 @@ void phase0_net_start(void)
     }
     HANDLE thread = CreateThread(nullptr, 0, server_thread, nullptr, 0, nullptr);
     if (thread) CloseHandle(thread);
-    else phase0_log("net: CreateThread failed %lu", GetLastError());
+    else xbox_log("net: CreateThread failed %lu", GetLastError());
 }
 
-void phase0_net_publish(const char *text, size_t len)
+void xbox_net_publish(const char *text, size_t len)
 {
     if (!g_lock_ready) return;
     EnterCriticalSection(&g_lock);

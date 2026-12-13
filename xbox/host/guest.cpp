@@ -1,12 +1,5 @@
-/* The host half of the Phase 1 seam.
- *
- * The app loads the guest image out of its own package (the AOT delivery path
- * Phase 0 proved), hands it the host services it will need, and calls it. Today
- * the image is guest_stub.cpp; later it is the build-time translation of the
- * game's four libraries. The host code does not change between the two.
- *
- * SPDX-License-Identifier: MIT
- */
+/* Loads the packaged guest, supplies host services, and starts translated code.
+ * SPDX-License-Identifier: MIT */
 #include <winsock2.h>
 #include "host.h"
 
@@ -71,7 +64,7 @@ uint64_t host_export_raw(const char *name, void *fn, const char *signature)
 
 } /* namespace */
 
-void phase0_guest_probe(phase0_metrics *m)
+void xbox_guest_probe(xbox_metrics *m)
 {
     HMODULE dll = LoadPackagedLibrary(L"pvz2_guest.dll", 0);
     if (dll) {
@@ -81,7 +74,7 @@ void phase0_guest_probe(phase0_metrics *m)
         if (dll) strncpy_s(m->guest_via, sizeof m->guest_via, "loadlibrary", _TRUNCATE);
     }
     if (!dll) {
-        phase0_log("guest: pvz2_guest.dll not loadable (%lu)", GetLastError());
+        xbox_log("guest: pvz2_guest.dll not loadable (%lu)", GetLastError());
         return;
     }
     m->guest_loaded = 1;
@@ -89,7 +82,7 @@ void phase0_guest_probe(phase0_metrics *m)
     pvz2_guest_init_fn init = (pvz2_guest_init_fn)(void *)GetProcAddress(dll, "pvz2_guest_init");
     pvz2_guest_probe_fn probe = (pvz2_guest_probe_fn)(void *)GetProcAddress(dll, "pvz2_guest_probe");
     if (!init || !probe) {
-        phase0_log("guest: exports missing (init=%d probe=%d)", init != nullptr, probe != nullptr);
+        xbox_log("guest: exports missing (init=%d probe=%d)", init != nullptr, probe != nullptr);
         return;
     }
 
@@ -109,7 +102,7 @@ void phase0_guest_probe(phase0_metrics *m)
     m->guest_probe_value = probe(seed);
     m->guest_probe_ok = (m->guest_probe_value == expected) ? 1 : 0;
 
-    phase0_log("guest: via=%s init=%d entry=0x%llx probe=%d (expected %d) build=\"%s\" -> %s",
+    xbox_log("guest: via=%s init=%d entry=0x%llx probe=%d (expected %d) build=\"%s\" -> %s",
                m->guest_via, m->guest_init, (unsigned long long)m->guest_entry,
                m->guest_probe_value, expected, m->guest_build,
                m->guest_probe_ok ? "SEAM PASS" : "SEAM FAIL");
@@ -144,7 +137,7 @@ const unsigned int kAotAbi = 18;
 
 } /* namespace */
 
-void phase0_aot_probe(phase0_metrics *m)
+void xbox_aot_probe(xbox_metrics *m)
 {
     HMODULE dll = LoadPackagedLibrary(L"pvz2_native.dll", 0);
     if (dll) {
@@ -154,19 +147,19 @@ void phase0_aot_probe(phase0_metrics *m)
         if (dll) strncpy_s(m->aot_via, sizeof m->aot_via, "loadlibrary", _TRUNCATE);
     }
     if (!dll) {
-        phase0_log("aot: pvz2_native.dll not loadable (%lu)", GetLastError());
+        xbox_log("aot: pvz2_native.dll not loadable (%lu)", GetLastError());
         return;
     }
     m->aot_loaded = 1;
 
     aot_descriptor_fn get = (aot_descriptor_fn)(void *)GetProcAddress(dll, "snx_lib_module");
     if (!get) {
-        phase0_log("aot: the image exports no snx_lib_module (%lu)", GetLastError());
+        xbox_log("aot: the image exports no snx_lib_module (%lu)", GetLastError());
         return;
     }
     const struct aot_descriptor *d = get();
     if (!d) {
-        phase0_log("aot: the descriptor function returned nothing");
+        xbox_log("aot: the descriptor function returned nothing");
         return;
     }
     m->aot_abi = d->abi;
@@ -183,7 +176,7 @@ void phase0_aot_probe(phase0_metrics *m)
         m->aot_ok = (d->abi == kAotAbi && m->aot_fn_in_image) ? 1 : 0;
     }
 
-    phase0_log("aot: via=%s abi=%u entries=%u first_entry=0x%llx fn_in_image=%d -> %s",
+    xbox_log("aot: via=%s abi=%u entries=%u first_entry=0x%llx fn_in_image=%d -> %s",
                m->aot_via, m->aot_abi, m->aot_entries, m->aot_first_entry, m->aot_fn_in_image,
                m->aot_ok ? "IMAGE PASS" : "IMAGE FAIL");
 }
@@ -342,7 +335,7 @@ mem_result run_mem_cases(void **disp, unsigned long long lo, void *cpu, void *me
 
 } /* namespace */
 
-void phase0_exec_probe(phase0_metrics *m)
+void xbox_exec_probe(xbox_metrics *m)
 {
     HMODULE dll = LoadPackagedLibrary(L"snx_probe.dll", 0);
     if (dll) {
@@ -352,19 +345,19 @@ void phase0_exec_probe(phase0_metrics *m)
         if (dll) strncpy_s(m->exec_via, sizeof m->exec_via, "loadlibrary", _TRUNCATE);
     }
     if (!dll) {
-        phase0_log("exec: snx_probe.dll not loadable (%lu)", GetLastError());
+        xbox_log("exec: snx_probe.dll not loadable (%lu)", GetLastError());
         return;
     }
     m->exec_loaded = 1;
 
     aot_descriptor_fn get = (aot_descriptor_fn)(void *)GetProcAddress(dll, "snx_lib_module");
     if (!get) {
-        phase0_log("exec: the probe image exports no descriptor (%lu)", GetLastError());
+        xbox_log("exec: the probe image exports no descriptor (%lu)", GetLastError());
         return;
     }
     const struct aot_descriptor *d = get();
     if (!d || d->abi != kAotAbi || !d->count) {
-        phase0_log("exec: descriptor missing or ABI %u (want %u)", d ? d->abi : 0, kAotAbi);
+        xbox_log("exec: descriptor missing or ABI %u (want %u)", d ? d->abi : 0, kAotAbi);
         return;
     }
     m->exec_entries = (unsigned int)(d->count > 0xFFFFFFFFull ? 0xFFFFFFFFull : d->count);
@@ -387,10 +380,10 @@ void phase0_exec_probe(phase0_metrics *m)
     void *blob = nullptr;
     size_t blob_size = 0;
     if (!read_beside_module(L"snx_probe.img", &blob, &blob_size)) {
-        phase0_log("exec: no snx_probe.img beside the module (%lu); memory cases skipped",
+        xbox_log("exec: no snx_probe.img beside the module (%lu); memory cases skipped",
                    GetLastError());
     } else if (blob_size != (size_t)SNX_PROBE_IMAGE_SPAN) {
-        phase0_log("exec: snx_probe.img is %zu bytes, the header says 0x%llx; rebuild the probe",
+        xbox_log("exec: snx_probe.img is %zu bytes, the header says 0x%llx; rebuild the probe",
                    blob_size, (unsigned long long)SNX_PROBE_IMAGE_SPAN);
         VirtualFree(blob, 0, MEM_RELEASE);
         blob = nullptr;
@@ -406,7 +399,7 @@ void phase0_exec_probe(phase0_metrics *m)
     struct rt_table *rt = (struct rt_table *)VirtualAlloc(nullptr, sizeof(struct rt_table),
                                                           MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!disp || !mem || !cpu || !rt) {
-        phase0_log("exec: out of memory (disp=%p mem=%p cpu=%p rt=%p)", disp, mem, cpu, rt);
+        xbox_log("exec: out of memory (disp=%p mem=%p cpu=%p rt=%p)", disp, mem, cpu, rt);
         return;
     }
     memset(disp, 0, slots * sizeof(void *));
@@ -453,7 +446,7 @@ void phase0_exec_probe(phase0_metrics *m)
     m->exec_fault = cases[0].fault ? cases[0].fault : (cases[1].fault ? cases[1].fault : cases[2].fault);
     m->exec_ok = (!m->exec_fault && m->exec_mul3 == 22 && m->exec_add == 334000 && m->exec_sum == 45) ? 1 : 0;
 
-    phase0_log("exec: via=%s entries=%u mul3(5)=%d add(100000,234000)=%lld sum(10)=%d fault=%d -> %s",
+    xbox_log("exec: via=%s entries=%u mul3(5)=%d add(100000,234000)=%lld sum(10)=%d fault=%d -> %s",
                m->exec_via, m->exec_entries, m->exec_mul3, m->exec_add, m->exec_sum, m->exec_fault,
                m->exec_ok ? "EXEC PASS" : "EXEC FAIL");
 
@@ -470,7 +463,7 @@ void phase0_exec_probe(phase0_metrics *m)
     m->exec_mem_get = offset.get;
     m->exec_mem_fault = offset.fault;
     m->exec_mem_ok = offset.ok;
-    phase0_log("exec mem offset (mem = arena - base): seed=0x%x put=0x%x get=0x%x slot=0x%x fault=%d -> %s",
+    xbox_log("exec mem offset (mem = arena - base): seed=0x%x put=0x%x get=0x%x slot=0x%x fault=%d -> %s",
                offset.seed, offset.put, offset.get, offset.slot, offset.fault,
                offset.ok ? "MEM PASS" : "MEM FAIL");
 
@@ -484,7 +477,7 @@ void phase0_exec_probe(phase0_metrics *m)
         memcpy(fixed, mem, blob_size);
         mem_result absolute = run_mem_cases(disp, lo, cpu, nullptr);
         m->exec_mem_absolute = absolute.ok;
-        phase0_log("exec mem absolute (image at 0x%llx, mem = 0): seed=0x%x put=0x%x get=0x%x "
+        xbox_log("exec mem absolute (image at 0x%llx, mem = 0): seed=0x%x put=0x%x get=0x%x "
                    "slot=0x%x fault=%d -> %s",
                    (unsigned long long)SNX_PROBE_IMAGE_BASE, absolute.seed, absolute.put,
                    absolute.get, absolute.slot, absolute.fault,
@@ -493,7 +486,7 @@ void phase0_exec_probe(phase0_metrics *m)
         cpu_ptr(cpu, SNX_CPU_MEM, mem_base);
     } else {
         m->exec_mem_absolute = -2;   /* not tried: the address range was not free */
-        phase0_log("exec mem absolute: 0x%llx is not free in this process (%lu)",
+        xbox_log("exec mem absolute: 0x%llx is not free in this process (%lu)",
                    (unsigned long long)SNX_PROBE_IMAGE_BASE, GetLastError());
     }
 }
@@ -661,7 +654,7 @@ void guest_miss(void *cpu, uint64_t pc)
     cpu_x(cpu)[0] = 0;
 }
 
-uint64_t guest_ticks(void) { return (phase0_now_us() * 19200ull) / 1000ull; }
+uint64_t guest_ticks(void) { return (xbox_now_us() * 19200ull) / 1000ull; }
 void guest_note_hint(uint64_t pc) { (void)pc; }
 void guest_fpcr_changed(void *cpu) { (void)cpu; }
 void guest_sev(void) {}
@@ -670,7 +663,7 @@ void guest_poll(void *cpu) { (void)cpu; }
 
 } /* namespace */
 
-bool phase0_game_packaged()
+bool xbox_game_packaged()
 {
     const wchar_t *files[] = {L"pvz2_guest.img", L"pvz2_native.dll"};
     for (const wchar_t *name : files) {
@@ -681,20 +674,20 @@ bool phase0_game_packaged()
     return true;
 }
 
-void phase0_guest_image_probe(phase0_metrics *m, HMODULE gles, void *context,
+void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
                               int (*present)(void *, unsigned), void (*progress)(void *, const char *, unsigned long long),
                               game_input_poll input)
 {
     HMODULE dll = LoadPackagedLibrary(L"pvz2_native.dll", 0);
     if (!dll) dll = LoadLibraryW(L"pvz2_native.dll");
     if (!dll) {
-        phase0_log("guest image: pvz2_native.dll not loadable (%lu)", GetLastError());
+        xbox_log("guest image: pvz2_native.dll not loadable (%lu)", GetLastError());
         return;
     }
     aot_descriptor_fn get = (aot_descriptor_fn)(void *)GetProcAddress(dll, "snx_lib_module");
     const struct aot_descriptor *d = get ? get() : nullptr;
     if (!d || d->abi != kAotAbi || !d->count) {
-        phase0_log("guest image: the descriptor is missing or ABI %u (want %u)", d ? d->abi : 0, kAotAbi);
+        xbox_log("guest image: the descriptor is missing or ABI %u (want %u)", d ? d->abi : 0, kAotAbi);
         return;
     }
     m->gi_entries = (unsigned int)(d->count > 0xFFFFFFFFull ? 0xFFFFFFFFull : d->count);
@@ -702,11 +695,11 @@ void phase0_guest_image_probe(phase0_metrics *m, HMODULE gles, void *context,
     void *blob = nullptr;
     size_t blob_size = 0;
     if (!read_beside_module(L"pvz2_guest.img", &blob, &blob_size)) {
-        phase0_log("guest image: no pvz2_guest.img beside the module (%lu)", GetLastError());
+        xbox_log("guest image: no pvz2_guest.img beside the module (%lu)", GetLastError());
         return;
     }
     if (blob_size != (size_t)SNX_GUEST_IMAGE_SPAN) {
-        phase0_log("guest image: pvz2_guest.img is %zu bytes, the header says 0x%llx; rebuild it",
+        xbox_log("guest image: pvz2_guest.img is %zu bytes, the header says 0x%llx; rebuild it",
                    blob_size, (unsigned long long)SNX_GUEST_IMAGE_SPAN);
         VirtualFree(blob, 0, MEM_RELEASE);
         return;
@@ -730,7 +723,7 @@ void phase0_guest_image_probe(phase0_metrics *m, HMODULE gles, void *context,
     void *arena = VirtualAlloc(nullptr, blob_size + scratch_size + 15, MEM_COMMIT | MEM_RESERVE,
                                PAGE_READWRITE);
     if (!disp || !cpu || !rt || !arena) {
-        phase0_log("guest image: out of memory (disp=%p cpu=%p rt=%p arena=%p)",
+        xbox_log("guest image: out of memory (disp=%p cpu=%p rt=%p arena=%p)",
                    (void *)disp, cpu, (void *)rt, arena);
         VirtualFree(blob, 0, MEM_RELEASE);
         return;
@@ -778,7 +771,7 @@ void phase0_guest_image_probe(phase0_metrics *m, HMODULE gles, void *context,
     m->gi_dispatch_mb = (unsigned int)((slots * sizeof(void *)) >> 20);
 
     const bool elf_ok = memcmp(arena, "\x7f" "ELF", 4) == 0;
-    if (!elf_ok) phase0_log("guest image: the image's first bytes are not an ELF header");
+    if (!elf_ok) xbox_log("guest image: the image's first bytes are not an ELF header");
 
     g_guest_state = {};
     unsigned long long arg = guard;
@@ -841,29 +834,29 @@ void phase0_guest_image_probe(phase0_metrics *m, HMODULE gles, void *context,
                 g_guest_state.svc_missing == 0 && g_guest_state.miss_pc == 0 &&
                 g_guest_state.undef_pc == 0) ? 1 : 0;
 
-    phase0_log("guest image: entries=%u span=%u MB dispatch=%u MB stubs=%d",
+    xbox_log("guest image: entries=%u span=%u MB dispatch=%u MB stubs=%d",
                m->gi_entries, m->gi_span_mb, m->gi_dispatch_mb, SNX_GUEST_STUB_COUNT);
-    phase0_log("guest image guard: acquire=%d word=0x%llx acquire-again=%d -> %s",
+    xbox_log("guest image guard: acquire=%d word=0x%llx acquire-again=%d -> %s",
                g1, m->gi_guard_word, g2, (g1 == 1 && m->gi_guard_word == 0x100 && g2 == 0) ? "ok" : "FAILED");
-    phase0_log("guest image host calls: %d (first stub %d), %d unknown, stub0=0x%x",
+    xbox_log("guest image host calls: %d (first stub %d), %d unknown, stub0=0x%x",
                m->gi_svc_calls, m->gi_svc_first, m->gi_svc_missing, m->gi_stub_value);
-    phase0_log("guest image hooks: victim %d -> %d, trampoline %d, %d unknown site(s)",
+    xbox_log("guest image hooks: victim %d -> %d, trampoline %d, %d unknown site(s)",
                m->gi_hook_before, m->gi_hook_after, m->gi_hook_tramp, m->gi_hook_miss);
-    phase0_log("guest image: fault=%d miss=0x%llx undef=0x%llx -> %s",
+    xbox_log("guest image: fault=%d miss=0x%llx undef=0x%llx -> %s",
                m->gi_fault, m->gi_miss_pc, m->gi_undef_pc, m->gi_ok ? "GUEST PASS" : "GUEST FAIL");
 
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
     if (m->gi_ok) {
         m->boot_attempted = 1;
-        phase0_report(m);
+        xbox_report(m);
         wchar_t packaged_storage_root[MAX_PATH];
         const DWORD length = GetModuleFileNameW(nullptr, packaged_storage_root, _countof(packaged_storage_root));
         wchar_t *separator = length && length < _countof(packaged_storage_root) ?
             wcsrchr(packaged_storage_root, L'\\') : nullptr;
         if (separator) *separator = L'\0';
-        const guest_startup_video video = {gles, context, present, progress, phase0_memory_numbers, input};
+        const guest_startup_video video = {gles, context, present, progress, xbox_memory_numbers, input};
         const auto result = startup_run(disp, lo, cpu, scratch, run_function,
-                                        phase0_local_folder(), separator ? packaged_storage_root : nullptr,
+                                        xbox_local_folder(), separator ? packaged_storage_root : nullptr,
                                         gles ? STARTUP_DRAW_GAME : STARTUP_BOOT_GAME,
                                         gles ? m->angle_width : m->width, gles ? m->angle_height : m->height,
                                         gles ? &video : nullptr);
@@ -894,17 +887,17 @@ void phase0_guest_image_probe(phase0_metrics *m, HMODULE gles, void *context,
                           g_guest_state.undef_pc ? g_guest_state.undef_pc : g_guest_state.brk_pc;
         const char *name = startup_service_name(result.unhandled_svc);
         m->boot_service = name;
-        phase0_log("guest threads: started=%u exited=%u worker stop entry=0x%llx",
+        xbox_log("guest threads: started=%u exited=%u worker stop entry=0x%llx",
                    result.threads_started, result.threads_exited, result.worker_entry);
-        if (result.first_uninstalled_hook) phase0_log("first uninstalled hook: 0x%llx",
+        if (result.first_uninstalled_hook) xbox_log("first uninstalled hook: 0x%llx",
                                                      result.first_uninstalled_hook);
-        phase0_log("game startup: constructors=%u JNI entered=%d version=0x%x natives=%u hooks=%u/%u entry=0x%llx fault=%d svc=%d (%s) stop=0x%llx",
+        xbox_log("game startup: constructors=%u JNI entered=%d version=0x%x natives=%u hooks=%u/%u entry=0x%llx fault=%d svc=%d (%s) stop=0x%llx",
                    result.constructors, result.jni_entered, result.jni_version, result.natives_registered,
                    result.hooks_installed, HOOK_SITES_COUNT, result.entry, result.fault,
                    result.unhandled_svc, name, m->boot_stop_pc);
-        if (result.detail[0]) phase0_log("startup service argument: %s", result.detail);
+        if (result.detail[0]) xbox_log("startup service argument: %s", result.detail);
         if (result.launch_step)
-            phase0_log("first launch: step=%s initialized=%d will_finish=%d additional_natives=%u",
+            xbox_log("first launch: step=%s initialized=%d will_finish=%d additional_natives=%u",
                        result.launch_step, result.launch_ok, result.will_finish_ok,
                        result.launch_natives_registered);
     }

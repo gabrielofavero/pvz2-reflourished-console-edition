@@ -44,7 +44,7 @@ public:
                 request = GAME_KEYBOARD_HIDDEN;
             }
         } catch (const winrt::hresult_error &error) {
-            phase0_log("game keyboard: WinRT error 0x%08x", static_cast<unsigned>(error.code().value));
+            xbox_log("game keyboard: WinRT error 0x%08x", static_cast<unsigned>(error.code().value));
             close();
             request = GAME_KEYBOARD_HIDDEN;
         }
@@ -147,7 +147,7 @@ private:
                 pane_control_ = nullptr;
             }
         }
-        phase0_log("game keyboard: input pane request accepted=%d", pane_.TryShow());
+        xbox_log("game keyboard: input pane request accepted=%d", pane_.TryShow());
     }
 
     static bool low_surrogate(wchar_t unit) { return unit >= 0xdc00 && unit <= 0xdfff; }

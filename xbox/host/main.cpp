@@ -90,7 +90,7 @@ void pump(ICoreDispatcher *dispatcher)
     if (dispatcher) dispatcher->ProcessEvents(CoreProcessEventsOption_ProcessAllIfPresent);
 }
 
-void read_xbox_display(phase0_metrics &m)
+void read_xbox_display(xbox_metrics &m)
 {
     using namespace winrt::Windows::Graphics::Display;
     try {
@@ -101,7 +101,7 @@ void read_xbox_display(phase0_metrics &m)
             }
         }
     } catch (const winrt::hresult_error &error) {
-        phase0_log("HDMI display mode: 0x%08x", static_cast<unsigned>(error.code().value));
+        xbox_log("HDMI display mode: 0x%08x", static_cast<unsigned>(error.code().value));
     }
     if (m.display_width > 0 && m.display_height > 0) return;
 
@@ -110,7 +110,7 @@ void read_xbox_display(phase0_metrics &m)
         m.display_width = static_cast<int>(display.ScreenWidthInRawPixels());
         m.display_height = static_cast<int>(display.ScreenHeightInRawPixels());
     } catch (const winrt::hresult_error &error) {
-        phase0_log("display resolution: 0x%08x", static_cast<unsigned>(error.code().value));
+        xbox_log("display resolution: 0x%08x", static_cast<unsigned>(error.code().value));
     }
 }
 
@@ -130,7 +130,7 @@ winrt::Windows::UI::Popups::IUICommand wait_for_dialog(
     return response.GetResults();
 }
 
-bool confirm_app_mode(ICoreDispatcher *dispatcher, phase0_metrics &m)
+bool confirm_app_mode(ICoreDispatcher *dispatcher, xbox_metrics &m)
 {
     using namespace winrt::Windows::UI::Popups;
     try {
@@ -142,42 +142,42 @@ bool confirm_app_mode(ICoreDispatcher *dispatcher, phase0_metrics &m)
         notice.DefaultCommandIndex(0);
         notice.CancelCommandIndex(1);
         m.boot_launch_step = "app mode warning";
-        phase0_report(&m);
+        xbox_report(&m);
         const auto command = wait_for_dialog(notice, dispatcher);
         return command && command.Label() == L"Continue";
     } catch (const winrt::hresult_error &error) {
-        phase0_log("App Mode warning: 0x%08x", static_cast<unsigned>(error.code().value));
+        xbox_log("App Mode warning: 0x%08x", static_cast<unsigned>(error.code().value));
         return !g_closed;
     }
 }
 
-void run_game(ICoreWindow *window, ICoreDispatcher *dispatcher, phase0_metrics &m)
+void run_game(ICoreWindow *window, ICoreDispatcher *dispatcher, xbox_metrics &m)
 {
     using winrt::Windows::System::Profile::AnalyticsInfo;
     using namespace winrt::Windows::UI::ViewManagement;
 
-    const auto start = phase0_now_us();
+    const auto start = xbox_now_us();
     bool xbox = false;
     try {
         xbox = AnalyticsInfo::VersionInfo().DeviceFamily() == L"Windows.Xbox";
         if (xbox) ApplicationView::GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode::UseCoreWindow);
     } catch (const winrt::hresult_error &error) {
-        phase0_log("Xbox window bounds: 0x%08x", static_cast<unsigned>(error.code().value));
+        xbox_log("Xbox window bounds: 0x%08x", static_cast<unsigned>(error.code().value));
     }
     pump(dispatcher);
     if (xbox) read_xbox_display(m);
-    phase0_memory_numbers(&m.mem_usage, &m.mem_limit);
+    xbox_memory_numbers(&m.mem_usage, &m.mem_limit);
     /* Xbox App Mode has a 1 GiB budget. Game Mode receives substantially more. */
     if (xbox && m.mem_limit && m.mem_limit < (2ull << 30) && !confirm_app_mode(dispatcher, m)) return;
     if (g_closed) return;
     m.boot_launch_step = "booting game";
-    phase0_report(&m);
-    phase0_angle_run(window, &m, [](void *context) -> int {
+    xbox_report(&m);
+    xbox_angle_run(window, &m, [](void *context) -> int {
         pump(static_cast<ICoreDispatcher *>(context));
         return !g_closed;
     }, dispatcher, false);
-    m.run_ms = static_cast<unsigned>((phase0_now_us() - start) / 1000);
-    phase0_report(&m);
+    m.run_ms = static_cast<unsigned>((xbox_now_us() - start) / 1000);
+    xbox_report(&m);
 
     if (g_closed) return;
     try {
@@ -186,7 +186,7 @@ void run_game(ICoreWindow *window, ICoreDispatcher *dispatcher, phase0_metrics &
             m.boot_frames_presented ? L"PvZ2 Reflourished stopped" : L"PvZ2 Reflourished could not start");
         wait_for_dialog(notice, dispatcher);
     } catch (const winrt::hresult_error &error) {
-        phase0_log("game exit dialog: 0x%08x", static_cast<unsigned>(error.code().value));
+        xbox_log("game exit dialog: 0x%08x", static_cast<unsigned>(error.code().value));
     }
 }
 
@@ -200,11 +200,11 @@ bool window_size(ICoreWindow *window, int *width, int *height)
     return true;
 }
 
-void sync_render_size(ICoreWindow *window, phase0_metrics *m)
+void sync_render_size(ICoreWindow *window, xbox_metrics *m)
 {
     int width, height;
     if (window_size(window, &width, &height))
-        phase0_render_resize(width, height, m);
+        xbox_render_resize(width, height, m);
 }
 
 struct frame_stats {
@@ -223,37 +223,37 @@ double percentile(const double *sorted, int n, double p)
 }
 
 /* Runs `frames` frames, returns the rate and the frame-time percentiles. */
-frame_stats measure(ICoreWindow *window, ICoreDispatcher *dispatcher, phase0_metrics *m,
+frame_stats measure(ICoreWindow *window, ICoreDispatcher *dispatcher, xbox_metrics *m,
                     int frames, int vsync)
 {
     static double times[600];
     if (frames > (int)_countof(times)) frames = (int)_countof(times);
 
-    unsigned long long start = phase0_now_us();
+    unsigned long long start = xbox_now_us();
     unsigned long long last = start;
 
     for (int i = 0; i < frames; i++) {
         pump(dispatcher);
         sync_render_size(window, m);
-        phase0_render_frame(g_seconds, m, "measuring...");
-        if (phase0_render_present(vsync) < 0) break;
+        xbox_render_frame(g_seconds, m, "measuring...");
+        if (xbox_render_present(vsync) < 0) break;
 
-        unsigned long long now = phase0_now_us();
+        unsigned long long now = xbox_now_us();
         double dt = (double)(now - last) / 1000.0;
         last = now;
         times[i] = dt;
         g_seconds += (float)(dt / 1000.0);
         m->frames++;
 
-        phase0_pad pad;
-        if (phase0_pad_poll(&pad)) {
+        xbox_pad pad;
+        if (xbox_pad_poll(&pad)) {
             m->pad_connected = 1;
             m->pad_buttons = pad.buttons;
             m->pad_samples++;
         }
     }
 
-    double elapsed = (double)(phase0_now_us() - start) / 1e6;
+    double elapsed = (double)(xbox_now_us() - start) / 1e6;
 
     frame_stats s = {};
     s.fps = elapsed > 0.0 ? (double)frames / elapsed : 0.0;
@@ -265,7 +265,7 @@ frame_stats measure(ICoreWindow *window, ICoreDispatcher *dispatcher, phase0_met
 
 } /* namespace */
 
-class Phase0View : public RuntimeClass<RuntimeClassFlags<WinRtClassicComMix>, IFrameworkView>
+class XboxView : public RuntimeClass<RuntimeClassFlags<WinRtClassicComMix>, IFrameworkView>
 {
 public:
     HRESULT STDMETHODCALLTYPE Initialize(ICoreApplicationView *) override { return S_OK; }
@@ -282,14 +282,14 @@ public:
 
     HRESULT STDMETHODCALLTYPE Run() override
     {
-        phase0_log_start();
+        xbox_log_start();
         boot_trace("10 view Run()");
-        phase0_net_start();
-        phase0_metrics m = {};
-        phase0_identity(&m);
-        phase0_log("== phase0 start: app %s family %s ==",
-                   phase0_utf8(m.app_version[0] ? m.app_version : L"?"),
-                   phase0_utf8(m.family[0] ? m.family : L"-"));
+        xbox_net_start();
+        xbox_metrics m = {};
+        xbox_identity(&m);
+        xbox_log("== Xbox host start: app %s family %s ==",
+                   xbox_utf8(m.app_version[0] ? m.app_version : L"?"),
+                   xbox_utf8(m.family[0] ? m.family : L"-"));
 
         ComPtr<ICoreDispatcher> dispatcher;
         winrt::Windows::UI::Core::CoreWindow::Closed_revoker closed;
@@ -299,17 +299,17 @@ public:
                 closed = core.Closed(winrt::auto_revoke, [](auto const &, auto const &) { g_closed = true; });
             }
             window_->Activate();
-            if (phase0_game_packaged()) {
+            if (xbox_game_packaged()) {
                 run_game(window_.Get(), dispatcher.Get(), m);
                 return S_OK;
             }
         } else {
-            phase0_log("window: none was given to the view");
+            xbox_log("window: none was given to the view");
         }
 
-        phase0_load_probe_dll(&m);
-        phase0_check_modules(&m);
-        phase0_report(&m);
+        xbox_load_probe_dll(&m);
+        xbox_check_modules(&m);
+        xbox_report(&m);
 
         /* Gate 3 needs a device; when there is none the other gates still run. */
         if (window_ && m.has_d3d11 && m.has_dxgi) {
@@ -317,11 +317,11 @@ public:
             m.width = 1280;
             m.height = 720;
             window_size(window_.Get(), &m.width, &m.height);
-            phase0_render_create(window_.Get(), &m);
+            xbox_render_create(window_.Get(), &m);
         } else {
-            phase0_log("present: skipped, d3d11/dxgi not available on this system");
+            xbox_log("present: skipped, d3d11/dxgi not available on this system");
         }
-        phase0_report(&m);
+        xbox_report(&m);
 
         frame_stats warm = measure(window_.Get(), dispatcher.Get(), &m, 30, 1);
         (void)warm;
@@ -330,54 +330,54 @@ public:
         m.fps_vsync = vsync.fps;
         m.ms_p50 = vsync.p50_ms;
         m.ms_p99 = vsync.p99_ms;
-        phase0_log("present: vsync %.2f fps, p50 %.2f ms, p99 %.2f ms", vsync.fps, vsync.p50_ms, vsync.p99_ms);
+        xbox_log("present: vsync %.2f fps, p50 %.2f ms, p99 %.2f ms", vsync.fps, vsync.p50_ms, vsync.p99_ms);
 
         frame_stats free_run = measure(window_.Get(), dispatcher.Get(), &m, 240, 0);
         m.fps_free = free_run.fps;
-        phase0_log("present: unthrottled %.2f fps", free_run.fps);
+        xbox_log("present: unthrottled %.2f fps", free_run.fps);
 
-        m.run_ms = (unsigned int)(phase0_now_us() / 1000);   /* UWP: adjusted below */
-        phase0_report(&m);
+        m.run_ms = (unsigned int)(xbox_now_us() / 1000);   /* UWP: adjusted below */
+        xbox_report(&m);
 
-        phase0_memory_probe(&m, false);
-        phase0_report(&m);
-        phase0_log("== phase0 complete: %s ==", m.dll_called ? "GATE PASS" : "GATE FAIL");
+        xbox_memory_probe(&m, false);
+        xbox_report(&m);
+        xbox_log("== Xbox diagnostics complete: %s ==", m.dll_called ? "GATE PASS" : "GATE FAIL");
 
         /* Phase 1's first question, answered after everything else is published so
          * a fault here cannot cost us the reports above. */
-        phase0_guest_probe(&m);
-        phase0_report(&m);
-        phase0_codegen_probe(&m);
-        phase0_report(&m);
-        phase0_log("== codegen probe complete ==");
+        xbox_guest_probe(&m);
+        xbox_report(&m);
+        xbox_codegen_probe(&m);
+        xbox_report(&m);
+        xbox_log("== codegen probe complete ==");
 
         /* The translated image, last of all: it is the largest thing the package carries, and
          * if the loader refuses it nothing above is affected. */
-        phase0_aot_probe(&m);
-        phase0_report(&m);
-        phase0_log("== aot image probe complete ==");
+        xbox_aot_probe(&m);
+        xbox_report(&m);
+        xbox_log("== aot image probe complete ==");
 
         /* And then the point of all of it: translated code actually running. */
-        phase0_exec_probe(&m);
-        phase0_report(&m);
-        phase0_log("== exec probe complete ==");
+        xbox_exec_probe(&m);
+        xbox_report(&m);
+        xbox_log("== exec probe complete ==");
 
         /* The real guest: its four libraries' memory, the translated image, and the host's
          * side of the calls they make. Largest first, since it is the one that needs room. */
-        phase0_render_frame(g_seconds, &m, "Checking translated game startup...");
-        phase0_render_present(1);
+        xbox_render_frame(g_seconds, &m, "Checking translated game startup...");
+        xbox_render_present(1);
         if (window_) {
-            phase0_angle_run(window_.Get(), &m, [](void *context) -> int {
+            xbox_angle_run(window_.Get(), &m, [](void *context) -> int {
                 pump(static_cast<ICoreDispatcher *>(context));
                 return !g_closed;
             }, dispatcher.Get(), true);
         } else {
-            phase0_guest_image_probe(&m, nullptr, nullptr, nullptr, nullptr, nullptr);
+            xbox_guest_image_probe(&m, nullptr, nullptr, nullptr, nullptr, nullptr);
         }
-        if (!m.gi_loaded) phase0_memory_probe(&m, true);
-        m.probe_ms = (unsigned int)(phase0_now_us() / 1000);
-        phase0_report(&m);
-        phase0_log("== guest image probe complete ==");
+        if (!m.gi_loaded) xbox_memory_probe(&m, true);
+        m.probe_ms = (unsigned int)(xbox_now_us() / 1000);
+        xbox_report(&m);
+        xbox_log("== guest image probe complete ==");
 
         /* Stay up: the screenshot is the human-readable copy of the report. */
         while (!g_closed) {
@@ -393,19 +393,19 @@ public:
                 snprintf(status, sizeof status, "%s", m.boot_attempted ?
                          "Native startup stopped before game initialization" : "Host diagnostics complete");
             }
-            phase0_render_frame(g_seconds, &m, status);
-            if (phase0_render_present(1) < 0) break;
+            xbox_render_frame(g_seconds, &m, status);
+            if (xbox_render_present(1) < 0) break;
             g_seconds += 1.0f / 60.0f;
 
-            phase0_pad pad;
-            if (phase0_pad_poll(&pad)) {
+            xbox_pad pad;
+            if (xbox_pad_poll(&pad)) {
                 m.pad_connected = 1;
                 m.pad_buttons = pad.buttons;
             }
         }
 
-        phase0_log("== phase0 exit ==");
-        phase0_render_destroy();
+        xbox_log("== Xbox host exit ==");
+        xbox_render_destroy();
         return S_OK;
     }
 
@@ -413,14 +413,14 @@ private:
     ComPtr<ICoreWindow> window_;
 };
 
-class Phase0ViewSource
+class XboxViewSource
     : public RuntimeClass<RuntimeClassFlags<WinRtClassicComMix>, IFrameworkViewSource>
 {
 public:
     HRESULT STDMETHODCALLTYPE CreateView(IFrameworkView **view) override
     {
         if (!view) return E_POINTER;
-        ComPtr<Phase0View> made = Make<Phase0View>();
+        ComPtr<XboxView> made = Make<XboxView>();
         if (!made) return E_OUTOFMEMORY;
         *view = made.Detach();
         return S_OK;
@@ -432,7 +432,7 @@ public:
  * pointing at this exe, and this is the factory that registration resolves to.
  * Without it, ActivateApplication fails with "failed to launch" and wWinMain is
  * never reached - which is exactly what the console reported the first time. */
-class Phase0AppFactory
+class XboxAppFactory
     : public RuntimeClass<RuntimeClassFlags<WinRtClassicComMix>,
                           ::IActivationFactory>
 {
@@ -441,7 +441,7 @@ public:
     {
         if (!instance) return E_POINTER;
         *instance = nullptr;
-        ComPtr<IFrameworkViewSource> source = Make<Phase0ViewSource>();
+        ComPtr<IFrameworkViewSource> source = Make<XboxViewSource>();
         if (!source) return E_OUTOFMEMORY;
         return source->QueryInterface(IID_PPV_ARGS(instance));
     }
@@ -455,9 +455,9 @@ DllGetActivationFactory(HSTRING classId, ::IActivationFactory **factory)
     /* Which name the shell asks for is worth knowing; it also documents the
      * manifest's ActivatableClassId. */
     const wchar_t *name = WindowsGetStringRawBuffer(classId, nullptr);
-    phase0_log("DllGetActivationFactory: \"%s\"", phase0_utf8(name ? name : L"<null>"));
+    xbox_log("DllGetActivationFactory: \"%s\"", xbox_utf8(name ? name : L"<null>"));
     if (!name || wcscmp(name, L"PvZ2Reflourished.Phase0.App") != 0) return CLASS_E_CLASSNOTAVAILABLE;
-    ComPtr<Phase0AppFactory> made = Make<Phase0AppFactory>();
+    ComPtr<XboxAppFactory> made = Make<XboxAppFactory>();
     if (!made) return E_OUTOFMEMORY;
     return made->QueryInterface(IID_PPV_ARGS(factory));
 }
@@ -489,11 +489,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     }
     boot_trace("03 CoreApplication bound");
 
-    ComPtr<IFrameworkViewSource> source = Make<Phase0ViewSource>();
+    ComPtr<IFrameworkViewSource> source = Make<XboxViewSource>();
     boot_trace("06 view source made");
     hr = app->Run(source.Get());
     boot_trace("07 Run returned");
-    phase0_log("CoreApplication::Run returned 0x%08lx", (unsigned long)hr);
+    xbox_log("CoreApplication::Run returned 0x%08lx", (unsigned long)hr);
     return (int)hr;
 }
 

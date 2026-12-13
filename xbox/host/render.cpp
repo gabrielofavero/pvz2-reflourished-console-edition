@@ -1,10 +1,5 @@
-/* Rendering for Phase 0: D3D11 to the CoreWindow's swapchain, plus a Direct2D
- * text overlay. The overlay is best-effort on purpose: the authoritative answer
- * is phase0-report.json, so a console that refuses D2D (or the font) still
- * produces a result.
- *
- * SPDX-License-Identifier: MIT
- */
+/* Xbox diagnostics use a D3D11 swapchain and a Direct2D text overlay.
+ * SPDX-License-Identifier: MIT */
 #include "host.h"
 
 #include <d3d11.h>
@@ -44,7 +39,7 @@ bool init_d2d_factories()
     HMODULE dwrite = LoadLibraryExW(L"DWrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dwrite) dwrite = LoadLibraryW(L"DWrite.dll");
     if (!d2d || !dwrite) {
-        phase0_log("d2d: module open failed (d2d=%lu dwrite=%lu)",
+        xbox_log("d2d: module open failed (d2d=%lu dwrite=%lu)",
                    d2d ? 0UL : GetLastError(), dwrite ? 0UL : GetLastError());
     }
     typedef HRESULT(WINAPI * d2d_create_fn)(D2D1_FACTORY_TYPE, REFIID, const D2D1_FACTORY_OPTIONS *, void **);
@@ -53,7 +48,7 @@ bool init_d2d_factories()
     d2d_create_fn create2d = d2d ? (d2d_create_fn)(void *)GetProcAddress(d2d, "D2D1CreateFactory") : nullptr;
     dwrite_create_fn create_dw = dwrite ? (dwrite_create_fn)(void *)GetProcAddress(dwrite, "DWriteCreateFactory") : nullptr;
     if (!create2d || !create_dw) {
-        phase0_log("d2d: d2d1.dll or DWrite.dll not available");
+        xbox_log("d2d: d2d1.dll or DWrite.dll not available");
         return false;
     }
     if (FAILED(create2d(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr,
@@ -122,7 +117,7 @@ std::wstring widen(const char *utf8)
 
 } /* namespace */
 
-int phase0_render_create(void *core_window, phase0_metrics *m)
+int xbox_render_create(void *core_window, xbox_metrics *m)
 {
     D3D_FEATURE_LEVEL levels[] = {
         D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1,
@@ -135,12 +130,12 @@ int phase0_render_create(void *core_window, phase0_metrics *m)
         levels, _countof(levels), D3D11_SDK_VERSION,
         g_device.GetAddressOf(), &chosen, g_context.GetAddressOf());
     if (FAILED(hr)) {
-        phase0_log("d3d11: D3D11CreateDevice failed hr=0x%08lx", (unsigned long)hr);
+        xbox_log("d3d11: D3D11CreateDevice failed hr=0x%08lx", (unsigned long)hr);
         return 0;
     }
     m->device_ok = 1;
     m->feature_level = (int)chosen;
-    phase0_log("d3d11: device created, feature level 0x%x", (unsigned)chosen);
+    xbox_log("d3d11: device created, feature level 0x%x", (unsigned)chosen);
 
     ComPtr<IDXGIDevice> dxgi_device;
     ComPtr<IDXGIAdapter> adapter;
@@ -148,7 +143,7 @@ int phase0_render_create(void *core_window, phase0_metrics *m)
     if (FAILED(g_device.As(&dxgi_device)) ||
         FAILED(dxgi_device->GetAdapter(adapter.GetAddressOf())) ||
         FAILED(adapter->GetParent(IID_PPV_ARGS(&factory)))) {
-        phase0_log("dxgi: cannot reach IDXGIFactory2");
+        xbox_log("dxgi: cannot reach IDXGIFactory2");
         return 1;   /* device answers questions 2-4 even without a swapchain */
     }
 
@@ -156,7 +151,7 @@ int phase0_render_create(void *core_window, phase0_metrics *m)
     if (SUCCEEDED(adapter.As(&adapter2))) {
         DXGI_ADAPTER_DESC2 desc = {};
         if (SUCCEEDED(adapter2->GetDesc2(&desc)))
-            phase0_log("dxgi: adapter \"%ls\" vendor=0x%04x device=0x%04x",
+            xbox_log("dxgi: adapter \"%ls\" vendor=0x%04x device=0x%04x",
                        desc.Description, desc.VendorId, desc.DeviceId);
     }
 
@@ -175,31 +170,31 @@ int phase0_render_create(void *core_window, phase0_metrics *m)
         g_device.Get(), reinterpret_cast<IUnknown *>(core_window), &desc, nullptr,
         g_swapchain.GetAddressOf());
     if (FAILED(hr)) {
-        phase0_log("dxgi: CreateSwapChainForCoreWindow failed hr=0x%08lx", (unsigned long)hr);
+        xbox_log("dxgi: CreateSwapChainForCoreWindow failed hr=0x%08lx", (unsigned long)hr);
         return 1;
     }
     m->swapchain_ok = 1;
 
     if (!make_rtv()) {
-        phase0_log("dxgi: no render target view");
+        xbox_log("dxgi: no render target view");
         return 1;
     }
     m->width = g_width;
     m->height = g_height;
-    phase0_log("dxgi: swapchain %dx%d, 2 buffers, FLIP_SEQUENTIAL", g_width, g_height);
+    xbox_log("dxgi: swapchain %dx%d, 2 buffers, FLIP_SEQUENTIAL", g_width, g_height);
 
     if (init_d2d_factories()) {
         make_d2d_target();
         m->d2d_ok = g_d2d_target ? 1 : 0;
-        phase0_log("d2d: overlay %s", m->d2d_ok ? "ready" : "unavailable");
+        xbox_log("d2d: overlay %s", m->d2d_ok ? "ready" : "unavailable");
     } else {
-        phase0_log("d2d: overlay unavailable");
+        xbox_log("d2d: overlay unavailable");
     }
     return 1;
 }
 
 /* The full-trust path: same device, a swapchain for a plain Win32 window. */
-int phase0_render_create_hwnd(void *hwnd, phase0_metrics *m)
+int xbox_render_create_hwnd(void *hwnd, xbox_metrics *m)
 {
     D3D_FEATURE_LEVEL levels[] = {
         D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1,
@@ -212,12 +207,12 @@ int phase0_render_create_hwnd(void *hwnd, phase0_metrics *m)
         levels, _countof(levels), D3D11_SDK_VERSION,
         g_device.GetAddressOf(), &chosen, g_context.GetAddressOf());
     if (FAILED(hr)) {
-        phase0_log("d3d11(hwnd): D3D11CreateDevice failed hr=0x%08lx", (unsigned long)hr);
+        xbox_log("d3d11(hwnd): D3D11CreateDevice failed hr=0x%08lx", (unsigned long)hr);
         return 0;
     }
     m->device_ok = 1;
     m->feature_level = (int)chosen;
-    phase0_log("d3d11(hwnd): device created, feature level 0x%x", (unsigned)chosen);
+    xbox_log("d3d11(hwnd): device created, feature level 0x%x", (unsigned)chosen);
 
     ComPtr<IDXGIDevice> dxgi_device;
     ComPtr<IDXGIAdapter> adapter;
@@ -225,7 +220,7 @@ int phase0_render_create_hwnd(void *hwnd, phase0_metrics *m)
     if (FAILED(g_device.As(&dxgi_device)) ||
         FAILED(dxgi_device->GetAdapter(adapter.GetAddressOf())) ||
         FAILED(adapter->GetParent(IID_PPV_ARGS(&factory)))) {
-        phase0_log("dxgi(hwnd): cannot reach IDXGIFactory2");
+        xbox_log("dxgi(hwnd): cannot reach IDXGIFactory2");
         return 1;
     }
 
@@ -243,34 +238,34 @@ int phase0_render_create_hwnd(void *hwnd, phase0_metrics *m)
     hr = factory->CreateSwapChainForHwnd(g_device.Get(), (HWND)hwnd, &desc, nullptr, nullptr,
                                         g_swapchain.GetAddressOf());
     if (FAILED(hr)) {
-        phase0_log("dxgi(hwnd): CreateSwapChainForHwnd failed hr=0x%08lx", (unsigned long)hr);
+        xbox_log("dxgi(hwnd): CreateSwapChainForHwnd failed hr=0x%08lx", (unsigned long)hr);
         return 1;
     }
     m->swapchain_ok = 1;
     if (!make_rtv()) {
-        phase0_log("dxgi(hwnd): no render target view");
+        xbox_log("dxgi(hwnd): no render target view");
         return 1;
     }
     m->width = g_width;
     m->height = g_height;
-    phase0_log("dxgi(hwnd): swapchain %dx%d", g_width, g_height);
+    xbox_log("dxgi(hwnd): swapchain %dx%d", g_width, g_height);
 
     if (init_d2d_factories()) {
         make_d2d_target();
         m->d2d_ok = g_d2d_target ? 1 : 0;
-        phase0_log("d2d: overlay %s", m->d2d_ok ? "ready" : "unavailable");
+        xbox_log("d2d: overlay %s", m->d2d_ok ? "ready" : "unavailable");
     }
     return 1;
 }
 
-void phase0_render_resize(int w, int h, phase0_metrics *m)
+void xbox_render_resize(int w, int h, xbox_metrics *m)
 {
     if (!g_swapchain || (w == g_width && h == g_height)) return;
     g_rtv.Reset();
     g_d2d_target.Reset();
     HRESULT hr = g_swapchain->ResizeBuffers(0, (UINT)w, (UINT)h, DXGI_FORMAT_UNKNOWN, 0);
     if (FAILED(hr)) {
-        phase0_log("dxgi: ResizeBuffers(%d,%d) failed hr=0x%08lx", w, h, (unsigned long)hr);
+        xbox_log("dxgi: ResizeBuffers(%d,%d) failed hr=0x%08lx", w, h, (unsigned long)hr);
     }
     if (make_rtv()) {
         m->width = g_width;
@@ -280,7 +275,7 @@ void phase0_render_resize(int w, int h, phase0_metrics *m)
     m->d2d_ok = g_d2d_target ? 1 : 0;
 }
 
-void phase0_render_frame(float seconds, const phase0_metrics *m, const char *footer)
+void xbox_render_frame(float seconds, const xbox_metrics *m, const char *footer)
 {
     if (g_context && g_rtv) {
         /* A colour that moves, so a screenshot proves frames are new. */
@@ -339,23 +334,23 @@ void phase0_render_frame(float seconds, const phase0_metrics *m, const char *foo
 
     HRESULT hr = g_d2d_target->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) {
-        phase0_log("d2d: device lost, recreating the target");
+        xbox_log("d2d: device lost, recreating the target");
         make_d2d_target();
     }
 }
 
-int phase0_render_present(int vsync)
+int xbox_render_present(int vsync)
 {
     if (!g_swapchain) return 0;
     HRESULT hr = g_swapchain->Present(vsync ? 1 : 0, 0);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
-        phase0_log("dxgi: device removed (0x%08lx)", (unsigned long)hr);
+        xbox_log("dxgi: device removed (0x%08lx)", (unsigned long)hr);
         return -1;
     }
     return SUCCEEDED(hr) ? 1 : 0;
 }
 
-void phase0_render_destroy(void)
+void xbox_render_destroy(void)
 {
     g_d2d_target.Reset();
     g_text.Reset();

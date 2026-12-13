@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Phase 0 package manifest. It mirrors the known-good Xbox Dev Mode layout used
+<!-- Xbox package manifest. It mirrors the known-good Xbox Dev Mode layout used
      by rb-blitz-xenon-recomp/installer/xbox/AppxManifest.xml, which is proven on
      a retail Series X:
        * TargetDeviceFamily must be Windows.Xbox. A Windows.Universal package

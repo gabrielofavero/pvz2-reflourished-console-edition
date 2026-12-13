@@ -50,7 +50,7 @@ attempted: no game code, no translation, no controller logic.
 
 | # | Question | Passes when | Why it decides the plan |
 |---|---|---|---|
-| 1 | Can code shipped inside the MSIX load and run? | `phase0_probe.dll` loads through `LoadPackagedLibrary`, `phase0_probe_value()` returns `20260101`, `phase0_probe_mix(1000, 7)` returns `31007`, and the string export is readable | Phase 1 ships the translated guest as a packaged DLL; if this fails, the whole approach fails |
+| 1 | Can code shipped inside the MSIX load and run? | `xbox_probe.dll` loads through `LoadPackagedLibrary`, `xbox_probe_value()` returns `20260101`, `xbox_probe_mix(1000, 7)` returns `31007`, and the string export is readable | Phase 1 ships the translated guest as a packaged DLL; if this fails, the whole approach fails |
 | 2 | What is the real memory budget? | `limit_mb` and `ceiling_mb` are both recorded | 1 GB (app) vs 5 GB (game) decides whether the OBB goes in the package and whether the guest heap fits |
 | 3 | Can frames be presented? | `device: 1`, `swapchain: 1`, `fps_vsync` ≈ the display rate, `fps_free` ≥ it | the driver needs a GL thread that presents; ANGLE sits on this same swapchain |
 | 4 | Does the pad work? | `pad: 1` and `buttons` change as you press | Phase 3 is built on `Windows.Gaming.Input` |
