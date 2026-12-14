@@ -26,6 +26,12 @@
 .PARAMETER Force
     Re-download and re-extract MSYS2 even if it is present.
 
+.PARAMETER ToolOnly
+    Builds snxtl from this checkout using the already installed toolchain and prefix.
+
+.PARAMETER ToolOutDir
+    Directory for the snxtl build. Defaults to <WorkRoot>\snxtl-build.
+
 .EXAMPLE
     .\scripts\build-translator.ps1 -Msys2Root D:\msys64 -WorkRoot D:\snx
 #>
@@ -34,7 +40,9 @@ param(
     [string]$Msys2Root = (Join-Path $env:SystemDrive 'msys64'),
     [string]$WorkRoot  = (Join-Path $env:SystemDrive 'snx'),
     [switch]$SkipPackages,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$ToolOnly,
+    [string]$ToolOutDir = (Join-Path $WorkRoot 'snxtl-build')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,6 +66,26 @@ function Invoke-Msys([string]$script, [switch]$ClangOnPath) {
 
 # MSYS2's tools take a Windows path with forward slashes; this avoids the /c/... rewriting.
 function ConvertTo-MsysPath([string]$path) { $path -replace '\\', '/' }
+
+function Build-Snxtl {
+    Step 'snxtl'
+    $toolsUnix = ConvertTo-MsysPath (Join-Path $repo 'tools\snxtl')
+    $buildUnix = ConvertTo-MsysPath $ToolOutDir
+    $scarletUnix = ConvertTo-MsysPath $scarlet
+    $prefixUnix = ConvertTo-MsysPath $prefix
+    # The installed headers reach into the ScarletNX source tree.
+    Invoke-Msys "cmake -S '$toolsUnix' -B '$buildUnix' -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=$prefixUnix -DCMAKE_C_FLAGS=-I$scarletUnix/src && cmake --build '$buildUnix'" -ClangOnPath
+    $exe = Join-Path $ToolOutDir 'snxtl.exe'
+    Say "ready: $exe"
+    Say "run it with: `$env:PATH = '$(Join-Path $Msys2Root 'clang64\bin');' + `$env:PATH; & '$exe' <library.so> [cache-dir]"
+}
+
+$scarlet = Join-Path $WorkRoot 'ScarletNX'
+$prefix = Join-Path $WorkRoot 'prefix'
+if ($ToolOnly) {
+    Build-Snxtl
+    return
+}
 
 # ---------------------------------------------------------------- MSYS2
 
@@ -106,8 +134,6 @@ Invoke-Msys 'pacman -S --noconfirm --needed git > /dev/null 2>&1; true'
 # ---------------------------------------------------------------- ScarletNX
 
 Step 'ScarletNX recompiler'
-$scarlet = Join-Path $WorkRoot 'ScarletNX'
-$prefix = Join-Path $WorkRoot 'prefix'
 New-Item -ItemType Directory -Path $WorkRoot -Force | Out-Null
 Invoke-Msys "bash $(ConvertTo-MsysPath (Join-Path $stage 'build-scarletnx.sh')) $(ConvertTo-MsysPath $scarlet)" -ClangOnPath
 
@@ -116,15 +142,4 @@ Invoke-Msys "cmake --install $(ConvertTo-MsysPath $scarlet)/build/lib --prefix $
 
 # ---------------------------------------------------------------- snxtl
 
-Step 'snxtl'
-$toolsUnix = ConvertTo-MsysPath (Join-Path $repo 'tools\snxtl')
-$buildUnix = ConvertTo-MsysPath (Join-Path $WorkRoot 'snxtl-build')
-$scarletUnix = ConvertTo-MsysPath $scarlet
-$prefixUnix = ConvertTo-MsysPath $prefix
-# The installed headers of snx_recompiler.h are incomplete (cpu.h reaches into the source
-# tree), so the source folder goes on the include path as well.
-Invoke-Msys "cmake -S '$toolsUnix' -B '$buildUnix' -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=$prefixUnix -DCMAKE_C_FLAGS=-I$scarletUnix/src && cmake --build '$buildUnix'" -ClangOnPath
-
-$exe = Join-Path $WorkRoot 'snxtl-build\snxtl.exe'
-Say "ready: $exe"
-Say "run it with: `$env:PATH = '$(Join-Path $Msys2Root 'clang64\bin');' + `$env:PATH; & '$exe' <library.so> [cache-dir]"
+Build-Snxtl

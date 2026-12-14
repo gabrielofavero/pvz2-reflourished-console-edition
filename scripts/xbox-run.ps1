@@ -7,13 +7,15 @@ param(
     [string]$Package = "",
     [string]$Praid = "App",
     [string]$Pfn = "PvZ2Reflourished.Phase0_1c7sm03v380bp",
+    [version]$ExpectedVersion,
+    [switch]$InstalledVersion,
     [switch]$Deploy,
     [switch]$Launch,
     [switch]$Report
 )
 
 $ErrorActionPreference = "Stop"
-if (-not ($Deploy -or $Launch -or $Report)) { $Deploy = $true; $Launch = $true; $Report = $true }
+if (-not ($InstalledVersion -or $ExpectedVersion -or $Deploy -or $Launch -or $Report)) { $Deploy = $true; $Launch = $true; $Report = $true }
 
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $api = "https://${ConsoleIp}:${Port}/api"
@@ -23,13 +25,17 @@ function Encode-Id([string]$id) {
     [uri]::EscapeDataString([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($id)))
 }
 
-function Get-InstalledApp {
+function Get-InstalledApp([version]$Version) {
     $body = curl.exe -kfSs --connect-timeout 5 --max-time 15 "$api/app/packagemanager/packages"
     if ($LASTEXITCODE -ne 0) { throw "could not list Device Portal packages" }
     ($body | ConvertFrom-Json).InstalledPackages |
-        Where-Object PackageRelativeId -eq $appId |
-        Sort-Object { [version]"$($_.Version.Major).$($_.Version.Minor).$($_.Version.Build).$($_.Version.Revision)" } -Descending |
+        Where-Object { $_.PackageRelativeId -eq $appId -and (-not $Version -or (Get-AppVersion $_) -eq $Version) } |
+        Sort-Object { Get-AppVersion $_ } -Descending |
         Select-Object -First 1
+}
+
+function Get-AppVersion($app) {
+    [version]"$($app.Version.Major).$($app.Version.Minor).$($app.Version.Build).$($app.Version.Revision)"
 }
 
 function Get-CsrfToken {
@@ -51,6 +57,12 @@ function Read-TcpReport {
     } finally {
         $client.Dispose()
     }
+}
+
+if ($InstalledVersion) {
+    $installed = Get-InstalledApp
+    if ($installed) { Get-AppVersion $installed }
+    return
 }
 
 if ($Deploy -or $Launch) { $token = Get-CsrfToken }
@@ -83,9 +95,16 @@ if ($Deploy) {
     Write-Host $state
 }
 
-if ($Launch) {
-    $installed = Get-InstalledApp
+if ($Launch -or $ExpectedVersion) {
+    $installed = Get-InstalledApp $ExpectedVersion
+    if ($ExpectedVersion) {
+        if (-not $installed) { throw "Xbox version $ExpectedVersion is not installed for $appId" }
+        Write-Host "Verified installed Xbox version $ExpectedVersion"
+    }
     if (-not $installed) { throw "$appId is not installed on the console" }
+}
+
+if ($Launch) {
     Write-Host "== launch $($installed.PackageFullName) =="
     $app = Encode-Id $installed.PackageRelativeId
     $full = Encode-Id $installed.PackageFullName

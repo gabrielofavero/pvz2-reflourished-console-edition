@@ -50,7 +50,8 @@ param(
     [string]$OutDir = '',
     [string]$Hints = '',
     [string]$Hooks = '',
-    [string]$Python = 'python'
+    [string]$Python = 'python',
+    [string]$Snxtl = (Join-Path $WorkRoot 'snxtl-build\snxtl.exe')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -62,7 +63,6 @@ $Layout = (Resolve-Path $Layout).Path
 
 function Say($m) { Write-Host "[guest] $m" -ForegroundColor Cyan }
 
-$snxtl = Join-Path $WorkRoot 'snxtl-build\snxtl.exe'
 if (-not (Test-Path $snxtl)) { throw "no snxtl at $snxtl - run scripts\build-translator.ps1 first" }
 if (-not (Get-Command $Python -ErrorAction SilentlyContinue)) { throw "no Python ($Python)" }
 

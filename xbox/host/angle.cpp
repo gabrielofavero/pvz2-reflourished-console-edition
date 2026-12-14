@@ -7,6 +7,71 @@
 
 namespace {
 
+void launch_system_uri(const winrt::Windows::Foundation::Uri &uri)
+{
+    using winrt::Windows::System::Launcher;
+    try {
+        const auto window = CoreWindow::GetForCurrentThread();
+        if (!window || !window.Visible()) return;
+        Launcher::LaunchUriAsync(uri).Completed([](const auto &operation, auto status) {
+            try {
+                if (status != winrt::Windows::Foundation::AsyncStatus::Canceled && !operation.GetResults())
+                    xbox_log("game web link: browser request declined");
+            } catch (const winrt::hresult_error &error) {
+                xbox_log("game web link result: 0x%08x", static_cast<unsigned>(error.code().value));
+            }
+        });
+    } catch (const winrt::hresult_error &error) {
+        xbox_log("game web link: 0x%08x", static_cast<unsigned>(error.code().value));
+    }
+}
+
+void launch_game_web_link(const winrt::Windows::Foundation::Uri &uri)
+{
+    using winrt::Windows::Foundation::Uri;
+    using namespace winrt::Windows::System;
+    try {
+        const auto window = CoreWindow::GetForCurrentThread();
+        if (!window || !window.Visible()) return;
+        const auto dispatcher = window.Dispatcher();
+        const Uri edge(L"microsoft-edge:" + std::wstring(uri.AbsoluteUri()));
+        Launcher::QueryUriSupportAsync(edge, LaunchQuerySupportType::Uri).Completed(
+            [dispatcher, uri, edge](const auto &query, auto status) {
+                Uri target = uri;
+                try {
+                    if (status == winrt::Windows::Foundation::AsyncStatus::Completed &&
+                        query.GetResults() == LaunchQuerySupportStatus::Available) target = edge;
+                    dispatcher.RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Normal,
+                        [target] { launch_system_uri(target); });
+                } catch (const winrt::hresult_error &error) {
+                    xbox_log("game web link dispatch: 0x%08x", static_cast<unsigned>(error.code().value));
+                }
+            });
+    } catch (const winrt::hresult_error &) {
+        launch_system_uri(uri);
+    }
+}
+
+int game_web_link(void *context, const char *url, int launch)
+{
+    auto &state = *static_cast<GameSurface *>(context);
+    if (!url || !*url || strnlen_s(url, 4096) == 4096) return 0;
+    try {
+        const winrt::Windows::Foundation::Uri uri(winrt::to_hstring(url));
+        const auto scheme = uri.SchemeName();
+        if ((scheme != L"http" && scheme != L"https") || uri.Host().empty() ||
+            !uri.UserName().empty() || !uri.Password().empty()) return 0;
+        if (!launch) return 1;
+        if (!state.core_window) return 0;
+        state.core_window.Dispatcher().RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Normal,
+            [uri] { launch_game_web_link(uri); });
+        return 1;
+    } catch (const winrt::hresult_error &error) {
+        if (launch) xbox_log("game web link request: 0x%08x", static_cast<unsigned>(error.code().value));
+        return 0;
+    }
+}
+
 void publish_step(void *context, const char *step, unsigned long long obb_bytes_read)
 {
     auto &state = *static_cast<GameSurface *>(context);
@@ -16,12 +81,25 @@ void publish_step(void *context, const char *step, unsigned long long obb_bytes_
     xbox_report(state.metrics);
 }
 
+void capture_menu_frame(void *context, const game_menu_view *view, uint64_t selected, int controller_active)
+{
+    auto &state = *static_cast<GameSurface *>(context);
+    state.menu_view = *view;
+    state.menu_selected = selected;
+    if (controller_active) state.mouse_in_window = false;
+}
+
 int present_game_frame(void *context, unsigned frames_drawn)
 {
     auto &state = *static_cast<GameSurface *>(context);
     auto &m = *state.metrics;
     m.boot_frames_drawn = frames_drawn;
-    state.overlay.draw(state.egl.width, state.egl.height, state.controller);
+    if (accepts_pointer_input(state)) {
+        state.overlay.draw(state.menu_view, state.menu_selected, state.system_cursor_hidden && state.mouse_in_window,
+                           pointer_pixel(state.mouse_position.X, state.egl.width),
+                           pointer_pixel(state.mouse_position.Y, state.egl.height),
+                           state.egl.width, state.egl.height);
+    }
     if (!state.egl.swap(state.egl.display, state.egl.surface)) {
         m.angle_egl_error = state.egl.get_error();
         m.angle_step = "present game frame";
@@ -75,7 +153,7 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
     /* Only one DXGI flip-model swapchain can own the CoreWindow. */
     if (diagnostics) xbox_render_destroy();
     GameSurface state = {{}, m, pump_window, window_context,
-                         static_cast<ABI::Windows::UI::Core::ICoreWindow *>(window), game_overlay::Overlay(gles)};
+                         static_cast<ABI::Windows::UI::Core::ICoreWindow *>(window)};
     using namespace winrt::Windows::UI::Core;
     CoreWindow core_window{nullptr};
     CoreWindow::Activated_revoker activation;
@@ -116,12 +194,17 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
         else
             xbox_log("startup artwork: could not present");
     }
-    load_controller_settings(state.controller.settings);
+    if (ready && (!state.overlay.open(gles) || !state.overlay.cursor_ready()))
+        xbox_log("game mouse cursor: using the system pointer");
     try {
         if (core_window) {
             activation = core_window.Activated(winrt::auto_revoke,
                 [&state](auto const &, auto const &args) {
                     state.window_active = args.WindowActivationState() != CoreWindowActivationState::Deactivated;
+                    if (!state.window_active) {
+                        state.input_reset = true;
+                        set_system_cursor_hidden(state, false);
+                    }
                 });
             bind_external_input(state, core_window);
         }
@@ -133,12 +216,13 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
     xbox_report(m);
 
     if (ready && m->angle_width > 8 && m->angle_height > 8 && pump_window(window_context))
-        xbox_guest_image_probe(m, gles, &state, present_game_frame, publish_step, poll_game_input);
+        xbox_guest_image_probe(m, gles, &state, present_game_frame, publish_step,
+                               poll_game_input, game_web_link, capture_menu_frame);
     else if (diagnostics)
         xbox_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr, nullptr);
 
     xbox_report(m);
-    if (state.vibration.low || state.vibration.high) xbox_pad_vibrate_at(state.vibration_device, 0, 0);
+    set_system_cursor_hidden(state, false);
     angle_surface_close(&state.egl);
     FreeLibrary(gles);
     FreeLibrary(egl);

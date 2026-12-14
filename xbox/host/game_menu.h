@@ -1,0 +1,175 @@
+/* Shared main-menu controller state. SPDX-License-Identifier: MIT */
+#ifndef PVZ2_GAME_MENU_H
+#define PVZ2_GAME_MENU_H
+
+#include <stdint.h>
+
+enum {
+    GAME_MENU_A, GAME_MENU_B, GAME_MENU_X, GAME_MENU_Y,
+    GAME_MENU_LB, GAME_MENU_RB, GAME_MENU_VIEW, GAME_MENU_MENU, GAME_MENU_BUTTONS,
+    GAME_MENU_UP = 1u << GAME_MENU_BUTTONS, GAME_MENU_DOWN = GAME_MENU_UP << 1,
+    GAME_MENU_LEFT = GAME_MENU_DOWN << 1, GAME_MENU_RIGHT = GAME_MENU_LEFT << 1,
+    GAME_MENU_TARGETS = 8, GAME_MENU_ROWS = 128, GAME_MENU_FOREGROUND = 2,
+};
+enum { GAME_MENU_OVERLAP, GAME_MENU_CENTER, GAME_MENU_TAB_LEFT, GAME_MENU_TAB_RIGHT };
+enum {
+    GAME_MENU_LIST_NONE, GAME_MENU_LIST_SETTINGS, GAME_MENU_LIST_PROFILES,
+    GAME_MENU_LIST_QUEST_FIRST, GAME_MENU_QUEST_TABS = 16,
+    GAME_MENU_LISTS = GAME_MENU_LIST_QUEST_FIRST + GAME_MENU_QUEST_TABS,
+};
+
+typedef struct { float x, y, w, h; } game_menu_rect;
+
+typedef struct {
+    uint64_t widget;
+    uint64_t listener, action_pc;
+    game_menu_rect bounds, anchor_bounds, hit_bounds;
+    unsigned button, anchor, action_id;
+    int enabled;
+} game_menu_target;
+
+typedef struct {
+    uint64_t id;
+    game_menu_rect bounds, foreground;
+    game_menu_target action;
+    uint64_t slider;
+} game_menu_row;
+
+typedef struct {
+    uint64_t owner, input_owner, manager, scroll_widget, preferred_row;
+    unsigned selection_group;
+    /* Native UI coordinates mapped to top-left surface coordinates. */
+    game_menu_rect surface;
+    float scale;
+    game_menu_target targets[GAME_MENU_TARGETS];
+    game_menu_row rows[GAME_MENU_ROWS];
+    unsigned target_count, row_count;
+    game_menu_rect viewport, foreground[GAME_MENU_FOREGROUND];
+    float scroll, scroll_min, scroll_max;
+    int modal, settings, settings_subpage, free_scroll;
+} game_menu_view;
+
+typedef struct {
+    uint64_t widget, selected;
+    float scroll;
+} game_menu_selection;
+
+typedef struct {
+    uint64_t device;
+    unsigned buttons;
+    float y;
+    double time;
+    int enabled;
+    float x;
+} game_menu_pad;
+
+typedef struct {
+    uint64_t owner, device;
+    unsigned held;
+    int direction, stick_armed;
+    double repeat_at, last_poll;
+    int horizontal, horizontal_armed;
+    double horizontal_repeat_at;
+} game_menu_edges;
+
+typedef struct {
+    unsigned pressed;
+    int step;
+    float scroll;
+    int adjust;
+} game_menu_intent;
+
+typedef void (*game_menu_present)(void *, const game_menu_view *, uint64_t selected, int controller_active);
+
+static inline game_menu_rect game_menu_clip(game_menu_rect a, game_menu_rect b)
+{
+    const float left = a.x > b.x ? a.x : b.x;
+    const float top = a.y > b.y ? a.y : b.y;
+    const float right = a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w;
+    const float bottom = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
+    const game_menu_rect clipped = {left, top, right > left ? right - left : 0,
+                                   bottom > top ? bottom - top : 0};
+    return clipped;
+}
+
+static inline int game_menu_contains(game_menu_rect outer, game_menu_rect inner)
+{
+    return inner.w > 0 && inner.h > 0 && inner.x >= outer.x && inner.y >= outer.y &&
+           inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
+}
+
+static inline int game_menu_repeat(int direction, int reset, double now, int *previous, double *repeat_at)
+{
+    int step = 0;
+    if (reset || !direction) {
+        *repeat_at = 0;
+    } else if (direction != *previous || (*repeat_at && now >= *repeat_at)) {
+        step = direction;
+        *repeat_at = now + (direction != *previous ? 0.36 : 0.11);
+    }
+    *previous = direction;
+    return step;
+}
+
+static inline game_menu_intent game_menu_read_pad(game_menu_edges *edges, const game_menu_pad *pad,
+                                                  uint64_t owner)
+{
+    const float deadzone = 0.30f;
+    const float axis = pad->y > deadzone ? (pad->y - deadzone) / (1 - deadzone) :
+                       pad->y < -deadzone ? (pad->y + deadzone) / (1 - deadzone) : 0;
+    const int up = (pad->buttons & GAME_MENU_UP) != 0;
+    const int down = (pad->buttons & GAME_MENU_DOWN) != 0;
+    const int reset = !owner || !pad->enabled || !pad->device ||
+                      owner != edges->owner || pad->device != edges->device;
+    if (reset) edges->stick_armed = edges->horizontal_armed = 0;
+    if (!axis) edges->stick_armed = 1;
+    if (pad->x > -deadzone && pad->x < deadzone) edges->horizontal_armed = 1;
+    const int stick_direction = !edges->stick_armed ? 0 : axis >= 0.22f ? -1 : axis <= -0.22f ? 1 : 0;
+    const int direction = up || down ? down - up : stick_direction;
+    game_menu_intent intent = {0};
+    const int left = (pad->buttons & GAME_MENU_LEFT) != 0, right = (pad->buttons & GAME_MENU_RIGHT) != 0;
+    const int horizontal_stick = !edges->horizontal_armed ? 0 : pad->x > 0.45f ? 1 : pad->x < -0.45f ? -1 : 0;
+    const int horizontal = left || right ? right - left : horizontal_stick;
+    /* A direction held through the transition must return to neutral before repeating. */
+    intent.step = game_menu_repeat(direction, reset, pad->time, &edges->direction, &edges->repeat_at);
+    intent.adjust = game_menu_repeat(horizontal, reset, pad->time, &edges->horizontal, &edges->horizontal_repeat_at);
+    if (!reset) {
+        intent.pressed = (pad->buttons & ~edges->held) & ((1u << GAME_MENU_BUTTONS) - 1);
+        const double dt = pad->time - edges->last_poll;
+        if (dt > 0 && edges->stick_armed)
+            intent.scroll = -(float)(dt < 0.05 ? dt : 0.05) * axis;
+    }
+    edges->owner = owner;
+    edges->device = pad->device;
+    edges->held = pad->buttons;
+    edges->last_poll = pad->time;
+    return intent;
+}
+
+static inline unsigned game_menu_row_index(const game_menu_view *view, uint64_t selected)
+{
+    if (selected)
+        for (unsigned i = 0; i < view->row_count; ++i)
+            if (view->rows[i].id == selected) return i;
+    return view->row_count;
+}
+
+static inline uint64_t game_menu_step(const game_menu_view *view, uint64_t selected, int direction)
+{
+    const unsigned current = game_menu_row_index(view, selected);
+    if (!direction && current < view->row_count) return selected;
+    int index = current < view->row_count ? (int)current + direction : 0;
+    const int stride = current < view->row_count && direction < 0 ? -1 : 1;
+    for (; index >= 0 && index < (int)view->row_count; index += stride)
+        if (view->rows[index].id) return view->rows[index].id;
+    return current < view->row_count ? selected : 0;
+}
+
+static inline float game_menu_reveal(const game_menu_view *view, game_menu_rect bounds)
+{
+    const float bottom = bounds.y + bounds.h - view->viewport.y - view->viewport.h;
+    const float top = bounds.y - view->viewport.y;
+    return top < 0 ? top : bottom > 0 && bounds.h <= view->viewport.h ? bottom : 0;
+}
+
+#endif

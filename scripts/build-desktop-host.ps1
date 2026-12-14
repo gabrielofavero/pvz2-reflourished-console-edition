@@ -99,10 +99,22 @@ Say "built $exe"
 # move the pinned clang/LLVM the translation was made with.
 Step 'ANGLE'
 $angleDir = Join-Path $WorkRoot 'angle'
-New-Item -ItemType Directory -Path $angleDir -Force | Out-Null
-if (-not (Test-Path (Join-Path $angleDir 'libGLESv2.dll'))) {
-    $pkg = 'mingw-w64-clang-x86_64-angleproject'
-    Invoke-Msys "pacman -Sw --noconfirm $pkg > /dev/null 2>&1; f=$(ls /var/cache/pacman/pkg/$pkg-*.pkg.tar.zst | tail -1); tar -xf `"$f`" -C '$(Win2Msys $angleDir)' --strip-components=2 clang64/bin/libEGL.dll clang64/bin/libGLESv2.dll"
+$angleDlls = 'libEGL.dll', 'libGLESv2.dll'
+$missingAngle = $angleDlls | Where-Object { -not (Test-Path -LiteralPath (Join-Path $folder $_) -PathType Leaf) }
+if ($missingAngle) {
+    New-Item -ItemType Directory -Path $angleDir -Force | Out-Null
+    $missingCachedAngle = $angleDlls | Where-Object { -not (Test-Path -LiteralPath (Join-Path $angleDir $_) -PathType Leaf) }
+    if ($missingCachedAngle) {
+        $downloadAngle = @'
+set -e
+pkg=mingw-w64-clang-x86_64-angleproject
+pacman -Sw --noconfirm "$pkg"
+archive=$(ls -t /var/cache/pacman/pkg/"$pkg"-*.pkg.tar.zst | head -1)
+tar -xf "$archive" -C '{0}' --strip-components=2 clang64/bin/libEGL.dll clang64/bin/libGLESv2.dll
+'@
+        Invoke-Msys (($downloadAngle -replace "`r`n", "`n") -f (Win2Msys $angleDir))
+    }
+    foreach ($dll in $angleDlls) { Copy-Item -LiteralPath (Join-Path $angleDir $dll) -Destination $folder -Force }
 }
 
 # The program's own non-system imports: LLVM and what it drags in, all from clang64.
@@ -112,7 +124,9 @@ foreach ($d in $dlls) {
     if (Test-Path $src) { Copy-Item $src $folder -Force }
     else { Write-Warning "missing $src" }
 }
-Copy-Item (Join-Path $angleDir 'libEGL.dll'), (Join-Path $angleDir 'libGLESv2.dll') $folder -Force
+# Newer CLANG64 LLVM builds import zlib-ng's libz-1.dll. ANGLE and libxml2 still use zlib1.dll.
+$zlibNg = Join-Path $Msys2Root 'clang64\bin\libz-1.dll'
+if (Test-Path -LiteralPath $zlibNg -PathType Leaf) { Copy-Item -LiteralPath $zlibNg -Destination $folder -Force }
 
 Step 'game files'
 $game = Join-Path $folder 'Game'
@@ -121,7 +135,7 @@ if ($Apk) {
     if (-not (Test-Path $Apk)) { throw "no APK at $Apk" }
     Copy-Item $Apk (Join-Path $game 'pvz2.apk') -Force
     Say "APK staged"
-} else {
+} elseif (-not (Test-Path -LiteralPath (Join-Path $game 'pvz2.apk') -PathType Leaf)) {
     Write-Warning "no -Apk given: the host will have nothing to load"
 }
 

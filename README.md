@@ -20,22 +20,45 @@ The Xbox shell and the game host use the same widescreen Reflourished title artw
 
 If Xbox starts the game in App Mode, the launch prompt lets you continue or exit. To switch modes, highlight PvZ2 Reflourished in Dev Home, open **View details**, set **App type** to **Game**, and relaunch.
 
-## Controller controls
+## Game input
 
-- **Menus:** Use the D-pad or left stick to snap between controls on the title screen and world map. Move the cursor with the right stick. Press **A** to tap or hold **A** while moving to drag. Press **B** to go back.
-- **Player name:** Press **A** on the Welcome dialog's name field to open the Xbox on-screen keyboard. Use **Done** on the keyboard to confirm the name.
-- **First tutorial:** Use left or right on the D-pad or left stick to choose **Skip Over** or **Play Through**, then press **A**. After the countdown, move along the grass and press **A** to drag the highlighted Peashooter to the focused tile. Move the selector into the sun’s column to collect it. Press **R3** for free cursor control.
-- **Lawn:** Move the tile selector with the left stick or D-pad, select seeds with **LB**, **RB**, or the right stick, and plant with **A**. Move the selector over sun and coins to collect them. Use **X** for the shovel, **Y** for Plant Food, **LT** for fast-forward, and **RT** for targeting. Press **View** to cycle powers, **L3** to start a Last Stand, **Menu** to pause, and **R3** to switch to the free cursor.
-- **Seed chooser:** The D-pad and left stick move through the visible cards and scroll at the top and bottom. Use **A** to select or return a seed, **LB** to jump to the seed bank, **RB** to open upgrades, **X** to reuse the previous loadout, **LT** for the Zen Garden, **RT** to preview the lawn, and **Y** to start. Press **A** on highlighted **Continue** buttons in level dialogs, or **R3** for the cursor.
-- **World map:** **LB** opens the Almanac, **RB** opens the Zen Garden, **X** opens the Travel Log, and **Y** opens the shop. **LT** and **RT** open Vasebreaker and the event when available.
-- **Controller settings:** Press **Menu** on the main menu or hold **View** and press **Menu**. Choose a controller and adjust stick speed, deadzone, button bindings, and rumble.
+The host forwards mouse, touch, and keyboard input and opens the Xbox system keyboard for text fields. The main menu plan starts with physical mouse navigation on Xbox, followed by direct controller shortcuts. [Main menu controller plan](docs/plans/in-progress/main-menu-controller.md) · [Legacy controller reference](docs/reference/legacy-controller/README.md)
 
 ## Remaining work
 
-1. **Verify a full level on console.** Exercise the controller modes, text entry, XAudio2 playback, save persistence, and suspend/resume. Implement the remaining network services.
+1. **Verify a full level on console.** Implement controller support, then test it alongside text entry, XAudio2 playback, save persistence, and suspend/resume. Implement the remaining network services.
 2. **Prepare a release.** Validate clean builds and sideloading, document how players supply their game files, and automate the build and packaging checks.
 
-See the [implementation plan](docs/IMPLEMENTATION-PLAN.md) for the proposed architecture and release criteria.
+See the [plans index](docs/plans/README.md) for milestones, architecture, and release criteria.
+
+## Local development commands
+
+Dot-source `dev.ps1` from PowerShell to load the commands into your session.
+
+```powershell
+. .\dev.ps1
+```
+
+The build commands print the full path to the Windows executable or signed Xbox
+package. `build-pc -Apk <path>` stages your Reflourished 1.5.0 APK for the first
+PC build. `run-pc` opens the existing Windows build.
+
+The shortcuts use `snx` and `msys64` on the repository's drive by default.
+Pass `-WorkRoot` or `-Msys2Root` when loading `dev.ps1` to use different locations.
+Set up the translator and game inputs as described below. `build-xbox` uses
+`<WorkRoot>\aot\layout.txt`, the UWP ANGLE build under
+`out\uwp-angle\angle\out\uwp-x64`, and the OBB from your Windows game data.
+Use `-Layout`, `-AngleDir` or `-Obb` to override those paths.
+
+The Xbox command saves the private APPX under `out\dev-xbox`, installs it on
+`xbox` and verifies the installed version. Use `-ConsoleIp` for a different
+console or `-Version` to select the package version explicitly.
+Xbox development builds default to `SNXTL_OPT=0` to shorten translation time.
+Set `SNXTL_OPT` in your environment to override it.
+
+Run `import-xbox` to install the newest APPX in `out\dev-xbox` through Xbox
+Device Portal and verify its version without rebuilding. Pass `-Package <path>`
+to install a specific signed APPX or `-ConsoleIp <host>` to use another console.
 
 ## Build the diagnostic APPX
 

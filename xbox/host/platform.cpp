@@ -264,14 +264,13 @@ void xbox_memory_probe(xbox_metrics *m, bool measure_ceiling)
     for (int i = 0; i < n; ++i) VirtualFree(chunks[i], 0, MEM_RELEASE);
 }
 
-static ComPtr<ABI::Windows::Gaming::Input::IGamepad> gamepad_at(unsigned index, unsigned *total)
+static ComPtr<ABI::Windows::Gaming::Input::IGamepad> first_gamepad()
 {
     static ComPtr<ABI::Windows::Gaming::Input::IGamepadStatics> statics;
     if (!statics) {
         RoGetActivationFactory(
             HStringReference(RuntimeClass_Windows_Gaming_Input_Gamepad).Get(), IID_PPV_ARGS(&statics));
     }
-    if (total) *total = 0;
     if (!statics) return {};
 
     /* The collection's element is the runtime class pointer, but its items come
@@ -280,21 +279,28 @@ static ComPtr<ABI::Windows::Gaming::Input::IGamepad> gamepad_at(unsigned index, 
     if (FAILED(statics->get_Gamepads(&list)) || !list) return {};
     UINT32 count = 0;
     list->get_Size(&count);
-    if (total) *total = count;
-    if (index >= count) return {};
+    if (!count) return {};
 
     ComPtr<ABI::Windows::Gaming::Input::IGamepad> pad;
-    if (FAILED(list->GetAt(index, pad.GetAddressOf()))) return {};
+    if (FAILED(list->GetAt(0, pad.GetAddressOf()))) return {};
     return pad;
 }
 
-int xbox_pad_poll_at(unsigned index, xbox_pad *out, unsigned *count)
+int xbox_pad_poll(xbox_pad *out)
 {
+    static ComPtr<ABI::Windows::Gaming::Input::IGamepad> previous;
+    static uint64_t device;
     memset(out, 0, sizeof *out);
-    auto pad = gamepad_at(index, count);
-    if (!pad) return 0;
+    auto pad = first_gamepad();
     ABI::Windows::Gaming::Input::GamepadReading r = {};
-    if (FAILED(pad->GetCurrentReading(&r))) return 0;
+    if (!pad || FAILED(pad->GetCurrentReading(&r))) {
+        previous.Reset();
+        return 0;
+    }
+    if (pad.Get() != previous.Get()) {
+        ++device;
+        previous = pad;
+    }
 
     using namespace ABI::Windows::Gaming::Input;
     uint32_t b = 0;
@@ -320,23 +326,8 @@ int xbox_pad_poll_at(unsigned index, xbox_pad *out, unsigned *count)
     out->ry = (float)r.RightThumbstickY;
     out->lt = (float)r.LeftTrigger;
     out->rt = (float)r.RightTrigger;
+    out->device = device;
     return 1;
-}
-
-int xbox_pad_poll(xbox_pad *out)
-{
-    return xbox_pad_poll_at(0, out, nullptr);
-}
-
-void xbox_pad_vibrate_at(unsigned index, double low, double high)
-{
-    auto pad = gamepad_at(index, nullptr);
-    if (pad) {
-        ABI::Windows::Gaming::Input::GamepadVibration vibration = {};
-        vibration.LeftMotor = low;
-        vibration.RightMotor = high;
-        pad->put_Vibration(vibration);
-    }
 }
 
 void xbox_report(const xbox_metrics *m)
@@ -390,7 +381,7 @@ void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
              "\"ms_p50\": %.3f, \"ms_p99\": %.3f},\n"
              "  \"modules\": {\"d3d11\": %d, \"dxgi\": %d, \"d2d1\": %d, \"dwrite\": %d},\n"
              "  \"gate_input\": {\"pad\": %d, \"buttons\": %u, \"samples\": %d, \"game_events\": %u, "
-             "\"keyboard\": %d, \"keyboard_visible\": %d, \"controller_screen\": %d, \"controller_settings\": %d},\n"
+             "\"keyboard\": %d, \"keyboard_visible\": %d},\n"
              "  \"codegen\": {\"fromapp_alloc\": %d, \"fromapp_exec\": %d, \"fromapp_value\": %d, "
              "\"rwx_alloc\": %d, \"rwx_value\": %d},\n"
              "  \"guest\": {\"loaded\": %d, \"via\": \"%s\", \"init\": %d, \"entry\": %llu, "
@@ -429,7 +420,7 @@ void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
              m->fps_vsync, m->fps_free, m->ms_p50, m->ms_p99,
              m->has_d3d11, m->has_dxgi, m->has_d2d1, m->has_dwrite,
              m->pad_connected, m->pad_buttons, m->pad_samples, m->game_input_events, m->game_keyboard,
-             m->game_keyboard_visible, m->game_controller_screen, m->game_controller_settings,
+             m->game_keyboard_visible,
              m->codegen_fromapp_alloc, m->codegen_fromapp_exec, m->codegen_fromapp_value,
              m->codegen_rwx_alloc, m->codegen_rwx_value,
              m->guest_loaded, m->guest_via, m->guest_init, m->guest_entry,

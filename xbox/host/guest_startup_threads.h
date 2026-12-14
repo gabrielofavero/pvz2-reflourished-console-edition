@@ -135,19 +135,29 @@ static void startup_wake_workers(void)
         WakeAllConditionVariable(&condition->changed);
 }
 
-static int startup_guest_callback_result(void *cpu, unsigned long long entry,
-                                         const unsigned long long *args, unsigned count,
-                                         unsigned long long *result)
+static int startup_guest_callback_args(void *cpu, unsigned long long entry,
+                                       const unsigned long long *args, unsigned count,
+                                       const double *d0, unsigned long long indirect_result,
+                                       unsigned long long *result)
 {
     __declspec(align(16)) unsigned char callback_cpu[SNX_CPU_SIZE];
     memcpy(callback_cpu, cpu, sizeof callback_cpu);
     unsigned long long *x = cpu_x(callback_cpu);
     for (unsigned i = 0; i < count; ++i) x[i] = args[i];
+    if (d0) memcpy(callback_cpu + SNX_CPU_V, d0, sizeof *d0);
+    if (indirect_result) x[8] = indirect_result;
     x[30] = 0xDEADBEEF0ull;
     cpu_u64(callback_cpu, SNX_CPU_PC, entry);
     const int fault = call_guest(startup.dispatch[(entry - startup.code_lo) >> 2], callback_cpu, entry);
     if (!fault && result) *result = x[0];
     return fault;
+}
+
+static int startup_guest_callback_result(void *cpu, unsigned long long entry,
+                                         const unsigned long long *args, unsigned count,
+                                         unsigned long long *result)
+{
+    return startup_guest_callback_args(cpu, entry, args, count, NULL, 0, result);
 }
 
 static int startup_guest_callback(void *cpu, unsigned long long entry,

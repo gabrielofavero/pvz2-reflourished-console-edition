@@ -2,38 +2,14 @@
 #ifndef PVZ2_STARTUP_ARTWORK_H
 #define PVZ2_STARTUP_ARTWORK_H
 
-#include <wincodec.h>
-#include <wrl/client.h>
+#include "packaged_png.h"
 #include <algorithm>
-#include <vector>
 
 static bool draw_startup_artwork(HMODULE gles, const angle_surface &surface)
 {
-    using Microsoft::WRL::ComPtr;
-    wchar_t path[MAX_PATH];
-    const DWORD length = GetModuleFileNameW(nullptr, path, _countof(path));
-    wchar_t *separator = length && length < _countof(path) ? wcsrchr(path, L'\\') : nullptr;
-    if (!separator || wcscpy_s(separator + 1, _countof(path) - (separator + 1 - path),
-                                L"Assets\\StartupArtwork.png")) return false;
-
-    ComPtr<IWICImagingFactory> factory;
-    ComPtr<IWICBitmapDecoder> decoder;
-    ComPtr<IWICBitmapFrameDecode> frame;
-    ComPtr<IWICFormatConverter> image;
     UINT width = 0, height = 0;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(factory.GetAddressOf()))) ||
-        FAILED(factory->CreateDecoderFromFilename(path, nullptr, GENERIC_READ,
-                                                  WICDecodeMetadataCacheOnDemand, decoder.GetAddressOf())) ||
-        FAILED(decoder->GetFrame(0, frame.GetAddressOf())) ||
-        FAILED(factory->CreateFormatConverter(image.GetAddressOf())) ||
-        FAILED(image->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone,
-                                 nullptr, 0, WICBitmapPaletteTypeCustom)) ||
-        FAILED(image->GetSize(&width, &height)) || !width || !height || width > 1920 || height > 1080)
-        return false;
-    std::vector<BYTE> pixels(width * height * 4);
-    if (FAILED(image->CopyPixels(nullptr, width * 4, static_cast<UINT>(pixels.size()), pixels.data())))
-        return false;
+    std::vector<BYTE> pixels;
+    if (!load_packaged_png(L"Assets\\StartupArtwork.png", 1920, 1080, pixels, width, height)) return false;
 
 #define SPLASH_GL(result, name, ...) \
     const auto name = reinterpret_cast<result (WINAPI *)(__VA_ARGS__)>(GetProcAddress(gles, #name)); \

@@ -69,6 +69,11 @@ foreach ($d in @($stage, $obj)) {
     New-Item -ItemType Directory -Path $d | Out-Null
 }
 New-Item -ItemType Directory -Path (Join-Path $stage "Assets") | Out-Null
+Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\mouse.png') -Destination (Join-Path $stage 'Assets\MouseCursor.png')
+$buttons = New-Item -ItemType Directory -Path (Join-Path $stage 'Assets\Buttons')
+foreach ($button in @('00 A', '01 B', '02 X', '03 Y', '23 LB', '24 RB', '25 View', '26 Menu')) {
+    Copy-Item -LiteralPath (Join-Path $root "assets\buttons\$button.png") -Destination $buttons.FullName
+}
 
 $exeName = "PvZ2Reflourished.exe"
 

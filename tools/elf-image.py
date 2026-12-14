@@ -403,6 +403,21 @@ def compact_jump_targets(image, image_base, lo, hi, pos):
     return []
 
 
+def switch_setup_preserves(instructions, registers):
+    for word in instructions:
+        if word == 0x2f00e400:  # movi d0, #0
+            continue
+        if word & 31 in registers:
+            return False
+        if (word & 0xffc00000 == 0x91000000 or  # add immediate
+                word & 0xffe0ffe0 == 0x2a0003e0 or  # mov register
+                word & 0x3fc00000 == 0x39400000):  # ldr unsigned immediate
+            continue
+        if word & 0x7fc00000 != 0x29400000 or (word >> 10) & 31 in registers:  # ldp without writeback
+            return False
+    return True
+
+
 def relative_jump_targets(image, image_base, code_ranges):
     """Find bounded AArch64 switches that load signed offsets from a table."""
     import re
@@ -427,16 +442,21 @@ def relative_jump_targets(image, image_base, code_ranges):
             pos = match.start()
             if pos & 3:
                 continue
-            instructions = struct.unpack_from("<12I", image, pos - 44)
+            window_start = max(beginning, pos - 128)
+            instructions = struct.unpack_from(f"<{(pos - window_start) // 4 + 1}I", image, window_start)
             branch = instructions[-1]
-            add_offset = instructions[-2]
-            if add_offset & 0xffe0fc00 in (0x8b208800, 0x8b20a800):  # add SXTB/SXTH #2
+            if instructions[-2] & 0xffe0fc00 in (0x8b208800, 0x8b20a800):  # add SXTB/SXTH #2
                 targets.update(compact_jump_targets(image, image_base, lo, hi, pos))
                 continue
-            if (add_offset & 0xffe0fc00) != 0x8b000000 or ((branch >> 5) & 31) != (add_offset & 31):
+            jump_register = (branch >> 5) & 31
+            offset_add_index = next((i for i in range(len(instructions) - 2, len(instructions) - 6, -1)
+                                     if instructions[i] & 0xffe0fc1f == 0x8b000000 | jump_register), None)
+            if offset_add_index is None:
                 continue
+            add_offset = instructions[offset_add_index]
 
-            load_index = next((i for i in range(9, 6, -1)
+            # Stack address setup can separate the table load, offset add, and branch.
+            load_index = next((i for i in range(offset_add_index - 1, max(4, len(instructions) - 10), -1)
                                if instructions[i] & 0xffe0fc00 == 0xb8a07800), None)
             if load_index is None:
                 continue
@@ -449,15 +469,9 @@ def relative_jump_targets(image, image_base, code_ranges):
                 sorted((table_register, offset_register))):
                 continue
             # Code in the switch can initialize unrelated registers before branching.
-            if not all(word == 0x2f00e400 or (  # movi d0, #0
-                ((word & 0xffc00000) == 0x91000000 or  # add immediate
-                 (word & 0xffe0ffe0) == 0x2a0003e0 or  # mov register
-                 (word & 0x3fc00000) == 0x39400000) and  # ldr unsigned immediate
-                (word & 31) not in (table_register, offset_register)
-            ) or (word & 0x7fc00000 == 0x29400000 and  # ldp without writeback
-                  (word & 31) not in (table_register, offset_register) and
-                  ((word >> 10) & 31) not in (table_register, offset_register)
-            ) for word in instructions[load_index + 1:-2]):
+            if (not switch_setup_preserves(instructions[load_index + 1:offset_add_index],
+                                           (table_register, offset_register)) or
+                not switch_setup_preserves(instructions[offset_add_index + 1:-1], (jump_register,))):
                 continue
 
             add_index = load_index - 1
@@ -486,23 +500,27 @@ def relative_jump_targets(image, image_base, code_ranges):
             if (page & 0x9f00001f) != (0x90000000 | address_register):
                 continue
 
-            page_pos = pos - (len(instructions) - 1 - page_index) * 4
+            page_pos = window_start + page_index * 4
             if (guard & 0xff00001f) == 0x54000008:  # b.hi past the switch
-                # A flag-preserving instruction can sit between CMP and B.HI.
+                # Aggregate initialization can schedule stores and address setup between CMP and B.HI.
                 bound_index = guard_index - 1
-                while bound_index > 0:
+                while bound_index > max(0, guard_index - 16):
                     word = instructions[bound_index]
                     single_store = word & 0xffe00000 == 0xf8000000
                     writes_back = word & 0xc00 in (0x400, 0xc00)
                     changes_selector = writes_back and (word >> 5) & 31 == source_register
                     unrelated_eor = word & 0x7f800000 == 0x52000000 and word & 31 != source_register
                     unrelated_move = (word & 0x7fe0ffe0) == 0x2a0003e0 and word & 31 != source_register
+                    unrelated_add = word & 0xffc00000 == 0x91000000 and word & 31 != source_register
                     clears_float = word & 0xffffffe0 == 0x1e2703e0  # fmov Sd, wzr
                     if not ((single_store and not changes_selector) or
                             word & 0x3fc00000 == 0x39000000 or
-                            word & 0xffc00000 == 0xa9000000 or unrelated_eor or unrelated_move or clears_float):
+                            word & 0xffc00000 == 0xa9000000 or unrelated_eor or unrelated_move or
+                            unrelated_add or clears_float):
                         break
                     bound_index -= 1
+                if bound_index < 0:
+                    continue
                 bound = instructions[bound_index]
                 if (bound & 0xffc003ff) != (0x7100001f | source_register << 5):
                     continue

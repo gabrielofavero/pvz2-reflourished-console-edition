@@ -1,9 +1,8 @@
 # Handoff — state of the port, and what to do next
 
 Written at the end of the session that proved translated code runs on the console, settled
-where it looks for guest memory, and ran the real guest on a PC. Everything here is measured,
-not planned; plans live in [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) and the Phase 1
-detail in [PHASE1.md](PHASE1.md).
+where it looks for guest memory, and ran the real guest on a PC. This handoff records the
+measured results. [Plans](plans/README.md) · [Phase 1 details](PHASE1.md)
 
 ## Where things stand
 
@@ -179,12 +178,10 @@ Device Portal installed and launched 0.16.11.0 on Xbox. The live report
 confirmed the main-menu state with 2,280 guest presents, 77,731,840 OBB bytes
 read, and 919 MB in use against the 1,024 MB app limit.
 
-The UWP host polls `Windows.Gaming.Input` during guest rendering and reads
-the current native scene to switch between menu navigation, the world map,
-the seed chooser, and the lawn. The host translates input to Android events
-and stores controller settings in the Xbox app's local settings. The guest
-passes game cues such as waves and mowers back to the host for rumble.
-[PvZ2NativeWDRPC controller reference](https://github.com/goofyturkey/PvZ2NativeWDRPC#console-style-controller-mode)
+The controller results below describe the retired implementation. It polled
+`Windows.Gaming.Input`, mapped native scene state to Android touch events,
+saved bindings in local settings, and used guest sound cues for rumble.
+[Controller source reference](reference/legacy-controller/README.md)
 
 The host uses CoreText and the system input pane for text and hands edits to
 the guest through `UI_ProcessEvents`.

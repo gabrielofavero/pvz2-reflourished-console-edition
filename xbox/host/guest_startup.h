@@ -9,6 +9,10 @@
 #include <errno.h>
 #include <math.h>
 
+static int startup_main_menu_visible(void *cpu, int require_modal);
+static void startup_prepare_keyboard_events(void *cpu, game_input_queue *queue);
+static int startup_drain_menu_tap(void *cpu, unsigned char *buffer, size_t capacity);
+
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "ws2_32.lib")
 
@@ -16,6 +20,7 @@ enum {
     STARTUP_VM_GET_ENV = 3840,
     STARTUP_JNI_BASE = 3848,
     STARTUP_JNI_SLOTS = 233,
+    STARTUP_LEGACY_GAME_SOUND = 4098,
     JNI_FIND_CLASS = 6,
     JNI_PUSH_LOCAL_FRAME = 19,
     JNI_POP_LOCAL_FRAME = 20,
@@ -167,6 +172,8 @@ typedef struct {
     void (*progress)(void *context, const char *step, unsigned long long obb_bytes_read);
     void (*memory)(unsigned long long *usage, unsigned long long *limit);
     game_input_poll input;
+    int (*web_link)(void *context, const char *url, int launch);
+    game_menu_present menu_present;
 } guest_startup_video;
 
 typedef struct startup_exit_callback {
@@ -481,9 +488,15 @@ typedef struct {
     int32_t width, height;
     const guest_startup_video *video;
     game_input_queue input;
-    unsigned input_frame;
-    uint64_t input_bank, input_bank_for;
-    uint64_t tutorial_direct_board, tutorial_choice_dialog;
+    game_menu_edges menu_edges;
+    game_menu_selection menu_selections[GAME_MENU_LISTS];
+    unsigned menu_selection_group;
+    uint64_t menu_settings_owner;
+    int menu_news_from_title;
+    uint64_t menu_tap_owner, menu_tap_widget;
+    unsigned menu_tap_button;
+    int menu_activity, menu_layout_supported;
+    uint64_t tutorial_direct_board;
     int keyboard;
     startup_config_entry *config;
     startup_aligned_allocation *aligned_allocations;
@@ -1112,8 +1125,12 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
                 return 1;
             }
             if ((slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V) &&
-                class_handle == CLASS_GAME_APP && !strcmp(name, "Web_SysOpenURL")) {
-                x[0] = 0; /* No external URL handler is configured for the Xbox host. */
+                class_handle == CLASS_GAME_APP &&
+                (!strcmp(name, "isValidUrl") || !strcmp(name, "Web_SysOpenURL"))) {
+                const uint64_t handle = slot == JNI_CALL_BOOLEAN_METHOD_V ? startup_jni_object_arg(cpu, x[3]) : x[3];
+                const startup_local_ref *url = *startup_local(cpu, handle);
+                x[0] = url && url->is_string && startup.video && startup.video->web_link &&
+                    startup.video->web_link(startup.video->context, url->text, !strcmp(name, "Web_SysOpenURL"));
                 return 1;
             }
             if (class_handle == CLASS_PLAY_CONNECT &&
@@ -1166,7 +1183,12 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
                 x[0] = 0;
                 if (buffer && buffer->is_direct_buffer) {
                     const size_t capacity = buffer->direct_capacity < 1024 ? buffer->direct_capacity : 1024;
-                    x[0] = game_input_drain(&startup.input, startup_host_ptr(cpu, buffer->native_handle), capacity) != 0;
+                    startup_prepare_keyboard_events(cpu, &startup.input);
+                    startup.input.menu_wheel_allowed = startup.keyboard == GAME_KEYBOARD_HIDDEN && startup.input.count &&
+                        startup.input.events[0].type == GAME_INPUT_MOUSE_WHEEL && startup_main_menu_visible(cpu, 1);
+                    unsigned char *destination = (unsigned char *)startup_host_ptr(cpu, buffer->native_handle);
+                    x[0] = startup_drain_menu_tap(cpu, destination, capacity) ||
+                           game_input_drain(&startup.input, destination, capacity) != 0;
                 }
                 return 1;
             }
@@ -1868,62 +1890,11 @@ static int startup_storage_svc(void *cpu, const char *name, unsigned long long *
 #include "guest_zlib.h"
 #endif
 
-static int startup_sound_contains(const char *name, const char *part)
-{
-    const size_t length = strlen(part);
-    for (; *name; ++name) if (_strnicmp(name, part, length) == 0) return 1;
-    return 0;
-}
-
-static void startup_observe_game_sound(void *cpu, uint64_t address)
-{
-    if (!address || !startup.video || !startup.video->input) return;
-    char name[97];
-    __try {
-        const char *source = (const char *)startup_host_ptr(cpu, address);
-        unsigned i = 0;
-        while (i < sizeof name - 1 && source[i]) {
-            name[i] = source[i];
-            ++i;
-        }
-        name[i] = '\0';
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return;
-    }
-    if (strncmp(name, "Play_", 5) != 0 || startup_sound_contains(name, "_Stop")) return;
-    if (startup.input.view.tutorial && !strcmp(name, "Play_UI_Game_Wave_Plant"))
-        startup.input.view.tutorial_ready = 1;
-    static const struct {
-        const char *text;
-        unsigned low, high, milliseconds;
-        int during_level;
-    } cues[] = {
-        {"LoseMusic", 100, 100, 1000, 0}, {"WinMusic", 45, 60, 600, 0}, {"_Win", 45, 60, 600, 0},
-        {"Wave_Ready", 25, 25, 120, 0}, {"Wave_Set", 35, 35, 140, 0}, {"Wave_Plant", 65, 65, 280, 0},
-        {"Siren", 70, 90, 700, 1}, {"CherryBomb", 100, 80, 400, 1}, {"Potato_Mine", 90, 70, 350, 1},
-        {"Jalepeno_Attack", 90, 70, 400, 1}, {"LavaGuava", 90, 70, 400, 1}, {"Explo", 90, 70, 350, 1},
-        {"Squash_Impact", 70, 40, 220, 1}, {"Zomboss_Damage_Impact", 60, 80, 300, 1},
-        {"Zomboss_Attack_Projectile_Impact", 70, 50, 300, 1}, {"Zomboss_Attack_Rush", 80, 60, 450, 1},
-        {"Lawnmower", 45, 35, 500, 1},
-    };
-    for (unsigned i = 0; i < sizeof cues / sizeof *cues; ++i) {
-        if (cues[i].during_level && startup.input.view.screen != GAME_SCREEN_LAWN) continue;
-        if (!startup_sound_contains(name, cues[i].text)) continue;
-        ++startup.input.sound.generation;
-        startup.input.sound.low = cues[i].low;
-        startup.input.sound.high = cues[i].high;
-        startup.input.sound.milliseconds = cues[i].milliseconds;
-        return;
-    }
-}
-
 static void startup_svc_locked(void *cpu, uint32_t imm)
 {
+    /* Existing AOT images may still call the retired controller sound observer. */
+    if (imm == STARTUP_LEGACY_GAME_SOUND) return;
     unsigned long long *x = cpu_x(cpu);
-    if (imm == GAME_INPUT_SOUND_SVC) {
-        startup_observe_game_sound(cpu, x[1]);
-        return;
-    }
     const char *name = imm < SNX_GUEST_STUB_COUNT ? kStubSymbols[imm] : NULL;
     if (imm == STARTUP_VM_GET_ENV && x[0] == startup.vm && x[1]) {
         const uint32_t version = (uint32_t)x[2];
@@ -2991,7 +2962,7 @@ static int startup_launch_native(void *cpu, startup_call call, unsigned native,
     return 1;
 }
 
-static int startup_main_menu_visible(void *cpu)
+static int startup_main_menu_visible(void *cpu, int require_modal)
 {
     /* Reflourished 1.5.0 stores the MainMenu widget in LawnApp at +0xb00. */
     const uint64_t pvz2 = kGuestModules[2].base;
@@ -3004,13 +2975,25 @@ static int startup_main_menu_visible(void *cpu)
         memcpy(&menu, startup_host_ptr(cpu, app + 0xb00), sizeof menu);
         if (!menu) return 0;
         memcpy(&vtable, startup_host_ptr(cpu, menu), sizeof vtable);
-        return vtable == pvz2 + 0x2388368;
+        if (vtable != pvz2 + 0x2388368) return 0;
+        if (!require_modal) return 1;
+
+        /* A wheel swipe is for a title-screen dialog. Leave the lawn and title shortcuts alone. */
+        uint64_t board, manager, modal;
+        memcpy(&board, startup_host_ptr(cpu, app + 0x9a8), sizeof board);
+        if (board) return 0;
+        memcpy(&manager, startup_host_ptr(cpu, menu + 0x20), sizeof manager);
+        if (!manager) return 0;
+        memcpy(&modal, startup_host_ptr(cpu, manager + 0xe0), sizeof modal);
+        return modal != 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
 }
 
-#include "game_guest_input.h"
+#include "game_tutorial.h"
+#include "guest_edit_field.h"
+#include "guest_main_menu.h"
 
 static int startup_prepare_initial_surface(void *cpu, startup_call call, int width, int height)
 {
@@ -3084,6 +3067,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup.width = width;
     startup.height = height;
     startup.video = video;
+    startup.menu_layout_supported = video && video->menu_present && startup_menu_layout_supported(cpu);
     startup.dispatch = disp;
     startup.code_lo = lo;
     startup.code_hi = *(const unsigned long long *)((char *)cpu + SNX_CPU_CODE_HI);
@@ -3212,8 +3196,12 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
         if (video && video->progress) video->progress(video->context, "first guest draw", result.obb_bytes_read);
         for (;;) {
             if (video && video->input) {
-                startup_capture_game_input(cpu, call);
+                startup_read_edit_field(cpu, &startup.input.edit_field);
                 video->input(video->context, &startup.input, &startup.keyboard);
+            }
+            if (video && video->menu_present && !startup_update_main_menu(cpu)) {
+                result.fault = 1;
+                break;
             }
             if (!startup_pump_http(cpu) || !startup_launch_native(cpu, call, NATIVE_PUMP_QUEUE, 0, 0, 0)) break;
             uint8_t *draw_flag = NULL;
@@ -3234,6 +3222,12 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
 #endif
             ++result.frames_drawn;
             if (!video || !video->present) break;
+            if (video->menu_present) {
+                game_menu_view view = {0};
+                if (startup.input.menu_pad.device) startup_capture_main_menu(cpu, &view);
+                const uint64_t selected = startup.menu_selections[view.selection_group].selected;
+                video->menu_present(video->context, &view, selected, startup.menu_activity);
+            }
             LeaveCriticalSection(&startup.execution);
             const int next = video->present(video->context, result.frames_drawn);
             EnterCriticalSection(&startup.execution);
@@ -3241,7 +3235,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
                 result.fault = 1;
                 break;
             }
-            if (next > 0 && !main_menu_visible && startup_main_menu_visible(cpu)) {
+            if (next > 0 && !main_menu_visible && startup_main_menu_visible(cpu, 0)) {
                 main_menu_visible = 1;
                 if (video->progress) video->progress(video->context, "main menu", result.obb_bytes_read);
             }

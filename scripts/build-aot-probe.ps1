@@ -41,7 +41,8 @@ param(
     [string]$OutDir = '',
     [string]$Base = '0x10000000',
     [string]$Python = 'python',
-    [string]$ZlibSource = ''
+    [string]$ZlibSource = '',
+    [string]$Snxtl = (Join-Path $WorkRoot 'snxtl-build\snxtl.exe')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,7 +58,6 @@ function Win2Msys([string]$p) { $p -replace '\\', '/' }
 $bash = Join-Path $Msys2Root 'usr\bin\bash.exe'
 if (-not (Test-Path $bash)) { throw "no MSYS2 at $Msys2Root - run scripts\build-translator.ps1 first" }
 $scarlet = Join-Path $WorkRoot 'ScarletNX'
-$snxtl = Join-Path $WorkRoot 'snxtl-build\snxtl.exe'
 if (-not (Test-Path $snxtl)) { throw "no snxtl at $snxtl - run scripts\build-translator.ps1 first" }
 
 function Invoke-Msys([string]$script) {

@@ -33,6 +33,7 @@ typedef struct xbox_pad {
     uint32_t buttons;
     float lx, ly, rx, ry;
     float lt, rt;
+    uint64_t device;
 } xbox_pad;
 
 /* ---- results ------------------------------------------------------------ */
@@ -73,7 +74,6 @@ typedef struct xbox_metrics {
     unsigned game_input_events;
     int game_keyboard;
     int game_keyboard_visible;
-    int game_controller_screen, game_controller_settings;
 
     /* housekeeping */
     unsigned int frames;
@@ -197,8 +197,6 @@ int  xbox_load_probe_dll(xbox_metrics* m);          /* gate 1 */
 void xbox_memory_probe(xbox_metrics* m, bool measure_ceiling); /* gate 2 */
 void xbox_memory_numbers(unsigned long long *usage, unsigned long long *limit);
 int  xbox_pad_poll(xbox_pad* out);                  /* gate 4; 1 when a pad was read */
-int  xbox_pad_poll_at(unsigned index, xbox_pad* out, unsigned* count);
-void xbox_pad_vibrate_at(unsigned index, double low, double high);
 void xbox_identity(xbox_metrics* m);                /* package version and family */
 /* Which graphics modules this SystemOS has. Every one of them is delay-loaded,
  * so the app starts and reports even when one is missing. */
@@ -212,7 +210,8 @@ void xbox_exec_probe(xbox_metrics* m);
 /* The real guest: its translated image, its memory image, and calls through host stubs. */
 void xbox_guest_image_probe(xbox_metrics* m, HMODULE gles, void* context,
                               int (*present)(void*, unsigned), void (*progress)(void*, const char*, unsigned long long),
-                              game_input_poll input);
+                              game_input_poll input, int (*web_link)(void*, const char*, int) = nullptr,
+                              game_menu_present menu_present = nullptr);
 
 /* ---- rendering ---------------------------------------------------------- */
 int  xbox_render_create(void* core_window, xbox_metrics* m);  /* IDXGI core window */
