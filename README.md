@@ -131,4 +131,4 @@ try {
 
 ## License
 
-Repository code is [MIT-licensed](LICENSE). Reflourished-Darwin's runtime and converter are GPL-2.0-or-later. The game and its assets belong to their respective owners. Supply your own APK and OBB and keep both out of Git.
+The original code for this Xbox port is [MIT-licensed](LICENSE). Third-party components retain their own licenses, including Reflourished-Darwin's GPL-2.0-or-later runtime and converter. The game and its assets belong to their respective owners. Supply your own APK and OBB and keep both out of Git.
