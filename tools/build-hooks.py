@@ -46,14 +46,17 @@ PAGE = 0x1000
 HOOK_PAGE_ALIGN = 0x10000
 SVC_HOOK = 4096       # A64HookFunction
 SVC_HOOKV = 4097      # A64HookFunctionV
-# The four callers keep their native arguments and link register through a
+# The callers keep their native arguments and link register through a
 # thunk. The original draw is the default when the host declines the inline glyph.
 INLINE_DRAWS = (
     (0xA21064, 0x16B3DF4, 4101, "inline_review"),
     (0x111525C, 0x16B3A3C, 4102, "inline_narration"),
     (0x7EE334, 0x16B3724, 4103, "inline_rock"),
     (0x7EE3AC, 0x16B3724, 4103, "inline_rock"),
+    (0x5F6AE4, 0x16B3DF4, 4104, "inline_add_player"),
 )
+AIM_CROSS_DRAW = 0xABA7F4
+AIM_CROSS_CALLS = (0xA25F1C, 0xAB99D8)
 CODE_VADDR = 0x1000   # the synthetic module's code, after its headers
 PREFIX_WORDS = 5      # adrp, ldr, cbnz, b(trampoline), br
 DISPLACED = 5
@@ -448,6 +451,15 @@ def main(argv):
             die("inline draw call 0x%x overlaps a baked hook" % call)
         struct.pack_into("<I", pvz2_data, off, enc_b(pvz2_base + call, thunk) | 0x80000000)
 
+    # These direct calls bypass the runtime dispatch hook in the AOT image.
+    removed_aim_cross_calls = []
+    for call in AIM_CROSS_CALLS:
+        off = file_offset(pvz2["elf"].phdrs, call)
+        expected = enc_b(call, AIM_CROSS_DRAW) | 0x80000000
+        if off is not None and struct.unpack_from("<I", pvz2_data, off)[0] == expected:
+            struct.pack_into("<I", pvz2_data, off, 0xD503201F)  # nop
+            removed_aim_cross_calls.append(pvz2_base + call)
+
     # The self-test's prefix
     victim_slot = slots_abs + 8 * len(baked)
     prefix = [
@@ -523,6 +535,7 @@ def main(argv):
         "skipped": skipped,
         "inline_draw_calls": [{"call": pvz2_base + call, "target": pvz2_base + target, "thunk": thunk}
                               for call, target, thunk in inline_sites],
+        "removed_aim_cross_calls": removed_aim_cross_calls,
         "selftest": {"victim": victim_site, "replacement": hooks_base + replacement_vaddr,
                      "slot": victim_slot, "tramp": hooks_base + victim_tramp_vaddr},
     }

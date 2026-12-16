@@ -18,7 +18,7 @@ enum {
     MAP_LEVEL_STATE = 0xc0, MAP_LEVEL_READY = 4, MAP_LEVEL_CAMERA = 0x1f8,
     MAP_LEVEL_CAMERA_MIN = 0x200, MAP_LEVEL_CAMERA_RANGE = 0x208, MAP_LEVEL_TRANSFORM = 0x308,
     MAP_LEVEL_INPUT_READY = 0x337, MAP_LEVEL_TRANSITION = 0x438,
-    MAP_NO_TRANSITION_VALUE = 0x1b8d218, MAP_GAME_SCALE_SLOT = 0x250f730,
+    MAP_NO_TRANSITION_VALUE = 0x1b8d218,
     MAP_LEVEL_NODE_SIZE = 0x180, MAP_LEVEL_NODE_POSITION = 8,
     MAP_LEVEL_NODE_KIND = 0x14, MAP_LEVEL_NODE_FIRST_PLAYABLE = 1, MAP_LEVEL_NODE_LAST_PLAYABLE = 4,
     MAP_LEVEL_NODE_VISIBLE = 0x170, MAP_LEVEL_NODE_UNLOCKED = 0x171,
@@ -73,20 +73,21 @@ static int map_hud_bounds(void *cpu, uint64_t widget, game_menu_rect *bounds)
 
 static void map_register_hud(game_menu_view *view, uint64_t widget, unsigned button,
                              game_menu_rect bounds, const int32_t *source, const int32_t *dest,
-                             unsigned inline_glyph = 0)
+                             unsigned inline_glyph = GAME_MENU_INLINE_NONE, unsigned anchor = GAME_MENU_OVERLAP)
 {
     if (bounds.w > source[2] || bounds.h > source[3]) return;
     game_menu_target target = {0};
     target.widget = widget;
     target.bounds = menu_surface_bounds(bounds, source, dest);
     target.button = button;
+    target.anchor = anchor;
     target.enabled = 1;
     target.inline_glyph = inline_glyph;
     menu_register_control(view, target, view->surface);
 }
 
 static void map_capture_hud(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest,
-                            unsigned mask = (1u << GAME_MENU_BUTTONS) - 1)
+                            unsigned anchor, unsigned mask = (1u << GAME_MENU_BUTTONS) - 1)
 {
     static const struct { const char *name; unsigned type, button; } controls[] = {
         {"UIWorldMapBackButton", 0x23c4df0, GAME_MENU_B},
@@ -107,7 +108,7 @@ static void map_capture_hud(void *cpu, game_menu_view *view, const int32_t *sour
         const unsigned long long hit_args[] = {widget, (uint32_t)(bounds.x + bounds.w / 2),
                                                        (uint32_t)(bounds.y + bounds.h / 2)};
         if (!(menu_query(cpu, MENU_UI_HIT_TEST, hit_args, 3) & 1)) continue;
-        map_register_hud(view, widget, control.button, bounds, source, dest);
+        map_register_hud(view, widget, control.button, bounds, source, dest, GAME_MENU_INLINE_NONE, anchor);
     }
 }
 
@@ -252,9 +253,9 @@ static void map_capture_worlds(void *cpu, game_menu_view *view, uint64_t univers
     if (!menu_has_type(cpu, selected, MAP_WORLD_TYPE) || !(menu_read_int(cpu, selected + MAP_WORLD_FLAGS) & 2)) return;
     const uint64_t area = menu_read_pointer(cpu, universe + MAP_UNIVERSE_AREA);
     const uint64_t scale_source = menu_read_pointer(cpu, menu_read_pointer(cpu,
-        kGuestModules[2].base + MAP_GAME_SCALE_SLOT));
+        kGuestModules[2].base + MENU_UI_SCALE_SLOT));
     if (!area || !scale_source) return;
-    const float scale = menu_read_float(cpu, scale_source + 0x988);
+    const float scale = menu_read_float(cpu, scale_source + MENU_UI_PIXEL_SCALE);
     if (!(scale > 0)) return;
     int32_t node[4], scroll[2], content[2];
     memcpy(node, startup_host_ptr(cpu, selected + MENU_WIDGET_BOUNDS), sizeof node);
@@ -283,6 +284,7 @@ static void map_capture_level_nodes(void *cpu, game_menu_view *view, uint64_t no
         if (!isfinite(x) || !isfinite(y)) continue;
         game_menu_row row = {0};
         row.id = node;
+        row.level = true;
         row.bounds = menu_surface_bounds({x - 80 * scale_x, y - 59 * scale_y, 160 * scale_x, 98 * scale_y},
                                          source, dest);
         row.action.widget = node;
@@ -308,7 +310,7 @@ static void map_capture_levels(void *cpu, game_menu_view *view, uint64_t map,
     const uint64_t base = kGuestModules[2].base;
     const uint64_t list = menu_read_pointer(cpu, base + MAP_LEVEL_DATA_SLOT);
     const uint64_t transform = menu_read_pointer(cpu, map + MAP_LEVEL_TRANSFORM);
-    const uint64_t scale_source = menu_read_pointer(cpu, menu_read_pointer(cpu, base + MAP_GAME_SCALE_SLOT));
+    const uint64_t scale_source = menu_read_pointer(cpu, menu_read_pointer(cpu, base + MENU_UI_SCALE_SLOT));
     if (!menu_has_type(cpu, list, MAP_LEVEL_DATA_TYPE) || !transform || !scale_source) return;
     const float game_scale = menu_read_float(cpu, scale_source + 0x980);
     const float scale_x = menu_read_float(cpu, transform + 0x10);
@@ -361,7 +363,7 @@ static int menu_capture_world_preview(void *cpu, game_menu_view *view, uint64_t 
     view->owner = view->input_owner = preview;
     view->modal = 1;
     const uint64_t close = menu_hot_widget(cpu, prefab, "CloseButton");
-    game_menu_target back = menu_control(cpu, view, close, GAME_MENU_B, source, dest);
+    game_menu_target back = menu_dialog_close(cpu, view, close, source, dest);
     if (back.enabled) {
         menu_register_control(view, back, view->surface);
         if (view->target_count) return 1;
@@ -382,7 +384,7 @@ static void menu_capture_map(void *cpu, game_menu_view *view, const int32_t *sou
     if (universe && menu_read_int(cpu, universe - MAP_UNIVERSE_WIDGET + MAP_UNIVERSE_STATE) == MAP_UNIVERSE_READY) {
         view->screen = "world-map";
         view->owner = view->input_owner = universe - MAP_UNIVERSE_WIDGET;
-        map_capture_hud(cpu, view, source, dest);
+        map_capture_hud(cpu, view, source, dest, GAME_MENU_HEADER);
         map_capture_worlds(cpu, view, view->owner, source, dest);
     } else if (level_map && !universe &&
                menu_read_int(cpu, level_map + MAP_LEVEL_STATE) == MAP_LEVEL_READY &&
@@ -391,7 +393,7 @@ static void menu_capture_map(void *cpu, game_menu_view *view, const int32_t *sou
                    menu_read_float(cpu, kGuestModules[2].base + MAP_NO_TRANSITION_VALUE)) {
         view->screen = "level-select";
         view->owner = view->input_owner = level_map;
-        map_capture_hud(cpu, view, source, dest);
+        map_capture_hud(cpu, view, source, dest, GAME_MENU_HEADER);
         map_capture_play_event(cpu, view, source, dest);
         map_capture_levels(cpu, view, level_map, source, dest);
     }

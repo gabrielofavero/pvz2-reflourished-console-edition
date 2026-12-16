@@ -2,6 +2,7 @@
 #ifndef PVZ2_GAME_MENU_H
 #define PVZ2_GAME_MENU_H
 
+#include <math.h>
 #include <stdint.h>
 
 enum {
@@ -14,9 +15,30 @@ enum {
 };
 enum { GAME_MENU_MAP_NONE, GAME_MENU_MAP_WORLDS, GAME_MENU_MAP_LEVELS };
 enum { GAME_MENU_ALMANAC_NONE, GAME_MENU_ALMANAC_PLANTS, GAME_MENU_ALMANAC_ZOMBIES, GAME_MENU_ALMANAC_POWERS };
-enum { GAME_MENU_OVERLAP, GAME_MENU_CENTER, GAME_MENU_TAB_LEFT, GAME_MENU_TAB_RIGHT, GAME_MENU_CIRCULAR_INSET };
+enum { GAME_MENU_OVERLAP, GAME_MENU_CENTER, GAME_MENU_TAB_LEFT, GAME_MENU_TAB_RIGHT,
+       GAME_MENU_CIRCULAR_INSET, GAME_MENU_HEADER, GAME_MENU_DIALOG_CLOSE,
+       GAME_MENU_DIALOG_TAB_LEFT, GAME_MENU_DIALOG_TAB_RIGHT, GAME_MENU_REPLACE_INFO };
+enum { GAME_MENU_INFO_WIDGETS = GAME_MENU_ROWS + 1 };
 enum { GAME_MENU_INLINE_NONE, GAME_MENU_INLINE_BUTTON, GAME_MENU_INLINE_REVIEW,
-       GAME_MENU_INLINE_NARRATION, GAME_MENU_INLINE_ROCK };
+       GAME_MENU_INLINE_NARRATION, GAME_MENU_INLINE_ROCK, GAME_MENU_INLINE_ADD_PLAYER };
+
+struct game_announcement_footer_item {
+    unsigned button;
+    float x, hit_right;
+};
+
+// Order matches the Select, Back, and News artwork. Back and News stay on the left.
+static constexpr game_announcement_footer_item game_announcement_footer[] = {
+    {GAME_MENU_A, 0.221f, 0.290f}, {GAME_MENU_B, 0.017f, 0.082f}, {GAME_MENU_Y, 0.091f, 0.209f},
+};
+
+static inline unsigned game_announcement_footer_press(float x, float y)
+{
+    if (!(y > 0.93f && y < 0.98f)) return 0;
+    for (const auto &item : game_announcement_footer)
+        if (x >= item.x - 0.002f && x < item.hit_right) return 1u << item.button;
+    return 0;
+}
 
 typedef struct { float x, y, w, h; } game_menu_rect;
 
@@ -108,6 +130,7 @@ typedef struct {
     game_menu_foreground foreground[GAME_MENU_ROW_FOREGROUND];
     game_menu_target action;
     uint64_t slider;
+    bool level;
 } game_menu_row;
 
 typedef struct {
@@ -119,9 +142,12 @@ typedef struct {
     game_menu_inline_glyph inline_label;
     float scale;
     game_menu_target targets[GAME_MENU_TARGETS];
+    uint64_t hidden_info[GAME_MENU_INFO_WIDGETS];
     game_menu_row rows[GAME_MENU_ROWS];
     game_menu_focus focus;
     unsigned target_count, row_count;
+    unsigned hidden_info_count;
+    bool collect_info_art;
     game_menu_rect viewport, scrollbar;
     game_menu_target chooser_header_hint;
     bool chooser_slot_offer, chooser_plant_details;
@@ -161,6 +187,7 @@ typedef struct {
     double repeat_at, last_poll;
     int horizontal, horizontal_armed, right_stick_armed;
     double horizontal_repeat_at;
+    bool stick_down_latched;
 } game_menu_edges;
 
 typedef struct {
@@ -169,6 +196,7 @@ typedef struct {
     float scroll;
     int adjust;
     float right_scroll;
+    bool stick_down_pressed;
 } game_menu_intent;
 
 typedef void (*game_menu_present)(void *, const game_menu_view *, uint64_t selected, int controller_active);
@@ -228,7 +256,13 @@ static inline game_menu_intent game_menu_read_pad(game_menu_edges *edges, const 
     /* A direction held through the transition must return to neutral before repeating. */
     intent.step = game_menu_repeat(direction, reset, pad->time, &edges->direction, &edges->repeat_at);
     intent.adjust = game_menu_repeat(horizontal, reset, pad->time, &edges->horizontal, &edges->horizontal_repeat_at);
+    if (reset || !axis) edges->stick_down_latched = false;
     if (!reset) {
+        // A diagonal stick movement can become down after the vertical navigation step.
+        if (stick_direction > 0 && -pad->y > fabsf(pad->x) && !edges->stick_down_latched) {
+            intent.stick_down_pressed = true;
+            edges->stick_down_latched = true;
+        }
         intent.pressed = (pad->buttons & ~edges->held) & ((1u << GAME_MENU_BUTTONS) - 1);
         const double dt = pad->time - edges->last_poll;
         const float elapsed = dt <= 0 ? 0 : (float)(dt < 0.05 ? dt : 0.05);

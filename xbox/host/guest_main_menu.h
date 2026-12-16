@@ -4,10 +4,15 @@
 
 enum {
     MENU_APP_SLOT = 0x2511918, MENU_APP_WIDGET = 0xb00, MENU_APP_BOARD = 0x9a8,
+    MENU_UI_SCALE_SLOT = 0x250f730, MENU_UI_PIXEL_SCALE = 0x988,
     MENU_WIDGET_MANAGER = 0x20, MENU_WIDGET_PARENT = 0x28, MENU_WIDGET_BOUNDS = 0x44,
     MENU_WIDGET_VISIBLE = 0x70, MENU_WIDGET_MOUSE_VISIBLE = 0x71, MENU_WIDGET_DISABLED = 0xb4,
     MENU_BUTTON_ID = 0xb8, MENU_BUTTON_LISTENER = 0x138, MENU_LISTENER_RELEASE = 0x20,
     MENU_MANAGER_MODAL = 0xe0,
+    MENU_MANAGER_MODAL_STACK_TAIL = 0x108,
+    MENU_MANAGER_MODAL_STACK_SIZE = 0x118, MENU_MODAL_STACK_WIDGET = 0x10,
+    MENU_MODAL_STACK_PREVIOUS_WIDGET = 0x18, MENU_MODAL_STACK_PREVIOUS_FOCUS = 0x20,
+    MENU_MANAGER_POP_BASE_MODAL = 0x1555bc4,
     MENU_MANAGER_UI_RECT = 0x120, MENU_MANAGER_SURFACE_RECT = 0x130,
     MENU_TITLE_TYPE = 0x2388368, MENU_BUTTON_TYPE = 0x24ba740, MENU_MANAGER_TYPE = 0x24de7f0,
     MENU_SETTINGS_TYPE = 0x23bfce0, MENU_SETTINGS_PANE_TYPE = 0x23c00f0,
@@ -26,6 +31,7 @@ enum {
     MENU_HOT_FIND_WIDGET = 0x125bf1c, MENU_HOT_ROOT_WIDGET = 0x125c314,
     MENU_QUEST_SHORTCUT_TYPE = 0x24b5780,
     MENU_UI_BOUNDS = 0x5bd458, MENU_UI_HIT_TEST = 0x5c16c4,
+    MENU_UI_FLAGS = 0x90, MENU_UI_VISIBLE = 1,
     MENU_PROFILE_MANAGER_SLOT = 0x2569fa8, MENU_PROFILE_MANAGER_TYPE = 0x23bdad0,
     MENU_PROFILE_CURRENT = 0x9eec48, MENU_REFLECTION_SLOT = 0x2599a18,
     MENU_RESOLVE_HANDLE = 0x14f39cc, MENU_RELEASE_HANDLE = 0x14d9154,
@@ -39,9 +45,9 @@ enum {
     MENU_SCROLL_CONTENT = 0xc8, MENU_SCROLL_OFFSET = 0x150, MENU_SCROLL_MINIMUM = 0x1c4,
     MENU_SCROLL_MAXIMUM = 0x1cc, MENU_SCROLL_AXES = 0x1d4,
     MENU_SLIDER_SET_VALUE = 0x163ba30, MENU_SPEED_SLIDER_SET_VALUE = 0x2977c4,
-    MENU_SETTINGS_LIST_DRAW = 0xa169a4, MENU_PROFILE_ROW_DRAW = 0x5f6874,
+    MENU_SETTINGS_LIST_DRAW = 0xa169a4, MENU_PROFILE_LIST_DRAW = 0x12bd424,
     MENU_PROFILE_HAS_CURRENT = 0x9ef4dc, MENU_PROFILE_BORDER_RETURN = 0x5f79f8,
-    MENU_GRAPHICS_FILL_RECT = 0x154ee28, MENU_GRAPHICS_COLOR = 0x38, MENU_HIGHLIGHT_INSET = 4,
+    MENU_GRAPHICS_FILL_RECT = 0x154ee28, MENU_GRAPHICS_COLOR = 0x38,
     MENU_SETTINGS_LIST_SCROLL = 0xc0, MENU_GRAPHICS_OFFSET = 0x10, MENU_GRAPHICS_CLIP = 0x28,
     MENU_GRAPHICS_DRAW_MODE = 0x50, MENU_GRAPHICS_COLORIZE_IMAGES = 0x54,
     MENU_GRAPHICS_ADDITIVE = 1,
@@ -238,6 +244,47 @@ static void menu_capture_button(void *cpu, game_menu_view *view, uint64_t widget
     menu_register_control(view, target, clip);
 }
 
+static game_menu_target menu_dialog_close(void *cpu, const game_menu_view *view, uint64_t widget,
+                                         const int32_t *source, const int32_t *dest)
+{
+    auto target = menu_control(cpu, view, widget, GAME_MENU_B, source, dest);
+    target.anchor = GAME_MENU_DIALOG_CLOSE;
+    return target;
+}
+
+static void menu_register_dialog_tab(game_menu_view *view, game_menu_target target, bool right,
+                                     game_menu_rect edge)
+{
+    target.button = right ? GAME_MENU_RB : GAME_MENU_LB;
+    target.anchor = right ? GAME_MENU_DIALOG_TAB_RIGHT : GAME_MENU_DIALOG_TAB_LEFT;
+    target.anchor_bounds = edge;
+    menu_register_control(view, target, view->surface);
+}
+
+// Activities and Thymed Events use tabs whose right trim extends past their hit boxes.
+static constexpr float menu_hot_tab_right_trim = 0.085f;
+
+static void menu_extend_dialog_tabs(game_menu_rect (&edges)[2], game_menu_rect bounds, float right_trim = 0)
+{
+    if (!edges[0].w || bounds.x < edges[0].x) edges[0] = bounds;
+    bounds.w *= 1 + right_trim;
+    if (!edges[1].w || bounds.x + bounds.w > edges[1].x + edges[1].w) edges[1] = bounds;
+}
+
+static void menu_hide_info_art(game_menu_view *view, uint64_t widget)
+{
+    if (view->collect_info_art && widget && view->hidden_info_count < GAME_MENU_INFO_WIDGETS)
+        view->hidden_info[view->hidden_info_count++] = widget;
+}
+
+static game_menu_target menu_dialog_info(void *cpu, const game_menu_view *view, uint64_t widget, unsigned button,
+                                        const int32_t *source, const int32_t *dest)
+{
+    auto target = menu_control(cpu, view, widget, button, source, dest);
+    target.anchor = GAME_MENU_REPLACE_INFO;
+    return target;
+}
+
 static void menu_focus_node(game_menu_view *view, unsigned slot, game_menu_target target,
                             unsigned up, unsigned down, unsigned left, unsigned right,
                             bool corners = false, uint64_t slider = 0, const char *name = nullptr)
@@ -391,7 +438,7 @@ static void menu_capture_settings(void *cpu, game_menu_view *view, const int32_t
     const unsigned exit_id = article ? MENU_SETTINGS_BACK_ID : MENU_SETTINGS_CLOSE_ID;
     const uint64_t back = menu_find_child(cpu, pane, MENU_BUTTON_TYPE, (int)exit_id);
     menu_capture_button(cpu, view, back, GAME_MENU_B, settings, 0xc0, MENU_SETTINGS_RELEASE,
-                        dialog, source, dest, GAME_MENU_CIRCULAR_INSET);
+                        dialog, source, dest, article ? GAME_MENU_CIRCULAR_INSET : GAME_MENU_DIALOG_CLOSE);
     const uint64_t list = menu_find_child(cpu, pane, MENU_SETTINGS_LIST_TYPE, -1);
     if (!list) return;
     const uint64_t scroll = menu_read_pointer(cpu, list + MENU_SETTINGS_LIST_SCROLL);
@@ -415,6 +462,18 @@ static void menu_capture_settings(void *cpu, game_menu_view *view, const int32_t
     }
 }
 
+static uint64_t menu_title_quest_widget(void *cpu)
+{
+    const uint64_t base = kGuestModules[2].base;
+    const uint64_t lookup = base + 0x5beb44; /* UIWidgetRegistry::GetWidget */
+    if (!menu_read_pointer(cpu, base + 0x256a0d8) || !startup_has_code(lookup)) return 0;
+    const unsigned char name[24] = {42, 'U', 'I', 'M', 'a', 'i', 'n', 'M', 'e', 'n', 'u',
+                                     'Q', 'u', 'e', 's', 't', 'B', 'u', 't', 't', 'o', 'n'};
+    const unsigned long long args[] = {startup_guest_ptr(cpu, name)};
+    unsigned long long widget = 0;
+    return startup_guest_callback_result(cpu, lookup, args, 1, &widget) ? 0 : widget;
+}
+
 static void menu_capture_title(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
 {
     enum { PLAY = 1, PROFILE };
@@ -434,18 +493,12 @@ static void menu_capture_title(void *cpu, game_menu_view *view, const int32_t *s
         const int id = shortcuts[i].id;
         const uint64_t widget = menu_find_child(cpu, view->owner, MENU_BUTTON_TYPE, id);
         menu_capture_button(cpu, view, widget, shortcuts[i].button, view->owner, 0xb8, MENU_TITLE_RELEASE,
-                            view->surface, source, dest);
+                            view->surface, source, dest,
+                            shortcuts[i].button == GAME_MENU_VIEW ? GAME_MENU_HEADER : GAME_MENU_OVERLAP);
     }
     menu_capture_focus(view, view->surface);
     const uint64_t base = kGuestModules[2].base;
-    const uint64_t lookup = base + 0x5beb44; /* UIWidgetRegistry::GetWidget */
-    if (menu_read_pointer(cpu, base + 0x256a0d8) && startup_has_code(lookup)) {
-        /* The game itself uses this key in MainMenu's quest button handler. */
-        const unsigned char name[24] = {42, 'U', 'I', 'M', 'a', 'i', 'n', 'M', 'e', 'n', 'u',
-                                         'Q', 'u', 'e', 's', 't', 'B', 'u', 't', 't', 'o', 'n'};
-        const unsigned long long args[] = {startup_guest_ptr(cpu, name)};
-        unsigned long long widget = 0;
-        if (startup_guest_callback_result(cpu, lookup, args, 1, &widget) || !widget) return;
+    if (const uint64_t widget = menu_title_quest_widget(cpu)) {
         game_menu_target target = {0};
         if (menu_has_type(cpu, widget, MENU_QUEST_SHORTCUT_TYPE)) {
             /* The HUD's quest button uses UIWidget, which lives outside the Sexy::Widget tree.
@@ -469,7 +522,7 @@ static void menu_capture_title(void *cpu, game_menu_view *view, const int32_t *s
         } else if (menu_has_type(cpu, widget, MENU_BUTTON_TYPE) || menu_has_type(cpu, widget, MENU_HOT_BUTTON_TYPE)) {
             target = menu_control(cpu, view, widget, GAME_MENU_X, source, dest);
         }
-        target.anchor = GAME_MENU_TAB_LEFT;
+        target.anchor = GAME_MENU_HEADER;
         menu_register_control(view, target, view->surface);
     }
 }
@@ -536,11 +589,9 @@ static void menu_capture_quests(void *cpu, game_menu_view *view, uint64_t quests
     const uint64_t instance = menu_read_pointer(cpu, quests + 0xe8);
     const uint64_t close = menu_hot_widget(cpu, instance, "CloseButton");
     if (menu_has_type(cpu, close, MENU_HOT_BUTTON_TYPE))
-        menu_register_control(view, menu_control(cpu, view, close, GAME_MENU_B, source, dest), view->surface);
+        menu_register_control(view, menu_dialog_close(cpu, view, close, source, dest), view->surface);
     const uint64_t header = menu_hot_widget(cpu, instance, "TabButtonList");
     if (!menu_has_type(cpu, header, MENU_HOT_BUTTON_LIST_TYPE)) return;
-    game_menu_rect strip;
-    if (!menu_widget_rect(cpu, header, view->manager, &strip)) return;
     const uint64_t first = menu_read_pointer(cpu, header + 0x210);
     const uint64_t end = menu_read_pointer(cpu, header + 0x218);
     const uint64_t categories = menu_read_pointer(cpu, quests + 0x1a0);
@@ -552,12 +603,16 @@ static void menu_capture_quests(void *cpu, game_menu_view *view, uint64_t quests
 
     /* The native tab handler pairs the button-list order with TabWidget1, TabWidget2, etc. */
     game_menu_target tabs[GAME_MENU_QUEST_TABS] = {0};
+    game_menu_rect edges[2] = {};
     unsigned tab_count = 0;
     for (uint64_t slot = first; slot < end && slot - first < 8 * 32; slot += 8) {
         const uint64_t widget = menu_read_pointer(cpu, slot);
         if (!menu_has_type(cpu, widget, MENU_HOT_BUTTON_TYPE)) continue;
         if (tab_count == count) break;
         tabs[tab_count++] = menu_control(cpu, view, widget, GAME_MENU_LB, source, dest);
+        game_menu_rect bounds;
+        if (menu_widget_rect(cpu, widget, view->manager, &bounds))
+            menu_extend_dialog_tabs(edges, menu_surface_bounds(bounds, source, dest), menu_hot_tab_right_trim);
     }
     if (tab_count != count) return;
 
@@ -576,15 +631,11 @@ static void menu_capture_quests(void *cpu, game_menu_view *view, uint64_t quests
     }
     if (!prefab) return;
     view->input_owner = prefab;
-    const game_menu_rect anchor = menu_surface_bounds(strip, source, dest);
     for (unsigned side = 0; side < 2; ++side) {
         for (unsigned step = 1; step < tab_count; ++step) {
             const unsigned i = (active + (side ? step : tab_count - step)) % tab_count;
             if (!tabs[i].enabled) continue;
-            tabs[i].button = side ? GAME_MENU_RB : GAME_MENU_LB;
-            tabs[i].anchor = side ? GAME_MENU_TAB_RIGHT : GAME_MENU_TAB_LEFT;
-            tabs[i].anchor_bounds = anchor;
-            menu_register_control(view, tabs[i], view->surface);
+            menu_register_dialog_tab(view, tabs[i], side != 0, edges[side]);
             break;
         }
     }
@@ -602,11 +653,11 @@ static void menu_capture_profiles(void *cpu, game_menu_view *view, uint64_t prof
     view->input_owner = profiles;
     const uint64_t close = menu_find_child(cpu, profiles, MENU_BUTTON_TYPE, 0);
     menu_capture_button(cpu, view, close, GAME_MENU_B, profiles, 0xc0, MENU_PROFILES_RELEASE,
-                        clip, source, dest, GAME_MENU_CIRCULAR_INSET);
+                        clip, source, dest, GAME_MENU_DIALOG_CLOSE);
     const uint64_t scroll = menu_find_child(cpu, profiles, MENU_SCROLL_PVZ2_TYPE, -1);
     menu_capture_scroll(cpu, view, scroll, source, dest);
     if (!view->scroll_widget || menu_read_pointer(cpu, scroll + MENU_WIDGET_PARENT) != profiles) return;
-    const uint64_t list = menu_read_pointer(cpu, scroll + 0xc8);
+    const uint64_t list = menu_read_pointer(cpu, scroll + MENU_SCROLL_CONTENT);
     if (!menu_has_type(cpu, list, MENU_PROFILE_LIST_TYPE)) return;
     view->selection_group = GAME_MENU_LIST_PROFILES;
     view->viewport = game_menu_clip(view->viewport, clip);
@@ -623,8 +674,8 @@ static void menu_capture_profiles(void *cpu, game_menu_view *view, uint64_t prof
         const uint64_t profile = menu_read_pointer(cpu, row + 0x2d0);
         if (!profile) {
             game_menu_target add = menu_control(cpu, view, row, GAME_MENU_Y, source, dest);
-            add.anchor = GAME_MENU_CENTER;
-            add.anchor_bounds = {add.bounds.x + add.bounds.w * 0.19f, add.bounds.y, 0, add.bounds.h};
+            add.inline_glyph = GAME_MENU_INLINE_ADD_PLAYER;
+            add.hide_prompt = 1;
             menu_register_control(view, add, view->viewport);
             continue;
         }
@@ -639,6 +690,7 @@ static void menu_capture_profiles(void *cpu, game_menu_view *view, uint64_t prof
         const uint64_t pencil = menu_find_child(cpu, row, MENU_BUTTON_TYPE, 0);
         item->action = menu_native_button(cpu, view, pencil, GAME_MENU_A, row + 0x2c8,
                                           MENU_PROFILE_PENCIL_RELEASE, source, dest);
+        item->action.hide_prompt = 1;
     }
 }
 
@@ -660,6 +712,79 @@ static uint64_t menu_visible_title(void *cpu)
     return menu_has_type(cpu, title, MENU_TITLE_TYPE) && menu_flag(cpu, title, MENU_WIDGET_VISIBLE) ? title : 0;
 }
 
+static uint64_t menu_active_modal(void *cpu, uint64_t manager, uint64_t title)
+{
+    const uint64_t modal = menu_read_pointer(cpu, manager + MENU_MANAGER_MODAL);
+    if (modal || !title) return modal;
+
+    // Skip Base Game removes its widget without popping its modal record.
+    const uint64_t pane = menu_read_pointer(cpu, title + 0xd0);
+    const uint64_t profiles = menu_pane_content(cpu, pane);
+    game_menu_rect bounds;
+    if (!menu_has_type(cpu, profiles, MENU_PROFILES_TYPE) ||
+        !menu_widget_rect(cpu, profiles, manager, &bounds)) return 0;
+
+    const uint64_t entry = kGuestModules[2].base + MENU_MANAGER_POP_BASE_MODAL;
+    if (menu_read_pointer(cpu, manager + MENU_MANAGER_MODAL_STACK_SIZE) < 2 || !startup_has_code(entry)) return 0;
+    const uint64_t tail = menu_read_pointer(cpu, manager + MENU_MANAGER_MODAL_STACK_TAIL);
+    const uint64_t previous = menu_read_pointer(cpu, tail);
+    if (!previous || menu_read_pointer(cpu, previous + MENU_MODAL_STACK_WIDGET) != pane ||
+        menu_read_pointer(cpu, tail + MENU_MODAL_STACK_PREVIOUS_WIDGET) != pane) return 0;
+    const uint64_t dismissed = menu_read_pointer(cpu, tail + MENU_MODAL_STACK_WIDGET);
+    if (!dismissed || dismissed == pane) return 0;
+
+    // The saved keyboard focus can still refer to the editor that the player list replaced.
+    auto *saved_focus = startup_host_ptr(cpu, tail + MENU_MODAL_STACK_PREVIOUS_FOCUS);
+    const uint64_t old_focus = menu_read_pointer(cpu, tail + MENU_MODAL_STACK_PREVIOUS_FOCUS), no_focus = 0;
+    memcpy(saved_focus, &no_focus, sizeof no_focus);
+    const unsigned long long args[] = {manager, dismissed};
+    startup_guest_callback(cpu, entry, args, 2);
+    if (menu_read_pointer(cpu, manager + MENU_MANAGER_MODAL_STACK_TAIL) == tail)
+        memcpy(saved_focus, &old_focus, sizeof old_focus);
+    return menu_read_pointer(cpu, manager + MENU_MANAGER_MODAL);
+}
+
+struct menu_draw_flags {
+    struct { uint8_t *flags; uint8_t mask; } hidden[GAME_MENU_INFO_WIDGETS + 16];
+    unsigned count;
+
+    void hide(uint8_t *flags, uint8_t mask) {
+        if (count == _countof(hidden) || !(*flags & mask)) return;
+        hidden[count++] = {flags, mask};
+        *flags &= ~mask;
+    }
+
+    void restore() const {
+        for (unsigned i = 0; i < count; ++i) *hidden[i].flags |= hidden[i].mask;
+    }
+};
+
+static void menu_hide_title_buttons(void *cpu, menu_draw_flags *draw)
+{
+    if (!startup.menu_layout_supported) return;
+    __try {
+        const uint64_t title = menu_visible_title(cpu);
+        if (!title) return;
+        const uint64_t manager = menu_read_pointer(cpu, title + MENU_WIDGET_MANAGER);
+        if (!menu_has_type(cpu, manager, MENU_MANAGER_TYPE) ||
+            (!menu_active_modal(cpu, manager, title) && !startup.menu_announcements &&
+             !menu_find_child(cpu, manager, MENU_QUEST_DIALOG_TYPE, -1))) return;
+
+        const uint64_t end = title + 8;
+        uint64_t node = menu_read_pointer(cpu, title + 0x10);
+        for (unsigned i = 0; i < 64 && node && node != end; ++i, node = menu_read_pointer(cpu, node + 8)) {
+            const uint64_t widget = menu_read_pointer(cpu, node + 16);
+            if (widget && menu_read_pointer(cpu, widget + MENU_WIDGET_PARENT) == title &&
+                (menu_has_type(cpu, widget, MENU_BUTTON_TYPE) || menu_has_type(cpu, widget, MENU_HOT_BUTTON_TYPE)))
+                draw->hide((uint8_t *)startup_host_ptr(cpu, widget + MENU_WIDGET_VISIBLE), 1);
+        }
+        const uint64_t quest = menu_title_quest_widget(cpu);
+        if (menu_has_type(cpu, quest, MENU_QUEST_SHORTCUT_TYPE))
+            draw->hide((uint8_t *)startup_host_ptr(cpu, quest + MENU_UI_FLAGS), MENU_UI_VISIBLE);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 enum {
     MENU_EDITOR_NAME = 1, MENU_EDITOR_PRIMARY, MENU_EDITOR_DELETE,
     MENU_EDITOR_PRIVACY = MENU_EDITOR_DELETE, MENU_EDITOR_AGREEMENT,
@@ -667,8 +792,8 @@ enum {
 
 static void startup_capture_editor_keyboard_focus(void *cpu)
 {
-    const uint64_t field = startup.input.edit_field.widget;
-    if (!startup.menu_layout_supported || startup.keyboard == GAME_KEYBOARD_HIDDEN || !field) return;
+    auto &field = startup.input.edit_field;
+    if (!startup.menu_layout_supported || startup.keyboard == GAME_KEYBOARD_HIDDEN || !field.widget) return;
     __try {
         const uint64_t title = menu_visible_title(cpu);
         if (!title) return;
@@ -677,8 +802,10 @@ static void startup_capture_editor_keyboard_focus(void *cpu)
         if (!menu_has_type(cpu, manager, MENU_MANAGER_TYPE) ||
             menu_read_pointer(cpu, manager + MENU_MANAGER_MODAL) != pane) return;
         const uint64_t editor = menu_pane_content(cpu, pane);
-        if (menu_has_type(cpu, editor, MENU_EDITOR_TYPE) && menu_read_pointer(cpu, editor + 0xd0) == field)
+        if (menu_has_type(cpu, editor, MENU_EDITOR_TYPE) && menu_read_pointer(cpu, editor + 0xd0) == field.widget) {
+            field.profile_name = true;
             startup.menu_focus[GAME_MENU_FOCUS_EDITOR] = {editor, MENU_EDITOR_NAME};
+        }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
@@ -737,9 +864,22 @@ static void menu_capture_editor(void *cpu, game_menu_view *view, uint64_t editor
     view->focus.group = GAME_MENU_FOCUS_EDITOR;
     view->focus.default_slot = MENU_EDITOR_NAME;
     const uint64_t field = menu_read_pointer(cpu, editor + 0xd0);
-    const game_menu_target name = menu_has_type(cpu, field, MENU_EDIT_FIELD_TYPE) &&
-                                  menu_read_pointer(cpu, field + MENU_WIDGET_PARENT) == editor ?
+    auto name = menu_has_type(cpu, field, MENU_EDIT_FIELD_TYPE) &&
+                menu_read_pointer(cpu, field + MENU_WIDGET_PARENT) == editor ?
         menu_control(cpu, view, field, GAME_MENU_A, source, dest) : game_menu_target{};
+    if (name.enabled) {
+        const uint64_t scale_source = menu_read_pointer(cpu, menu_read_pointer(cpu,
+            kGuestModules[2].base + MENU_UI_SCALE_SLOT));
+        const float scale = scale_source ? menu_read_float(cpu, scale_source + MENU_UI_PIXEL_SCALE) : 0;
+        if (scale > 0 && scale <= 16) {
+            // The editor draws the box at the field's height but insets the text widget horizontally.
+            // Match the native rounding of the left inset and the total width reduction separately.
+            const float sx = (float)dest[2] / source[2];
+            name.anchor_bounds = name.bounds;
+            name.anchor_bounds.x -= truncf(10 * scale) * sx;
+            name.anchor_bounds.w += truncf(20 * scale) * sx;
+        }
+    }
     const auto button = [&](int id, unsigned binding = GAME_MENU_A) {
         const uint64_t widget = menu_find_child(cpu, editor, MENU_BUTTON_TYPE, id);
         return menu_native_button(cpu, view, widget, binding, editor + 0xb8, MENU_EDITOR_RELEASE, source, dest);
@@ -772,17 +912,21 @@ static void menu_capture_editor(void *cpu, game_menu_view *view, uint64_t editor
     menu_capture_focus(view, clip);
 }
 
-static uint64_t menu_confirm_handler(void *cpu, uint64_t buttons, uint64_t button, unsigned button_count = 2)
+static uint64_t menu_confirm_callback(void *cpu, uint64_t buttons, uint64_t button, unsigned button_count)
 {
     const uint64_t first = menu_read_pointer(cpu, buttons + 0xc0);
     const uint64_t end = menu_read_pointer(cpu, buttons + 0xc8);
     if (!first || end < first || end - first != button_count * 0x40) return 0;
     for (uint64_t row = first; row < end; row += 0x40) {
-        if (menu_read_pointer(cpu, row) != button) continue;
-        const uint64_t callback = menu_read_pointer(cpu, row + 0x30);
-        if (menu_has_type(cpu, callback, 0x239cfb8)) return menu_read_pointer(cpu, callback + 0x10);
+        if (menu_read_pointer(cpu, row) == button) return menu_read_pointer(cpu, row + 0x30);
     }
     return 0;
+}
+
+static uint64_t menu_confirm_handler(void *cpu, uint64_t buttons, uint64_t button, unsigned button_count = 2)
+{
+    const uint64_t callback = menu_confirm_callback(cpu, buttons, button, button_count);
+    return menu_has_type(cpu, callback, 0x239cfb8) ? menu_read_pointer(cpu, callback + 0x10) : 0;
 }
 
 static void menu_capture_confirmation(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
@@ -831,7 +975,7 @@ static void menu_capture_confirmation(void *cpu, game_menu_view *view, const int
 #include "guest_almanac.h"
 #include "guest_store.h"
 
-static void startup_capture_main_menu(void *cpu, game_menu_view *view)
+static void startup_capture_main_menu(void *cpu, game_menu_view *view, bool collect_info_art = false)
 {
     memset(view, 0, sizeof *view);
     if (!startup.menu_layout_supported) return;
@@ -839,6 +983,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view)
         view->screen = "keyboard";
         return;
     }
+    view->collect_info_art = collect_info_art;
     __try {
         const uint64_t title = menu_visible_title(cpu);
         const uint64_t app = menu_read_pointer(cpu,
@@ -856,7 +1001,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view)
         if (view->surface.w <= 0 || view->surface.h <= 0) return;
         view->scale = (float)dest[3] / source[3];
         view->manager = manager;
-        const uint64_t modal = menu_read_pointer(cpu, manager + MENU_MANAGER_MODAL);
+        const uint64_t modal = menu_active_modal(cpu, manager, title);
         view->modal = modal != 0;
         view->owner = modal ? modal : title;
         view->input_owner = view->owner;
@@ -943,28 +1088,32 @@ static const game_menu_target *menu_target(const game_menu_view *view, uint64_t 
     return NULL;
 }
 
-static bool menu_draw_settings_selection(void *cpu, unsigned long long pc)
+static bool menu_draw_list_selection(void *cpu, unsigned long long pc, bool profiles)
 {
     const uint64_t row = startup.menu_highlight_widget;
-    if (!row || startup.menu_selection_group != GAME_MENU_LIST_SETTINGS ||
+    const unsigned group = profiles ? GAME_MENU_LIST_PROFILES : GAME_MENU_LIST_SETTINGS;
+    if (!row || startup.menu_selection_group != group ||
         startup_current_thread(cpu) != &startup.main_thread) return false;
     const auto *x = cpu_x(cpu);
-    const uint64_t list = x[0], graphics = x[1];
-    const uint64_t scroll = menu_read_pointer(cpu, list + MENU_SETTINGS_LIST_SCROLL);
+    const uint64_t backing = x[0], graphics = x[1];
+    const uint64_t scroll = profiles ? backing : menu_read_pointer(cpu, backing + MENU_SETTINGS_LIST_SCROLL);
     const uint64_t content = scroll ? menu_read_pointer(cpu, scroll + MENU_SCROLL_CONTENT) : 0;
-    if (!graphics || !content || menu_read_pointer(cpu, scroll + MENU_WIDGET_PARENT) != list ||
+    if (!graphics || !content ||
         menu_read_pointer(cpu, content + MENU_WIDGET_PARENT) != scroll ||
         menu_read_pointer(cpu, row + MENU_WIDGET_PARENT) != content ||
         !menu_flag(cpu, row, MENU_WIDGET_VISIBLE) ||
         menu_read_int(cpu, graphics + MENU_GRAPHICS_DRAW_MODE) ||
         menu_flag(cpu, graphics, MENU_GRAPHICS_COLORIZE_IMAGES)) return false;
+    const uint64_t scroll_parent = menu_read_pointer(cpu, scroll + MENU_WIDGET_PARENT);
+    if (profiles ? !menu_has_type(cpu, scroll_parent, MENU_PROFILES_TYPE) : scroll_parent != backing) return false;
 
     const auto bounds = [&](uint64_t widget) {
         int32_t rect[4];
         memcpy(rect, startup_host_ptr(cpu, widget + MENU_WIDGET_BOUNDS), sizeof rect);
         return game_menu_rect{(float)rect[0], (float)rect[1], (float)rect[2], (float)rect[3]};
     };
-    const auto panel = bounds(list), viewport = bounds(scroll);
+    const auto panel = bounds(backing);
+    const auto viewport = profiles ? game_menu_rect{0, 0, panel.w, panel.h} : bounds(scroll);
     const auto parent = bounds(content), selected = bounds(row);
     const float tx = truncf(menu_read_float(cpu, graphics + MENU_GRAPHICS_OFFSET));
     const float ty = truncf(menu_read_float(cpu, graphics + MENU_GRAPHICS_OFFSET + 4));
@@ -972,7 +1121,10 @@ static bool menu_draw_settings_selection(void *cpu, unsigned long long pc)
     auto *clip = startup_host_ptr(cpu, graphics + MENU_GRAPHICS_CLIP);
     int32_t saved_clip[4];
     memcpy(saved_clip, clip, sizeof saved_clip);
-    const auto visible = game_menu_clip({tx, ty, panel.w, panel.h},
+    // Keep the tint inside the recessed trim. Scale the inset with the live panel.
+    const float frame_inset = ceilf(panel.h * 0.01f);
+    const auto visible = game_menu_clip({tx + frame_inset, ty + frame_inset,
+                                         panel.w - 2 * frame_inset, panel.h - 2 * frame_inset},
         {tx + viewport.x, ty + viewport.y, viewport.w, viewport.h});
     const auto strip = game_menu_clip(game_menu_clip(visible, {tx, row_y, panel.w, selected.h}),
         {(float)saved_clip[0], (float)saved_clip[1], (float)saved_clip[2], (float)saved_clip[3]});
@@ -981,8 +1133,8 @@ static bool menu_draw_settings_selection(void *cpu, unsigned long long pc)
     // The list's nine-slice supplies the rounded mask and shading. Apply the
     // selection to that backing at its own draw point, before descendants and
     // the rail are painted. The tint raises the cream interior to warm white.
-    const unsigned long long args[] = {list, graphics};
-    ((void (*)(void *, unsigned long long))startup.menu_native_row_draw[0])(cpu, pc);
+    const unsigned long long args[] = {backing, graphics};
+    ((void (*)(void *, unsigned long long))startup.menu_native_list_draw[profiles])(cpu, pc);
 
     const int32_t strip_clip[] = {(int32_t)strip.x, (int32_t)strip.y, (int32_t)strip.w, (int32_t)strip.h};
     const int32_t tint[] = {16, 25, 65, 255};
@@ -1005,31 +1157,11 @@ static bool menu_draw_settings_selection(void *cpu, unsigned long long pc)
     return true;
 }
 
-static void menu_draw_settings_list(void *cpu, unsigned long long pc)
+static void menu_draw_list_backing(void *cpu, unsigned long long pc)
 {
-    if (!menu_draw_settings_selection(cpu, pc))
-        ((void (*)(void *, unsigned long long))startup.menu_native_row_draw[0])(cpu, pc);
-}
-
-static void menu_draw_selected_profile_row(void *cpu, unsigned long long pc)
-{
-    const unsigned long long *x = cpu_x(cpu);
-    if (startup_current_thread(cpu) == &startup.main_thread && startup.menu_highlight_widget &&
-        startup.menu_highlight_widget == x[0] &&
-        startup.menu_selection_group == GAME_MENU_LIST_PROFILES) {
-        const uint64_t graphics = x[1];
-        const unsigned long long args[] = {graphics, MENU_HIGHLIGHT_INSET, 0,
-            (unsigned)startup.menu_highlight_width,
-            (unsigned)menu_read_int(cpu, x[0] + MENU_WIDGET_BOUNDS + 12)};
-        const int32_t highlight[] = {0xfc, 0xfb, 0xf6, 0xff};
-        void *color = startup_host_ptr(cpu, graphics + MENU_GRAPHICS_COLOR);
-        int32_t saved[4];
-        memcpy(saved, color, sizeof saved);
-        memcpy(color, highlight, sizeof highlight);
-        startup_guest_callback(cpu, kGuestModules[2].base + MENU_GRAPHICS_FILL_RECT, args, 5);
-        memcpy(color, saved, sizeof saved);
-    }
-    ((void (*)(void *, unsigned long long))startup.menu_native_row_draw[1])(cpu, pc);
+    const bool profiles = pc == kGuestModules[2].base + MENU_PROFILE_LIST_DRAW;
+    if (!menu_draw_list_selection(cpu, pc, profiles))
+        ((void (*)(void *, unsigned long long))startup.menu_native_list_draw[profiles])(cpu, pc);
 }
 
 static void menu_draw_profile_border(void *cpu, unsigned long long pc)
@@ -1059,15 +1191,15 @@ static void menu_set_guest_hook(uint64_t entry, void *hook, void **native, bool 
     }
 }
 
-static void startup_set_menu_row_drawing(bool install)
+static void startup_set_menu_list_drawing(bool install)
 {
     const uint64_t base = kGuestModules[2].base;
-    if (!startup.menu_layout_supported || !startup_has_code(base + MENU_GRAPHICS_FILL_RECT)) return;
-    menu_set_guest_hook(base + MENU_SETTINGS_LIST_DRAW, (void *)menu_draw_settings_list,
-                        &startup.menu_native_row_draw[0], install);
-    menu_set_guest_hook(base + MENU_PROFILE_ROW_DRAW, (void *)menu_draw_selected_profile_row,
-                        &startup.menu_native_row_draw[1], install);
-    if (startup.menu_native_row_draw[1])
+    if (!startup.menu_layout_supported) return;
+    menu_set_guest_hook(base + MENU_SETTINGS_LIST_DRAW, (void *)menu_draw_list_backing,
+                        &startup.menu_native_list_draw[0], install);
+    menu_set_guest_hook(base + MENU_PROFILE_LIST_DRAW, (void *)menu_draw_list_backing,
+                        &startup.menu_native_list_draw[1], install);
+    if (startup.menu_native_list_draw[1])
         menu_set_guest_hook(base + MENU_PROFILE_HAS_CURRENT, (void *)menu_draw_profile_border,
                            &startup.menu_native_profile_border, install);
 }
@@ -1167,8 +1299,7 @@ static int startup_update_announcements(void *cpu, const game_menu_view *view, g
             const float y = (event->y - view->surface.y) / view->surface.h;
             const float travel = (event->x - startup.menu_announcement_pointer_x) / view->surface.w;
             if (travel > 0.07f || travel < -0.07f) intent.adjust = travel > 0 ? -1 : 1;
-            else if (y > 0.93f && y < 0.98f && x >= 0.015f && x < 0.29f)
-                pressed |= 1u << (x < 0.08f ? GAME_MENU_A : x < 0.156f ? GAME_MENU_B : GAME_MENU_Y);
+            else if (const unsigned footer = game_announcement_footer_press(x, y)) pressed |= footer;
             else if (y > 0.325f && y < 0.675f) {
                 if (x < 0.20f || x > 0.80f) intent.adjust = x < 0.20f ? -1 : 1;
                 else pressed |= 1u << GAME_MENU_A;
@@ -1211,22 +1342,6 @@ static void startup_capture_menu_highlight(void *cpu, const game_menu_view &view
         if (startup.input.menu_pad.enabled) arcade_show_focus(cpu, view, row);
         return;
     }
-    if (view.selection_group == GAME_MENU_LIST_SETTINGS) {
-        startup.menu_highlight_widget = item->widget;
-        return;
-    }
-    const int32_t width = menu_read_int(cpu, item->widget + MENU_WIDGET_BOUNDS + 8);
-    /* Leave room for the panel frame and the live scrollbar gutter. */
-    int32_t right = width - MENU_HIGHLIGHT_INSET;
-    if (view.scrollbar.w > 0) {
-        const float rail = (view.scrollbar.x - item->bounds.x) / item->bounds.w;
-        if (rail >= 0 && rail < 1) {
-            const int32_t edge = (int32_t)floorf(rail * width);
-            if (edge < right) right = edge;
-        }
-    }
-    if (right <= MENU_HIGHLIGHT_INSET) return;
-    startup.menu_highlight_width = right - MENU_HIGHLIGHT_INSET;
     startup.menu_highlight_widget = item->widget;
 }
 
@@ -1294,8 +1409,7 @@ static int startup_update_main_menu(void *cpu)
             return 1;
         }
     }
-    if (!startup.input.count && view.map_events.count && intent.step > 0 &&
-        pad->y < -0.45f && -pad->y > fabsf(pad->x)) {
+    if (!startup.input.count && view.map_events.count && intent.stick_down_pressed) {
         startup.map_events_owner = view.owner;
         startup.map_event_selected = view.map_events.entries[0].widget;
         startup.map_events_down = false;

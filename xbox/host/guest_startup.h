@@ -549,15 +549,14 @@ typedef struct {
     uint64_t menu_highlight_widget;
     uint64_t arcade_focus_owner;
     void *arcade_native_hub_update;
-    int32_t menu_highlight_width;
-    void *menu_native_row_draw[2];
+    void *menu_native_list_draw[2];
     void *menu_native_button_draw, *menu_native_button_icon, *menu_native_button_text;
-    void *menu_native_review_draw;
+    void *menu_native_review_draw, *menu_native_narration_font;
     uint64_t menu_review_drawing, menu_inline_button, menu_inline_button_drawing;
     game_menu_target menu_inline_target;
     game_menu_inline_glyph menu_inline_drawn;
     game_menu_rect menu_inline_transform, menu_inline_clip;
-    uint64_t menu_face_widget, menu_button_drawing;
+    uint64_t menu_face_widget, menu_button_drawing, menu_empty_heart_widget, menu_pause_volume_label;
     game_menu_rect menu_face_icon;
     float menu_face_left_fraction;
     void *menu_native_profile_border;
@@ -3229,9 +3228,10 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup.dispatch = disp;
     startup.code_lo = lo;
     startup.code_hi = *(const unsigned long long *)((char *)cpu + SNX_CPU_CODE_HI);
-    startup_set_menu_row_drawing(true);
+    startup_set_menu_list_drawing(true);
     startup_set_button_focus_drawing(true);
     startup_set_map_inline_drawing(true);
+    startup_set_narration_inline_drawing(true);
     startup_set_gameplay_hooks(true);
     gameplay_reset_board();
     startup_set_menu_navigation(true);
@@ -3383,12 +3383,19 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             if (draw_flag) *draw_flag = 0;
             game_menu_view view = {0};
             if (video && video->menu_present && startup.input.menu_pad.device)
-                startup_capture_main_menu(cpu, &view);
+                startup_capture_main_menu(cpu, &view, true);
             const uint64_t draw_selected = startup_menu_frame_selection(view);
             startup_capture_button_focus(cpu, view, draw_selected);
             startup_capture_inline_text(cpu, view, draw_selected);
             startup_capture_menu_highlight(cpu, view);
+            menu_draw_flags hidden_widgets = {};
+            menu_hide_title_buttons(cpu, &hidden_widgets);
+            // Keep the guest controls available to both controller and pointer input.
+            // Suppress their native artwork only during this draw.
+            for (unsigned i = 0; i < view.hidden_info_count; ++i)
+                hidden_widgets.hide((uint8_t *)startup_host_ptr(cpu, view.hidden_info[i] + MENU_WIDGET_VISIBLE), 1);
             const int drew = startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0);
+            hidden_widgets.restore();
             if (draw_flag) *draw_flag = previous_draw_flag;
             if (!drew) break;
 #ifdef PVZ2_GUEST_AUDIO
@@ -3448,7 +3455,8 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup_set_gameplay_hooks(false);
     startup_set_button_focus_drawing(false);
     startup_set_map_inline_drawing(false);
-    startup_set_menu_row_drawing(false);
+    startup_set_narration_inline_drawing(false);
+    startup_set_menu_list_drawing(false);
 #ifdef PVZ2_GUEST_AUDIO
     startup_sl_shutdown();
 #endif

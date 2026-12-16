@@ -21,6 +21,7 @@ typedef struct {
     uint64_t widget;
     unsigned length;
     unsigned limit;
+    bool profile_name;
     uint32_t text[GAME_EDIT_SNAPSHOT_CAPACITY];
 } game_edit_field;
 

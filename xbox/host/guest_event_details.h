@@ -34,39 +34,28 @@ static void event_capture_tabs(void *cpu, game_menu_view *view, uint64_t dialog,
     if (selected == count) return;
 
     game_menu_target tabs[GAME_MAP_EVENT_LIMIT] = {};
-    game_menu_rect anchor = {};
+    game_menu_rect edges[2] = {};
     for (unsigned i = 0; i < count; ++i) {
         const uint64_t widget = menu_read_pointer(cpu, buttons + i * 8);
         if (!menu_has_type(cpu, widget, MENU_HOT_BUTTON_TYPE)) continue;
         tabs[i] = menu_control(cpu, view, widget, GAME_MENU_LB, source, dest);
         game_menu_rect bounds;
         if (!menu_widget_rect(cpu, widget, view->manager, &bounds)) continue;
-        bounds = menu_surface_bounds(bounds, source, dest);
-        if (!anchor.w) {
-            anchor = bounds;
-        } else {
-            const float left = fminf(anchor.x, bounds.x);
-            anchor.w = fmaxf(anchor.x + anchor.w, bounds.x + bounds.w) - left;
-            anchor.x = left;
-        }
+        menu_extend_dialog_tabs(edges, menu_surface_bounds(bounds, source, dest), menu_hot_tab_right_trim);
     }
-    if (!anchor.w) return;
     for (unsigned side = 0; side < 2; ++side) {
         for (unsigned step = 1; step < count; ++step) {
             const unsigned i = (selected + (side ? step : count - step)) % count;
-            auto target = tabs[i];
+            const auto &target = tabs[i];
             if (!target.enabled) continue;
-            target.button = side ? GAME_MENU_RB : GAME_MENU_LB;
-            target.anchor = side ? GAME_MENU_TAB_RIGHT : GAME_MENU_TAB_LEFT;
-            target.anchor_bounds = anchor;
-            menu_register_control(view, target, view->surface);
+            menu_register_dialog_tab(view, target, side != 0, edges[side]);
             break;
         }
     }
 }
 
 static void event_capture_track(void *cpu, game_menu_view *view, uint64_t pane, unsigned track,
-                                const int32_t *source, const int32_t *dest)
+                                const int32_t *source, const int32_t *dest, bool popup_open)
 {
     if (track >= GAME_MAP_EVENT_LIMIT) return;
     const uint64_t spine = menu_read_pointer(cpu, pane + EVENT_PANE_SPINE);
@@ -76,8 +65,10 @@ static void event_capture_track(void *cpu, game_menu_view *view, uint64_t pane, 
     if (!inner) return;
     const uint64_t scroll = menu_read_pointer(cpu, inner + MENU_WIDGET_PARENT);
     if (!scroll || menu_read_pointer(cpu, scroll + MENU_SCROLL_CONTENT) != inner) return;
-    menu_capture_scroll(cpu, view, scroll, source, dest);
-    if (!view->scroll_widget) return;
+    if (!popup_open) {
+        menu_capture_scroll(cpu, view, scroll, source, dest);
+        if (!view->scroll_widget) return;
+    }
 
     // The spine's node vector is populated from the live track, in level order.
     uint64_t nodes;
@@ -86,6 +77,8 @@ static void event_capture_track(void *cpu, game_menu_view *view, uint64_t pane, 
         const uint64_t node = menu_read_pointer(cpu, nodes + i * 8);
         if (!menu_has_type(cpu, node, EVENT_NODE_TYPE)) continue;
         const uint64_t prefab = menu_read_pointer(cpu, node + EVENT_PREFAB);
+        if (view->collect_info_art) menu_hide_info_art(view, menu_hot_widget(cpu, prefab, "InfoButton"));
+        if (popup_open) continue;
         const uint64_t island = menu_hot_widget(cpu, prefab, "Island");
         game_menu_rect bounds;
         if (island && menu_widget_rect(cpu, island, view->manager, &bounds)) {
@@ -101,6 +94,7 @@ static void event_capture_track(void *cpu, game_menu_view *view, uint64_t pane, 
         auto &row = view->rows[view->row_count++];
         row.id = node;
         row.bounds = menu_surface_bounds(bounds, source, dest);
+        row.level = true;
     }
     if (!view->row_count) return;
 
@@ -127,7 +121,7 @@ static void event_capture_track(void *cpu, game_menu_view *view, uint64_t pane, 
 
     const uint64_t prefab = menu_read_pointer(cpu, row.id + EVENT_PREFAB);
     const uint64_t info = menu_hot_widget(cpu, prefab, "InfoButton");
-    menu_register_control(view, menu_control(cpu, view, info, GAME_MENU_VIEW, source, dest), view->viewport);
+    menu_register_control(view, menu_dialog_info(cpu, view, info, GAME_MENU_VIEW, source, dest), view->viewport);
 }
 
 static bool menu_update_event_track(void *cpu, const game_menu_view &view, game_menu_intent intent,
@@ -155,7 +149,8 @@ static bool menu_capture_event_details(void *cpu, game_menu_view *view, uint64_t
     const uint64_t dialog = menu_find_child(cpu, view->manager, EVENT_DIALOG_TYPE, -1);
     if (!dialog) return false;
     const uint64_t instance = menu_read_pointer(cpu, dialog + EVENT_PREFAB);
-    if (modal && modal != dialog && modal != menu_hot_root_widget(cpu, instance)) {
+    const bool popup_open = modal && modal != dialog && modal != menu_hot_root_widget(cpu, instance);
+    if (popup_open) {
         const uint64_t popup = menu_find_child(cpu, view->manager, EVENT_BASIC_DIALOG_TYPE, -1);
         const uint64_t contents = popup ? menu_read_pointer(cpu, popup + EVENT_PREFAB) : 0;
         if (modal != menu_hot_root_widget(cpu, contents))
@@ -164,15 +159,16 @@ static bool menu_capture_event_details(void *cpu, game_menu_view *view, uint64_t
         view->owner = view->input_owner = modal;
         view->modal = 1;
         const uint64_t close = menu_hot_widget(cpu, contents, "DialogXButton");
-        menu_register_control(view, menu_control(cpu, view, close, GAME_MENU_B, source, dest), view->surface);
-        return true;
+        menu_register_control(view, menu_dialog_close(cpu, view, close, source, dest), view->surface);
+        if (!view->collect_info_art) return true;
+    } else {
+        view->screen = "event-details";
+        view->owner = view->input_owner = dialog;
+        view->modal = 1;
+        const uint64_t close = menu_hot_widget(cpu, instance, "CloseButton");
+        menu_register_control(view, menu_dialog_close(cpu, view, close, source, dest), view->surface);
+        event_capture_tabs(cpu, view, dialog, instance, source, dest);
     }
-    view->screen = "event-details";
-    view->owner = view->input_owner = dialog;
-    view->modal = 1;
-    const uint64_t close = menu_hot_widget(cpu, instance, "CloseButton");
-    menu_register_control(view, menu_control(cpu, view, close, GAME_MENU_B, source, dest), view->surface);
-    event_capture_tabs(cpu, view, dialog, instance, source, dest);
 
     const int track = menu_read_int(cpu, dialog + EVENT_DIALOG_ACTIVE_TRACK);
     const uint64_t end = view->manager + 8;
@@ -183,13 +179,16 @@ static bool menu_capture_event_details(void *cpu, game_menu_view *view, uint64_t
         const uint64_t entry = menu_read_pointer(cpu, pane + EVENT_PANE_ENTRY);
         if (!entry || menu_read_int(cpu, entry + EVENT_ENTRY_TRACK) != track) continue;
         const uint64_t contents = menu_read_pointer(cpu, pane + EVENT_PREFAB);
-        const uint64_t play = menu_hot_widget(cpu, contents, "PlayButton");
         const uint64_t info = menu_hot_widget(cpu, contents, "InfoButton");
-        auto play_action = menu_control(cpu, view, play, GAME_MENU_A, source, dest);
-        play_action.inline_glyph = GAME_MENU_INLINE_BUTTON;
-        menu_register_control(view, play_action, view->surface);
-        menu_register_control(view, menu_control(cpu, view, info, GAME_MENU_MENU, source, dest), view->surface);
-        event_capture_track(cpu, view, pane, (unsigned)track, source, dest);
+        menu_hide_info_art(view, info);
+        if (!popup_open) {
+            const uint64_t play = menu_hot_widget(cpu, contents, "PlayButton");
+            auto play_action = menu_control(cpu, view, play, GAME_MENU_A, source, dest);
+            play_action.inline_glyph = GAME_MENU_INLINE_BUTTON;
+            menu_register_control(view, play_action, view->surface);
+            menu_register_control(view, menu_dialog_info(cpu, view, info, GAME_MENU_MENU, source, dest), view->surface);
+        }
+        event_capture_track(cpu, view, pane, (unsigned)track, source, dest, popup_open);
         break;
     }
     return true;

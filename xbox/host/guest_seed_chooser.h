@@ -15,6 +15,7 @@ enum {
     CHOOSER_BUTTON_ROCK = 0x248, CHOOSER_BUTTON_ZOMBIES = 0x250, CHOOSER_BUTTON_BUY = 0x258,
     CHOOSER_BUTTON_RENT_SLOT = 0x260, CHOOSER_BUTTON_RELOAD = 0x270,
     CHOOSER_BUTTON_FAVORITE = 0x278,
+    CHOOSER_EMPTY_HEART_IMAGE = 0x2574e30,
     CHOOSER_BUTTON_BUY_PLANT = 0x288, CHOOSER_BUTTON_RENT_PLANT = 0x290, CHOOSER_BUTTON_BOOST = 0x2a0,
     CHOOSER_DETAILS_WIDGET = 0x2f8, CHOOSER_DETAILS_MODE = 0x300, CHOOSER_DETAILS_PACKET = 0x338,
     CHOOSER_DETAILS_SLOT = 1, CHOOSER_DETAILS_PLANT = 2,
@@ -184,8 +185,10 @@ static void chooser_capture_plant_focus(void *cpu, game_menu_view *view, uint64_
     for (unsigned i = 0; i < count; ++i)
         menu_focus_node(view, order[i], controls[order[i]], heart, 0, i ? order[i - 1] : 0,
                         i + 1 < count ? order[i + 1] : 0);
-    if (heart)
-        menu_focus_node(view, heart, controls[heart], 0, count ? focus.default_slot : 0, 0, 0, true);
+    if (heart) {
+        menu_focus_node(view, heart, controls[heart], 0, count ? focus.default_slot : 0, 0, 0);
+        focus.nodes[heart].target.selected_face = 0;
+    }
     if (view->chooser_plant_details) {
         focus.group = GAME_MENU_FOCUS_CHOOSER_PLANT;
         menu_capture_focus(view, view->surface);

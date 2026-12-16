@@ -4,6 +4,7 @@
 
 enum {
     BUTTON_HOT_DRAW = 0x8bda60, BUTTON_HOT_CHILD = 0x248, BUTTON_NATIVE_PRESSED = 0x288,
+    BUTTON_NORMAL_IMAGE = 0x1d8,
     BUTTON_DRAW = 0x12bbc34, BUTTON_DRAW_ICON = 0x12bc1d4,
     BUTTON_DRAW_TEXT = 0x165129c, BUTTON_TEXT_LAYOUT = 0xb8, BUTTON_LAYOUT_TINT = 0x20,
     BUTTON_LABEL_RETURN = 0x12bc1ac,
@@ -15,7 +16,31 @@ enum {
 static void startup_capture_button_focus(void *cpu, const game_menu_view &view, uint64_t selected)
 {
     startup.menu_face_widget = 0;
+    startup.menu_empty_heart_widget = 0;
+    startup.menu_pause_volume_label = 0;
     if (!startup.menu_native_button_draw || !startup.input.menu_pad.enabled || startup.keyboard) return;
+
+    const auto &focus = view.focus;
+    if (focus.group == GAME_MENU_FOCUS_PAUSE && focus.nodes[focus.selected].slider) {
+        const auto slider = focus.nodes[focus.selected].slider;
+        const auto pause = view.input_owner;
+        const auto music = menu_read_pointer(cpu, pause + DIALOG_PAUSE_MUSIC_SLIDER);
+        const unsigned offset = slider == music ? DIALOG_PAUSE_MUSIC_LABEL : DIALOG_PAUSE_SOUND_LABEL;
+        const auto label = menu_read_pointer(cpu, pause + offset);
+        if (label && menu_read_pointer(cpu, label + MENU_WIDGET_PARENT) == pause)
+            startup.menu_pause_volume_label = label;
+        return;
+    }
+    if (focus.group == GAME_MENU_FOCUS_CHOOSER_PLANT && focus.selected == CHOOSER_FOCUS_HEART) {
+        const auto &heart = focus.nodes[CHOOSER_FOCUS_HEART].target;
+        if (!heart.enabled || !menu_has_type(cpu, heart.widget, MENU_BUTTON_TYPE)) return;
+        // Match the art on the native button so the cue stops as soon as the favorite fills in.
+        const unsigned long long args[] = {kGuestModules[2].base + CHOOSER_EMPTY_HEART_IMAGE};
+        const uint64_t image = menu_query(cpu, GAME_HUD_ATLAS_IMAGE, args, 1);
+        if (image && image == menu_read_pointer(cpu, heart.widget + BUTTON_NORMAL_IMAGE))
+            startup.menu_empty_heart_widget = heart.widget;
+        return;
+    }
 
     const game_menu_target *target = nullptr;
     for (unsigned i = 0; i < view.target_count; ++i) {
@@ -46,6 +71,26 @@ static void startup_capture_button_focus(void *cpu, const game_menu_view &view, 
     startup.menu_face_icon = target->face_icon;
 }
 
+static void menu_draw_empty_heart(void *cpu, unsigned long long pc, uint64_t graphics)
+{
+    auto *color = startup_host_ptr(cpu, graphics + MENU_GRAPHICS_COLOR);
+    auto *colorize = (uint8_t *)startup_host_ptr(cpu, graphics + MENU_GRAPHICS_COLORIZE_IMAGES);
+    int32_t saved[4];
+    memcpy(saved, color, sizeof saved);
+    const uint8_t saved_colorize = *colorize;
+    const int32_t white[] = {255, 255, 255, 255};
+    const auto *base = saved_colorize ? saved : white;
+    constexpr double tau = 6.283185307179586;
+    const double phase = 0.5 - 0.5 * cos(startup.input.menu_pad.time * (tau / 1.6));
+    const double tone = 0.97 - 0.32 * phase;
+    const int32_t tint[] = {base[0], (int32_t)lround(base[1] * tone), (int32_t)lround(base[2] * tone), base[3]};
+    memcpy(color, tint, sizeof tint);
+    *colorize = 1;
+    ((void (*)(void *, unsigned long long))startup.menu_native_button_draw)(cpu, pc);
+    *colorize = saved_colorize;
+    memcpy(color, saved, sizeof saved);
+}
+
 static void menu_draw_button(void *cpu, unsigned long long pc)
 {
     const auto *x = cpu_x(cpu);
@@ -57,7 +102,11 @@ static void menu_draw_button(void *cpu, unsigned long long pc)
     if (main && startup.menu_face_widget == widget &&
         !menu_flag(cpu, widget, MENU_WIDGET_DISABLED) && !menu_flag(cpu, widget, BUTTON_NATIVE_PRESSED))
         startup.menu_button_drawing = widget;
-    ((void (*)(void *, unsigned long long))startup.menu_native_button_draw)(cpu, pc);
+    if (main && widget && startup.menu_empty_heart_widget == widget && x[1] &&
+        !menu_flag(cpu, widget, MENU_WIDGET_DISABLED) && !menu_flag(cpu, widget, BUTTON_NATIVE_PRESSED))
+        menu_draw_empty_heart(cpu, pc, x[1]);
+    else
+        ((void (*)(void *, unsigned long long))startup.menu_native_button_draw)(cpu, pc);
     if (main) startup.menu_inline_button_drawing = inline_parent;
     if (main && startup.menu_button_drawing == widget)
         startup.menu_button_drawing = 0;
@@ -158,7 +207,8 @@ static void menu_draw_button_text(void *cpu, unsigned long long pc)
         (caller == BUTTON_LABEL_RETURN || caller == BUTTON_PART_LABEL_RETURN || caller == BUTTON_PRICE_LABEL_RETURN);
     const uint64_t boost = main && caller == BUTTON_BOOST_PRICE_RETURN ? startup.menu_face_widget : 0;
     const bool boost_price = menu_boost_focused(cpu, boost) && label == menu_read_pointer(cpu, boost + BUTTON_BOOST_PRICE);
-    const bool focused = selected || boost_price;
+    const bool volume = main && label && label == startup.menu_pause_volume_label;
+    const bool focused = selected || boost_price || volume;
     uint64_t layout = focused ? menu_read_pointer(cpu, label + BUTTON_TEXT_LAYOUT) : 0;
     if (focused && !layout) {
         const unsigned long long args[] = {label};

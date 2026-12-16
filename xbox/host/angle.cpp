@@ -95,13 +95,12 @@ void publish_step(void *context, const char *step, unsigned long long obb_bytes_
     xbox_report(state.metrics);
 }
 
-void capture_menu_frame(void *context, const game_menu_view *view, uint64_t selected, int controller_active)
+void capture_menu_frame(void *context, const game_menu_view *view, uint64_t selected, int)
 {
     auto &state = *static_cast<GameSurface *>(context);
     state.menu_view = *view;
     state.menu_selected = selected;
     state.metrics->boot_screen = view->screen;
-    if (controller_active) state.mouse_in_window = false;
 }
 
 void log_frame_performance(GameSurface &state)
@@ -175,7 +174,7 @@ int present_game_frame(void *context, unsigned frames_drawn, unsigned target_fps
         const auto url = winrt::to_string(action);
         game_web_link(context, url.c_str(), 1);
     }
-    const bool cursor = accepts_pointer_input(state) && state.system_cursor_hidden && state.mouse_in_window;
+    const bool cursor = accepts_pointer_input(state) && state.system_cursor_hidden && state.mouse_visible;
     state.overlay.draw(state.menu_view, state.menu_selected, cursor,
                        pointer_pixel(state.mouse_position.X, state.egl.width),
                        pointer_pixel(state.mouse_position.Y, state.egl.height),

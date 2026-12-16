@@ -70,15 +70,8 @@ static void store_capture_tabs(void *cpu, game_menu_view *view, uint64_t store, 
             if (tabs[i].widget == startup.store_tab_requested) page = i;
         }
     }
-    const auto &first = tabs[0].bounds;
-    const auto &last = tabs[visible - 1].bounds;
-    for (unsigned side = 0; side < 2; ++side) {
-        auto target = tabs[(page + (side ? 1 : visible - 1)) % visible];
-        target.button = side ? GAME_MENU_RB : GAME_MENU_LB;
-        target.anchor = side ? GAME_MENU_TAB_RIGHT : GAME_MENU_TAB_LEFT;
-        target.anchor_bounds = {first.x, first.y, last.x + last.w - first.x, first.h};
-        menu_register_control(view, target, view->surface);
-    }
+    menu_register_dialog_tab(view, tabs[(page + visible - 1) % visible], false, tabs[0].bounds);
+    menu_register_dialog_tab(view, tabs[(page + 1) % visible], true, tabs[visible - 1].bounds);
 }
 
 static void store_capture_rows(void *cpu, game_menu_view *view, uint64_t vector, uint64_t grid,
@@ -104,6 +97,8 @@ static void store_capture_rows(void *cpu, game_menu_view *view, uint64_t vector,
         row.id = card;
         row.widget = item;
         row.bounds = menu_surface_bounds(bounds, source, dest);
+        if (view->collect_info_art && game_menu_clip(row.bounds, view->viewport).w > 0)
+            menu_hide_info_art(view, menu_hot_widget(cpu, instance, "InfoButton"));
     }
 }
 
@@ -147,7 +142,7 @@ static void store_capture_offer(void *cpu, game_menu_view *view, const int32_t *
     if (game_menu_contains(view->viewport, buy.bounds)) menu_register_control(view, buy, view->viewport);
     const uint64_t info = menu_hot_widget(cpu, instance, "InfoButton");
     if (!menu_has_type(cpu, info, MENU_HOT_BUTTON_TYPE)) return;
-    const auto details = menu_control(cpu, view, info, GAME_MENU_VIEW, source, dest);
+    const auto details = menu_dialog_info(cpu, view, info, GAME_MENU_VIEW, source, dest);
     if (details.enabled) row.foreground[0] = {details.bounds, 1};
     menu_register_control(view, details, view->viewport);
 }
@@ -167,7 +162,7 @@ static bool menu_capture_store(void *cpu, game_menu_view *view, uint64_t modal,
         if (menu_has_type(cpu, modal, ZEN_PURCHASE_CONTENT_TYPE)) {
             const uint64_t close = menu_find_child(cpu, modal, MENU_HOT_BUTTON_TYPE, -1);
             const uint64_t buy = menu_find_child(cpu, modal, STORE_PURCHASE_TYPE, -1);
-            menu_register_control(view, menu_control(cpu, view, close, GAME_MENU_B, source, dest), view->surface);
+            menu_register_control(view, menu_dialog_close(cpu, view, close, source, dest), view->surface);
             auto price = menu_control(cpu, view, buy, GAME_MENU_A, source, dest);
             price.selected_face = price.hide_prompt = price.enabled;
             menu_register_control(view, price, view->surface);
@@ -185,7 +180,7 @@ static bool menu_capture_store(void *cpu, game_menu_view *view, uint64_t modal,
                              [](const game_menu_target &target) { return target.button == GAME_MENU_B; })) {
                 // A Store price confirmation puts its X beside the price button list.
                 const uint64_t close = menu_find_child(cpu, modal, MENU_BUTTON_TYPE, -1);
-                menu_register_control(view, menu_control(cpu, view, close, GAME_MENU_B, source, dest),
+                menu_register_control(view, menu_dialog_close(cpu, view, close, source, dest),
                                       view->surface);
             }
         }
@@ -198,7 +193,7 @@ static bool menu_capture_store(void *cpu, game_menu_view *view, uint64_t modal,
     const uint64_t instance = menu_read_pointer(cpu, store + STORE_PREFAB);
     const uint64_t close = menu_hot_widget(cpu, instance, "BackButton");
     if (menu_has_type(cpu, close, MENU_HOT_BUTTON_TYPE))
-        menu_register_control(view, menu_control(cpu, view, close, GAME_MENU_B, source, dest), view->surface);
+        menu_register_control(view, menu_dialog_close(cpu, view, close, source, dest), view->surface);
     store_capture_tabs(cpu, view, store, instance, source, dest);
 
     const uint64_t grid = menu_hot_widget(cpu, instance, "StorePanelsHorizontalList");

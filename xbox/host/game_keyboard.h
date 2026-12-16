@@ -37,22 +37,26 @@ public:
             return;
         }
         try {
-            if (mode_ && target_ && target_ != queue.edit_field.widget) {
+            if (scope_ && target_ && target_ != queue.edit_field.widget) {
                 close();
                 if (!queue.edit_field.widget) {
                     request = GAME_KEYBOARD_HIDDEN;
                     return;
                 }
             }
-            if (!mode_) open(request, queue.edit_field);
+            auto scope = CoreTextInputScope::Text;
+            if (request == GAME_KEYBOARD_NUMERIC) scope = CoreTextInputScope::Number;
+            // This scope keeps the standard keyboard layout and disables word prediction and correction.
+            else if (queue.edit_field.profile_name) scope = CoreTextInputScope::SearchIncremental;
+            if (!scope_) open(scope, queue.edit_field);
             if (pane_control_) {
                 const bool shown = pane_control_.Visible();
                 if (control_visible_ && !shown) dismiss();
                 control_visible_ = shown;
             }
-            if (mode_ != request) {
-                edit_.InputScope(request == GAME_KEYBOARD_NUMERIC ? CoreTextInputScope::Number : CoreTextInputScope::Text);
-                mode_ = request;
+            if (scope_ != scope) {
+                edit_.InputScope(scope);
+                scope_ = scope;
             }
             max_chars_ = target_ ? queue.edit_field.limit : 0;
             if (deferred_insert_) {
@@ -105,11 +109,11 @@ private:
     CoreTextRange paste_range_{};
     CoreTextRange deferred_range_{};
     std::optional<std::wstring> deferred_insert_;
+    std::optional<CoreTextInputScope> scope_;
     uint64_t target_ = 0;
     unsigned revision_ = 0, sent_revision_ = 0, paste_revision_ = 0, deferred_revision_ = 0;
     unsigned untracked_backspaces_ = 0;
     unsigned max_chars_ = 0;
-    int mode_ = 0;
     bool dismissed_ = false;
     bool composing_ = false;
     bool visible_ = false;
@@ -122,7 +126,7 @@ private:
                at_character_boundary(range.StartCaretPosition) && at_character_boundary(range.EndCaretPosition);
     }
 
-    void open(int request, const game_edit_field &field)
+    void open(CoreTextInputScope scope, const game_edit_field &field)
     {
         target_ = field.widget;
         max_chars_ = target_ ? field.limit : 0;
@@ -133,7 +137,7 @@ private:
         edit_ = CoreTextServicesManager::GetForCurrentView().CreateEditContext();
         pane_ = InputPane::GetForCurrentView();
         edit_.InputPaneDisplayPolicy(CoreTextInputPaneDisplayPolicy::Manual);
-        edit_.InputScope(request == GAME_KEYBOARD_NUMERIC ? CoreTextInputScope::Number : CoreTextInputScope::Text);
+        edit_.InputScope(scope);
         text_requested_ = edit_.TextRequested(winrt::auto_revoke, [this](auto const &, auto const &args) {
             const auto request = args.Request();
             const auto range = request.Range();
@@ -201,7 +205,7 @@ private:
             visible_ = false;
             dismiss();
         });
-        mode_ = request;
+        scope_ = scope;
         edit_.NotifyFocusEnter();
         pane_control_ = pane_.try_as<IInputPaneControl>();
         if (pane_control_) {
@@ -410,7 +414,7 @@ private:
         paste_ = nullptr;
         deferred_insert_.reset();
         try {
-            if (mode_) edit_.NotifyFocusLeave();
+            if (scope_) edit_.NotifyFocusLeave();
             if (pane_control_) pane_control_.Visible(false);
             else if (pane_) pane_.TryHide();
         } catch (const winrt::hresult_error &) {}
@@ -424,7 +428,7 @@ private:
         edit_ = nullptr;
         pane_ = nullptr;
         pane_control_ = nullptr;
-        mode_ = 0;
+        scope_.reset();
         target_ = 0;
         revision_ = sent_revision_ = paste_revision_ = deferred_revision_ = untracked_backspaces_ = max_chars_ = 0;
         dismissed_ = false;

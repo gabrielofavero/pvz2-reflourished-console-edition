@@ -22,6 +22,7 @@ static uint64_t startup_edit_widget(void *cpu, uint64_t manager)
 static void startup_read_edit_field(void *cpu, game_edit_field *field)
 {
     field->widget = 0;
+    field->profile_name = false;
     if (startup.keyboard == GAME_KEYBOARD_HIDDEN) return;
 
     __try {

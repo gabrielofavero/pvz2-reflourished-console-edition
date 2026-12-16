@@ -96,6 +96,7 @@ static void arcade_capture_card(void *cpu, game_menu_view *view, uint64_t card, 
         row.id = action.widget;
         row.widget = card;
         row.action = action;
+        row.level = true;
         row.bounds = action.bounds;
         if (count > 1) {
             row.bounds.y += row.bounds.h * 0.35f;
@@ -218,7 +219,7 @@ static bool menu_capture_arcade(void *cpu, game_menu_view *view, uint64_t modal,
     view->owner = view->input_owner = owner;
     view->modal = 1;
     const uint64_t close = menu_hot_widget(cpu, prefab, "CloseButton");
-    menu_register_control(view, menu_control(cpu, view, close, GAME_MENU_B, source, dest), view->surface);
+    menu_register_control(view, menu_dialog_close(cpu, view, close, source, dest), view->surface);
     if (mode) arcade_capture_levels(cpu, view, mode, prefab, source, dest);
     else arcade_capture_hub(cpu, view, prefab, source, dest);
     return true;

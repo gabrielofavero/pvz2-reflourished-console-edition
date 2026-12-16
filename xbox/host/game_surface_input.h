@@ -5,6 +5,7 @@
 #include "game_input.h"
 #include "game_keyboard.h"
 #include "game_mouse_cursor.h"
+#include <cwchar>
 #include <iterator>
 #include <windows.ui.core.h>
 #include <winrt/Windows.Devices.Input.h>
@@ -14,9 +15,11 @@
 
 namespace {
 
+using winrt::Windows::Devices::Input::MouseDevice;
 using winrt::Windows::Devices::Input::PointerDeviceType;
 using winrt::Windows::Foundation::Point;
 using winrt::Windows::UI::Core::CoreCursor;
+using winrt::Windows::UI::Core::CoreCursorType;
 using winrt::Windows::UI::Core::CoreWindow;
 using winrt::Windows::UI::Core::SystemNavigationManager;
 using winrt::Windows::UI::Input::PointerPoint;
@@ -48,16 +51,19 @@ struct GameSurface {
     GameFrameStats performance{};
     CoreWindow core_window{nullptr};
     CoreCursor system_cursor{nullptr};
+    MouseDevice mouse_device{nullptr};
     GameSurfaceOverlay overlay;
     game_menu_view menu_view{};
     uint64_t menu_selected = 0;
     uint64_t menu_pad_device = 0;
     game_keyboard::Keyboard keyboard;
     game_input_queue pointer_events = {};
-    Point pointer_last{}, mouse_position{};
+    Point pointer_last{}, mouse_position{0.5f, 0.5f};
     uint32_t pointer_id = 0;
+    unsigned previous_pad_mask = 0;
     bool pointer_down = false, guest_pointer_down = false, pointer_is_mouse = false, mouse_captured = false;
-    bool mouse_in_window = false, system_cursor_hidden = false, cursor_control_failed = false;
+    bool mouse_visible = false, relative_mouse = false, previous_stick_active = false;
+    bool system_cursor_hidden = false, cursor_control_failed = false;
     bool window_active = true, input_reset = false;
     CoreWindow::PointerPressed_revoker pointer_pressed;
     CoreWindow::PointerReleased_revoker pointer_released;
@@ -65,6 +71,7 @@ struct GameSurface {
     CoreWindow::PointerCaptureLost_revoker pointer_capture_lost;
     CoreWindow::PointerExited_revoker pointer_exited;
     CoreWindow::PointerWheelChanged_revoker pointer_wheel;
+    MouseDevice::MouseMoved_revoker mouse_moved;
     CoreWindow::KeyDown_revoker keys;
     SystemNavigationManager::BackRequested_revoker back_requested;
 };
@@ -80,6 +87,7 @@ void set_system_cursor_hidden(GameSurface &state, bool hidden)
     try {
         state.core_window.PointerCursor(hidden ? CoreCursor{nullptr} : state.system_cursor);
         state.system_cursor_hidden = hidden;
+        if (!hidden) state.relative_mouse = false;
     } catch (const winrt::hresult_error &error) {
         if (!state.cursor_control_failed)
             xbox_log("game mouse cursor: 0x%08x", static_cast<unsigned>(error.code().value));
@@ -105,6 +113,11 @@ bool normalized_position(const CoreWindow &window, const PointerPoint &point, Po
     if (bounds.Width <= 0 || bounds.Height <= 0) return false;
     normalized = {position.X / bounds.Width, position.Y / bounds.Height};
     return true;
+}
+
+bool position_in_window(Point position)
+{
+    return position.X >= 0 && position.X <= 1 && position.Y >= 0 && position.Y <= 1;
 }
 
 int pointer_pixel(float position, int extent)
@@ -154,15 +167,32 @@ bool push_pointer_touch(GameSurface &state, unsigned action, Point position)
     return true;
 }
 
+void move_relative_mouse(GameSurface &state, int dx, int dy)
+{
+    if (!state.system_cursor_hidden || !accepts_pointer_input(state) || (!dx && !dy)) return;
+    const auto bounds = state.core_window.Bounds();
+    if (bounds.Width <= 0 || bounds.Height <= 0) return;
+
+    // Hiding the system cursor can freeze absolute mouse coordinates.
+    state.relative_mouse = true;
+    state.mouse_visible = true;
+    auto &position = state.mouse_position;
+    position = {std::clamp(position.X + dx / bounds.Width, 0.0f, 1.0f),
+                std::clamp(position.Y + dy / bounds.Height, 0.0f, 1.0f)};
+    if (state.pointer_down && state.pointer_is_mouse)
+        push_pointer_touch(state, GAME_TOUCH_MOVE, position);
+}
+
 void update_pointer(GameSurface &state, const CoreWindow &window, const PointerPoint &point, unsigned action)
 {
     if (!accepts_pointer_input(state)) return;
-    Point position;
-    if (!normalized_position(window, point, position)) return;
     const bool mouse = point.PointerDevice().PointerDeviceType() == PointerDeviceType::Mouse;
-    state.mouse_in_window = mouse && position.X >= 0 && position.X <= 1 && position.Y >= 0 && position.Y <= 1;
+    const bool relative = mouse && state.relative_mouse;
+    Point position = state.mouse_position;
+    if (!relative && !normalized_position(window, point, position)) return;
+    if (!relative) state.mouse_visible = mouse && position_in_window(position);
     if (mouse) {
-        state.mouse_position = position;
+        if (!relative && state.mouse_visible) state.mouse_position = position;
         const auto properties = point.Properties();
         const auto update = properties.PointerUpdateKind();
         if (state.pointer_down && state.pointer_is_mouse &&
@@ -173,6 +203,7 @@ void update_pointer(GameSurface &state, const CoreWindow &window, const PointerP
         }
         // CoreWindow can report additional mouse button changes in PointerMoved.
         if (update == PointerUpdateKind::RightButtonPressed) {
+            if (relative) state.mouse_visible = true;
             if (!state.pointer_down) push_pointer_key(state, GAME_KEY_BACK);
             return;
         }
@@ -185,6 +216,9 @@ void update_pointer(GameSurface &state, const CoreWindow &window, const PointerP
         else if (action != GAME_TOUCH_MOVE) return;
         else if (state.pointer_down && state.pointer_is_mouse && !properties.IsLeftButtonPressed())
             action = GAME_TOUCH_CANCEL;
+        else if (relative) return; // MouseMoved supplies the virtual cursor and drag motion.
+
+        if (relative && (action == GAME_TOUCH_DOWN || action == GAME_TOUCH_UP)) state.mouse_visible = true;
     }
 
     if (action == GAME_TOUCH_DOWN) {
@@ -214,6 +248,7 @@ void bind_external_input(GameSurface &state, const CoreWindow &window)
     state.core_window = window;
     try {
         state.system_cursor = window.PointerCursor();
+        if (!state.system_cursor) state.system_cursor = CoreCursor{CoreCursorType::Arrow, 0};
     } catch (const winrt::hresult_error &error) {
         state.cursor_control_failed = true;
         xbox_log("game system cursor: 0x%08x", static_cast<unsigned>(error.code().value));
@@ -232,12 +267,13 @@ void bind_external_input(GameSurface &state, const CoreWindow &window)
             if (!state.pointer_down || state.pointer_id != args.CurrentPoint().PointerId()) return;
             state.pointer_down = false;
             state.mouse_captured = false;
-            state.mouse_in_window = false;
+            state.mouse_visible = false;
             push_pointer_touch(state, GAME_TOUCH_CANCEL, state.pointer_last);
         });
     state.pointer_exited = window.PointerExited(winrt::auto_revoke, [&state](auto const &, auto const &args) {
         const auto point = args.CurrentPoint();
-        if (point.PointerDevice().PointerDeviceType() == PointerDeviceType::Mouse) state.mouse_in_window = false;
+        if (point.PointerDevice().PointerDeviceType() == PointerDeviceType::Mouse && !state.relative_mouse)
+            state.mouse_visible = false;
         if (state.pointer_down && state.pointer_id == point.PointerId() && !state.mouse_captured) {
             state.pointer_down = false;
             push_pointer_touch(state, GAME_TOUCH_CANCEL, state.pointer_last);
@@ -249,11 +285,11 @@ void bind_external_input(GameSurface &state, const CoreWindow &window)
         const auto properties = point.Properties();
         if (point.PointerDevice().PointerDeviceType() != PointerDeviceType::Mouse ||
             properties.IsLeftButtonPressed() || properties.IsHorizontalMouseWheel()) return;
-        Point position;
-        if (!normalized_position(sender, point, position) ||
-            position.X < 0 || position.X > 1 || position.Y < 0 || position.Y > 1) return;
+        Point position = state.mouse_position;
+        if (!state.relative_mouse &&
+            (!normalized_position(sender, point, position) || !position_in_window(position))) return;
         state.mouse_position = position;
-        state.mouse_in_window = true;
+        state.mouse_visible = true;
         const float distance = std::clamp(properties.MouseWheelDelta() / static_cast<float>(WHEEL_DELTA) * 0.07f,
                                           -0.20f, 0.20f);
         const Point end{position.X, std::clamp(position.Y + distance, 0.0f, 1.0f)};
@@ -262,6 +298,23 @@ void bind_external_input(GameSurface &state, const CoreWindow &window)
         if (auto *event = game_input_push(&pending, GAME_INPUT_MOUSE_WHEEL, 0))
             fill_touch(*event, state, end, position, xbox_now_us() / 1000000.0);
     });
+    if (std::wcscmp(state.metrics->family, L"Windows.Xbox") == 0) {
+        try {
+            // The view receives movement from mice connected after launch, too.
+            if (const auto device = MouseDevice::GetForCurrentView()) {
+                state.mouse_moved = device.MouseMoved(winrt::auto_revoke,
+                    [&state](auto const &, auto const &args) {
+                        const auto delta = args.MouseDelta();
+                        move_relative_mouse(state, delta.X, delta.Y);
+                    });
+                state.mouse_device = device;
+            } else {
+                xbox_log("game mouse input: no mouse device for the current view");
+            }
+        } catch (const winrt::hresult_error &error) {
+            xbox_log("game mouse input: 0x%08x", static_cast<unsigned>(error.code().value));
+        }
+    }
     state.keys = window.KeyDown(winrt::auto_revoke, [&state](auto const &, auto const &args) {
         if (!accepts_pointer_input(state)) return;
         const auto key = args.VirtualKey();
@@ -285,7 +338,7 @@ bool forward_external_input(GameSurface &state, game_input_queue &queue, bool ca
     if (cancel) {
         pending.count = 0;
         state.pointer_down = false;
-        state.mouse_in_window = false;
+        state.mouse_visible = false;
         release_mouse_capture(state);
         if (!state.guest_pointer_down) return true;
         auto *event = game_input_push(&queue, GAME_INPUT_TOUCH, GAME_TOUCH_CANCEL);
@@ -344,6 +397,15 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
         if (pad.buttons & XBOX_PAD_LEFT) mask |= GAME_MENU_LEFT;
         if (pad.buttons & XBOX_PAD_RIGHT) mask |= GAME_MENU_RIGHT;
     }
+    constexpr float stick_deadzone_squared = 0.22f * 0.22f;
+    const bool stick_active = pad.lx * pad.lx + pad.ly * pad.ly > stick_deadzone_squared ||
+                              pad.rx * pad.rx + pad.ry * pad.ry > stick_deadzone_squared;
+    // A held button or stick must not hide the cursor after a fresh mouse move.
+    if (owns_pointer && !reset && ((mask & ~state.previous_pad_mask) ||
+                                  (stick_active && !state.previous_stick_active)))
+        state.mouse_visible = false;
+    state.previous_pad_mask = mask;
+    state.previous_stick_active = stick_active;
     const bool pad_enabled = state.menu_pad_device && owns_pointer && !reset &&
                              !state.pointer_down && !state.guest_pointer_down;
     queue->menu_pad = {state.menu_pad_device, mask, pad.ly, now, pad_enabled, pad.lx, pad.ry};
@@ -352,7 +414,8 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
     m.pad_buttons_seen |= pad.buttons;
     m.game_pad_device = state.menu_pad_device;
     m.game_pad_enabled = pad_enabled;
-    set_system_cursor_hidden(state, owns_pointer && state.overlay.cursor_ready() && !state.cursor_control_failed);
+    set_system_cursor_hidden(state, owns_pointer && !state.cursor_control_failed &&
+                                   (state.overlay.cursor_ready() || (state.mouse_device && !state.mouse_visible)));
     m.game_input_events = queue->delivered;
 }
 

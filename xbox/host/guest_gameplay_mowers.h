@@ -68,7 +68,7 @@ static int gameplay_activate_mower(void *cpu, uint64_t board, unsigned row)
 
     const uint64_t mower = gameplay_current_mower(cpu, row);
     const uint64_t handler = map_call_entry(MOWER_TOUCH_CALLBACK);
-    const uint64_t app_base = menu_read_pointer(cpu, menu_read_pointer(cpu, base + MAP_GAME_SCALE_SLOT));
+    const uint64_t app_base = menu_read_pointer(cpu, menu_read_pointer(cpu, base + MENU_UI_SCALE_SLOT));
     if (!mower || !handler || !app_base || menu_read_pointer(cpu, mower + MOWER_HELD_CONTACT)) return 1;
     const float scale = menu_read_float(cpu, app_base + PLAY_APP_SCALE);
     if (!(scale > 0.04f && scale < 16.0f)) return 1;

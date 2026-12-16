@@ -1,0 +1,10 @@
+# Controller prompts on dialog headers
+
+Use the live widget bounds and the game surface transform for placement. The shared rules live in [the menu adapter](../../xbox/host/guest_main_menu.h) and [the controller overlay](../../xbox/host/game_mouse_cursor.h).
+
+| Control | Placement |
+| --- | --- |
+| Tab pagination | Anchor **LB** to the outside edge of the leftmost visible tab and **RB** to the outside edge of the rightmost visible tab. Center each glyph vertically on its tab and leave a gap of 15% of the glyph height. The Activities and Thymed Events tab artwork extends past the right edge of its hit box, so include a right trim allowance of 8.5% of tab width. Fit both glyphs to the tighter margin when a tab is near the edge of the screen. Show pagination when at least two tabs can be reached. |
+| Header X | Use the dialog-close anchor. Center **B** around 10% of the way across and 17% down the X button's bounds, keeping the X readable. The close and pagination glyphs use 3.6% of the game surface height. |
+| Information | Draw **Menu** or **View** centered in the native info icon's bounds. Use **Menu** for dialog-wide information and **View** for the focused reward or offer. Hide the native badge during rendering in controller mode. The guest widget still receives input at its native position. |
+| Level focus | Animate the four corners around the stage marker in place. Mark level rows explicitly so other rows can use the same corners with static spacing. |

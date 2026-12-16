@@ -141,14 +141,14 @@ class GameSurfaceOverlay {
         glUniform4f(uniform, r.x, height - r.y - r.h, foreground.ellipse ? -r.w : r.w, r.h);
     }
 
-    static float corner_focus_bob(const game_menu_rect &bounds, double time)
+    static float corner_focus_wave(const game_menu_rect &bounds, double time)
     {
         constexpr double pi = 3.141592653589793;
         return std::min(bounds.w, bounds.h) * 0.018f * static_cast<float>(std::sin(time * pi));
     }
 
     void draw_corner_focus(const game_menu_view &view, const game_menu_row &row, game_menu_rect clip,
-                           int width, int height, float bob = 0) const
+                           int width, int height, float bob = 0, float expansion = 0) const
     {
         const auto &bounds = row.bounds;
         const auto visible = game_menu_clip(bounds, clip);
@@ -160,7 +160,7 @@ class GameSurfaceOverlay {
                                       view.map == GAME_MENU_MAP_LEVELS ? 0.37f : 0.25f;
         const float h = std::min({bounds.h * corner_fraction, bounds.w * 0.5f / aspect, view.surface.h * 0.08f});
         const float w = h * aspect;
-        const float outset = h * 0.06f;
+        const float outset = h * 0.06f + expansion;
         const float left = bounds.x - outset, right = bounds.x + bounds.w + outset;
         const float top = bounds.y - outset + bob, bottom = bounds.y + bounds.h + outset + bob;
 
@@ -182,6 +182,11 @@ class GameSurfaceOverlay {
     {
         const int count = static_cast<int>(banners_.size());
         return (static_cast<int>(banner_) + offset + count) % count;
+    }
+
+    bool announcement_selectable() const
+    {
+        return !banners_.empty() && !slide_direction_ && !banners_[banner_].action.empty();
     }
 
     void label(const Image &image, float x, float y, float h, int width, int height) const
@@ -234,18 +239,16 @@ class GameSurfaceOverlay {
         }
 
         glUniform1i(mode_, sprite);
-        const unsigned controls[] = {GAME_MENU_A, GAME_MENU_B, GAME_MENU_Y};
-        const float positions[] = {0.017f, 0.098f, 0.172f};
+        glUniform4f(tint_, 1, 1, 1, 1);
         const float glyph = surface.h * 0.039f;
         const float y = surface.y + surface.h * 0.938f;
-        for (unsigned i = 0; i < 3; ++i) {
-            const float opacity = i || (!banners_.empty() && !banners_[banner_].action.empty()) ? 1.0f : 0.48f;
-            glUniform4f(tint_, 1, 1, 1, opacity);
-            const float x = surface.x + surface.w * positions[i];
-            label(buttons_[controls[i]], x, y, glyph, width, height);
+        for (unsigned i = 0; i < _countof(game_announcement_footer); ++i) {
+            const auto &item = game_announcement_footer[i];
+            if (item.button == GAME_MENU_A && !announcement_selectable()) continue;
+            const float x = surface.x + surface.w * item.x;
+            label(buttons_[item.button], x, y, glyph, width, height);
             label(footer_[i], x + glyph * 1.08f, y + glyph * 0.14f, glyph * 0.72f, width, height);
         }
-        glUniform4f(tint_, 1, 1, 1, 1);
     }
 
     void prompt(const game_menu_view &view, const game_menu_target &target, int width, int height) const
@@ -256,22 +259,66 @@ class GameSurfaceOverlay {
             line.button == target.button) return;
         const auto &image = buttons_[target.button];
         if (!image.texture) return;
-        // Each supplied PNG has two transparent pixels above and below its glyph.
-        float glyph_height = 57;
-        if (view.selection_group == GAME_MENU_LIST_STORE)
-            glyph_height = target.button == GAME_MENU_VIEW ? 22.0f : 31.0f;
-        if (game_menu_event_track(view.selection_group))
-            glyph_height = target.button == GAME_MENU_VIEW || target.button == GAME_MENU_MENU ? 20.0f : 30.0f;
-        if (target.compact_prompt || view.selection_group == GAME_MENU_LIST_ARCADE_HUB ||
-            view.selection_group == GAME_MENU_LIST_ARCADE_LEVELS)
-            glyph_height = 28;
-        const float size = glyph_height * view.scale / (image.height - 4);
         const auto &bounds = target.anchor_bounds.h > 0 ? target.anchor_bounds : target.bounds;
         if (bounds.w <= 0 || bounds.h <= 0) return;
+        if (target.anchor == GAME_MENU_REPLACE_INFO) {
+            const float h = std::min(bounds.w, bounds.h) * 0.94f;
+            const float w = h * (image.width - 4) / (image.height - 4);
+            draw_glyph_ink(target.button, {bounds.x + (bounds.w - w) / 2, bounds.y + (bounds.h - h) / 2, w, h},
+                           target.hit_bounds, width, height);
+            return;
+        }
+        // Each supplied PNG has two transparent pixels above and below its glyph.
+        const bool store = view.selection_group == GAME_MENU_LIST_STORE;
+        const bool header = target.anchor == GAME_MENU_HEADER;
+        const bool dialog_tab = target.anchor == GAME_MENU_DIALOG_TAB_LEFT || target.anchor == GAME_MENU_DIALOG_TAB_RIGHT;
+        const bool dialog_close = target.anchor == GAME_MENU_DIALOG_CLOSE;
+        constexpr float tab_gap_fraction = 0.15f;
+        float glyph_height = 57 * view.scale;
+        if (dialog_tab) {
+            float room = view.surface.w;
+            for (unsigned i = 0; i < view.target_count; ++i) {
+                const auto &tab = view.targets[i];
+                const auto &edge = tab.anchor_bounds.w > 0 ? tab.anchor_bounds : tab.bounds;
+                if (tab.anchor == GAME_MENU_DIALOG_TAB_LEFT)
+                    room = std::min(room, edge.x - view.surface.x);
+                else if (tab.anchor == GAME_MENU_DIALOG_TAB_RIGHT)
+                    room = std::min(room, view.surface.x + view.surface.w - edge.x - edge.w);
+            }
+            // Use the same size on both sides when a tab is close to the edge of the screen.
+            const float width_per_height = float(image.width) / (image.height - 4);
+            glyph_height = std::min(view.surface.h * 0.036f, room / (width_per_height + tab_gap_fraction));
+            if (glyph_height <= 0) return;
+        } else if (dialog_close)
+            glyph_height = view.surface.h * 0.036f;
+        else if (target.compact_prompt || view.selection_group == GAME_MENU_LIST_ARCADE_HUB ||
+                 view.selection_group == GAME_MENU_LIST_ARCADE_LEVELS)
+            glyph_height = 28 * view.scale;
+        else if (store)
+            glyph_height = 31 * view.scale;
+        else if (game_menu_event_track(view.selection_group))
+            glyph_height = 30 * view.scale;
+        // The wide bumpers take up more space than the round glyphs at the same height.
+        if (header && (target.button == GAME_MENU_LB || target.button == GAME_MENU_RB))
+            glyph_height *= 0.78f;
+        const float size = glyph_height / (image.height - 4);
         const float w = image.width * size, h = image.height * size;
         /* Sit the prompt slightly inside the control's upper-left corner. */
-        float x = bounds.x - w * 0.35f, y = bounds.y - h * 0.33f;
-        if (target.anchor == GAME_MENU_CENTER) {
+        float x = bounds.x - w * 0.35f;
+        float y = bounds.y - h * 0.33f;
+        if (dialog_close) {
+            // Center B on the upper-left rim of the X button, inside the tab's top edge.
+            x = bounds.x + bounds.w * 0.10f - w * 0.5f;
+            y = bounds.y + bounds.h * 0.17f - h * 0.5f;
+        } else if (dialog_tab) {
+            const float gap = glyph_height * tab_gap_fraction;
+            x = target.anchor == GAME_MENU_DIALOG_TAB_LEFT ? bounds.x - w - gap : bounds.x + bounds.w + gap;
+            y = bounds.y + (bounds.h - h) * 0.5f;
+        } else if (header && (target.button == GAME_MENU_X || target.button == GAME_MENU_VIEW)) {
+            // These icons have rounded or inset artwork within their touch bounds.
+            x = bounds.x + w * 0.17f;
+            y = bounds.y + h * 0.22f;
+        } else if (target.anchor == GAME_MENU_CENTER) {
             x = bounds.x + (bounds.w - w) / 2;
             y = bounds.y + (bounds.h - h) / 2;
         } else if (target.anchor == GAME_MENU_CIRCULAR_INSET) {
@@ -279,7 +326,8 @@ class GameSurfaceOverlay {
             x += (bounds.x + (bounds.w - w) * 0.5f - x) * 0.11f;
             y += (bounds.y + (bounds.h - h) * 0.5f - y) * 0.20f;
         } else if (target.anchor == GAME_MENU_TAB_LEFT || target.anchor == GAME_MENU_TAB_RIGHT) {
-            x = target.anchor == GAME_MENU_TAB_LEFT ? bounds.x - w : bounds.x + bounds.w;
+            const bool left = target.anchor == GAME_MENU_TAB_LEFT;
+            x = left ? bounds.x - w : bounds.x + bounds.w;
             y = bounds.y + (bounds.h - h) / 2;
         }
         x = std::clamp(x, view.surface.x, std::max(view.surface.x, view.surface.x + view.surface.w - w));
@@ -496,7 +544,7 @@ class GameSurfaceOverlay {
         focus.bounds = board.seed_focus;
         draw_corner_focus(view, focus, view.surface, width, height);
         focus.bounds = board.cell;
-        draw_corner_focus(view, focus, view.surface, width, height, corner_focus_bob(focus.bounds, time));
+        draw_corner_focus(view, focus, view.surface, width, height, corner_focus_wave(focus.bounds, time));
         draw_lawn_arrow(board, width, height);
 
         if (board.seed_count) {
@@ -680,7 +728,7 @@ public:
             t = 0;
         }
         slide_ = slide_direction_ * (1 - t) * (1 - t) * (1 - t);
-        return view.announcement_select && !slide_direction_ ? banners_[banner_].action : std::wstring{};
+        return view.announcement_select && announcement_selectable() ? banners_[banner_].action : std::wstring{};
     }
 
     void draw(const game_menu_view &view, uint64_t selected, bool cursor, int x, int y,
@@ -744,8 +792,8 @@ public:
         if (row < view.row_count) {
             const auto &selected_row = view.rows[row];
             if (view.corner_focus) {
-                const float bob = view.map == GAME_MENU_MAP_LEVELS ? corner_focus_bob(selected_row.bounds, time) : 0;
-                draw_corner_focus(view, selected_row, view.viewport, width, height, bob);
+                const float expansion = selected_row.level ? corner_focus_wave(selected_row.bounds, time) : 0;
+                draw_corner_focus(view, selected_row, view.viewport, width, height, 0, expansion);
             }
             const auto &action = selected_row.action;
             if (!view.map && view.selection_group != GAME_MENU_LIST_SETTINGS && game_menu_contains(view.viewport, action.bounds))

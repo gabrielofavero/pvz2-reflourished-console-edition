@@ -36,26 +36,23 @@ static void almanac_capture_controls(void *cpu, game_menu_view *view, unsigned t
     if (menu_has_type(cpu, close, MENU_BUTTON_TYPE) &&
         menu_read_pointer(cpu, close + MENU_WIDGET_PARENT) == root)
         menu_capture_button(cpu, view, close, GAME_MENU_B, root, ALMANAC_BUTTON_LISTENER,
-                            ALMANAC_BUTTON_RELEASE, view->surface, source, dest);
+                            ALMANAC_BUTTON_RELEASE, view->surface, source, dest, GAME_MENU_DIALOG_CLOSE);
 
     uint64_t tabs[3];
     for (unsigned i = 0; i < 3; ++i) tabs[i] = menu_find_child(cpu, root, MENU_BUTTON_TYPE, i);
-    game_menu_rect strip = {};
-    game_menu_rect first, last;
-    if (tabs[0] && tabs[2] && menu_widget_rect(cpu, tabs[0], view->manager, &first) &&
-        menu_widget_rect(cpu, tabs[2], view->manager, &last))
-        strip = menu_surface_bounds({first.x, first.y, last.x + last.w - first.x, first.h}, source, dest);
+    game_menu_rect edges[2] = {};
+    for (const auto tab_widget : tabs) {
+        game_menu_rect bounds;
+        if (tab_widget && menu_widget_rect(cpu, tab_widget, view->manager, &bounds))
+            menu_extend_dialog_tabs(edges, menu_surface_bounds(bounds, source, dest));
+    }
     const unsigned active = tab - GAME_MENU_ALMANAC_PLANTS;
     for (unsigned side = 0; side < 2; ++side) {
         const unsigned next = (active + (side ? 1 : 2)) % 3;
         auto target = menu_native_button(cpu, view, tabs[next], side ? GAME_MENU_RB : GAME_MENU_LB,
                                          root + ALMANAC_BUTTON_LISTENER, ALMANAC_BUTTON_RELEASE,
                                          source, dest);
-        if (strip.w > 0) {
-            target.anchor_bounds = strip;
-            target.anchor = side ? GAME_MENU_TAB_RIGHT : GAME_MENU_TAB_LEFT;
-        }
-        menu_register_control(view, target, view->surface);
+        menu_register_dialog_tab(view, target, side != 0, edges[side]);
     }
 }
 

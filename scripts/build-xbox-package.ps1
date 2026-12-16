@@ -107,12 +107,9 @@ function Save-ControllerLabel([string]$name, [string]$label) {
     }
 }
 
-Save-ControllerLabel 'AnnouncementsSelect' 'Select'
-Save-ControllerLabel 'AnnouncementsBack' 'Back'
-Save-ControllerLabel 'AnnouncementsNews' 'News & Updates'
+& (Join-Path $PSScriptRoot 'build-controller-legends.ps1') -AssetsDir (Join-Path $stage 'Assets')
 Save-ControllerLabel 'AnnouncementsLoading' 'Loading announcements'
 Save-ControllerLabel 'AnnouncementsUnavailable' 'Announcements unavailable'
-Save-ControllerLabel 'MapEvents' 'Events'
 Save-ControllerLabel 'AlmanacScrollDetails' 'Scroll details'
 Save-ControllerLabel 'MapSelectEvent' 'Select Event'
 

@@ -17,6 +17,7 @@ static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t boar
     gameplay_capture_mowers(cpu, view, source, dest);
     gameplay_capture_hud(cpu, view, source, dest, state.board == board ? state.power : 0);
     gameplay_present_cursor(view->gameplay, state);
+    gameplay_align_seed_focus(cpu, view->gameplay.seed_focus, gameplay_seed_index(state, view->gameplay), source, dest);
 }
 
 static bool gameplay_touch(unsigned action, int x, int y, double now)

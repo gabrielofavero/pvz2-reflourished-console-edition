@@ -15,6 +15,8 @@ enum {
     PLAY_PACKET_FLAGS = 0x1c0, PLAY_PACKET_LOCKED = 0x1d1, PLAY_PACKET_EVENT = 0x90,
     PLAY_PACKET_AVAILABLE = 0x170, PLAY_UI_SHOWN = 0x90,
     PLAY_PACKET_DRAW_STATE = 0xe0, PLAY_PACKET_FOCUSED = 0x80, PLAY_PACKET_NATIVE_FOCUS = 4,
+    PLAY_PACKET_SKIN_KEY = 0x1a8, PLAY_PACKET_SKIN_CACHE = 0x256dd20, PLAY_PACKET_FIND_SKIN = 0x137e3c4,
+    PLAY_PACKET_SKIN_FOCUS_SIZE = 0xe8, PLAY_PACKET_SKIN_FOCUS_POSITION = 0xf0,
     PLAY_CURSOR_EVENT = 0x760a98, PLAY_CURSOR_CANCEL = 0x760f6c, PLAY_BOARD_CLEANUP = 0xab6bb0,
     PLAY_CURSOR_PLANT = 0x2491a60, PLAY_CURSOR_POSITION = 0x08, PLAY_CURSOR_PICKUP = 0x10,
     PLAY_CURSOR_FINISHED = 0x20, PLAY_CURSOR_TOKEN = 0x30, PLAY_CURSOR_PLANT_IMAGE = 0x40,
@@ -25,6 +27,7 @@ enum {
     PLAY_WWISE_POST_SOUND = 0x167855c, PLAY_PLANT_SOUND_RETURN = 0x9bb6a0,
     PLAY_PLANT_SOUND_NAME = 0x1bc14fa,
     PLAY_GRID_LEFT = 200, PLAY_GRID_TOP = 160, PLAY_GRID_CELL_W = 64, PLAY_GRID_CELL_H = 76,
+    PLAY_PLANT_FIRST_ROW_Y = 212,
 };
 
 typedef struct {
@@ -44,7 +47,7 @@ static struct {
     uint64_t seeds[GAME_PLAY_SEEDS];
     uint64_t slot_handles[GAME_PLAY_SEEDS], slot_packets[GAME_PLAY_SEEDS];
     game_menu_rect bounds[GAME_PLAY_SEEDS];
-    int32_t preview_position[2], pickup_bounds[4];
+    int32_t preview_position[2], preview_draw_position[2], pickup_bounds[4];
     bool preview;
     unsigned seed_count, seed_ready;
 } gameplay_native;
@@ -109,6 +112,38 @@ static bool gameplay_packet_has_focus(void *cpu, uint64_t packet)
            menu_read_int(cpu, packet + PLAY_PACKET_DRAW_STATE) == PLAY_PACKET_NATIVE_FOCUS;
 }
 
+static void gameplay_align_seed_focus(void *cpu, game_menu_rect &focus, unsigned seed,
+                                      const int32_t *source, const int32_t *dest)
+{
+    if (focus.w <= 0) return;
+    const auto packet = gameplay_native.seeds[seed];
+    if (!menu_has_type(cpu, packet, PLAY_PACKET_SEED)) return;
+
+    const auto base = kGuestModules[2].base;
+    const auto scale_source = menu_read_pointer(cpu, menu_read_pointer(cpu, base + MENU_UI_SCALE_SLOT));
+    const float scale = scale_source ? menu_read_float(cpu, scale_source + MENU_UI_PIXEL_SCALE) : 0;
+    if (!(scale > 0 && scale <= 16)) return;
+
+    // Match the seed packet renderer's local translation and its skin's focus frame.
+    auto bounds = gameplay_native.bounds[seed];
+    bounds.x += (int)(-7 * scale);
+    bounds.y += (int)(-4 * scale);
+    const auto cache = menu_read_pointer(cpu, base + PLAY_PACKET_SKIN_CACHE);
+    const unsigned long long args[] = {cache, packet + PLAY_PACKET_SKIN_KEY};
+    const auto skin = cache ? menu_read_pointer(cpu, menu_query(cpu, PLAY_PACKET_FIND_SKIN, args, 2)) : 0;
+    if (skin) {
+        const int width = menu_read_int(cpu, skin + PLAY_PACKET_SKIN_FOCUS_SIZE);
+        const int height = menu_read_int(cpu, skin + PLAY_PACKET_SKIN_FOCUS_SIZE + 4);
+        if (width > 0 && height > 0) {
+            bounds.x += menu_read_int(cpu, skin + PLAY_PACKET_SKIN_FOCUS_POSITION);
+            bounds.y += menu_read_int(cpu, skin + PLAY_PACKET_SKIN_FOCUS_POSITION + 4);
+            bounds.w = (float)width;
+            bounds.h = (float)height;
+        }
+    }
+    focus = menu_surface_bounds(bounds, source, dest);
+}
+
 static void gameplay_skip_aim_cross(void *cpu, unsigned long long)
 {
     cpu_u64(cpu, SNX_CPU_PC, cpu_x(cpu)[30]);
@@ -166,8 +201,13 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
         gameplay_native.board = board;
     }
     const int phase = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
-    if (phase != PLAY_PLAYING_LEVEL && (phase != PLAY_CAMPAIGN_INTRO || !gameplay_tutorial_board(cpu, board)))
-        return false;
+    if (phase != PLAY_PLAYING_LEVEL) {
+        if (phase != PLAY_CAMPAIGN_INTRO || !gameplay_tutorial_board(cpu, board)) return false;
+        // The tutorial remains in its intro phase during the first planting lesson.
+        // It exposes the sun counter when the countdown hands over to the player.
+        const uint64_t sun_bank = map_hud_widget(cpu, "UISunBank");
+        if (!sun_bank || !(menu_read_int(cpu, sun_bank + PLAY_UI_SHOWN) & 1)) return false;
+    }
     const uint64_t pause = menu_read_pointer(cpu, board + PLAY_BOARD_PAUSE_REGISTRY);
     const unsigned long long pause_args[] = {pause};
     if (pause && menu_query(cpu, PLAY_BOARD_ANY_PAUSED, pause_args, 1)) return false;
@@ -284,13 +324,13 @@ static void gameplay_update_plant_shadow(void *cpu, uint64_t board)
         gameplay_native.preview = false;
         return;
     }
-    void *position = startup_host_ptr(cpu, cursor + PLAY_CURSOR_POSITION);
+    auto *position = static_cast<int32_t *>(startup_host_ptr(cpu, cursor + PLAY_CURSOR_POSITION));
     memcpy(position, gameplay_native.preview_position, sizeof gameplay_native.preview_position);
     if (gameplay_seed_placement_allowed(cpu, cursor)) {
+        memcpy(position, gameplay_native.preview_draw_position, sizeof gameplay_native.preview_draw_position);
         /* Cursor::Draw derives alpha from the distance to the pickup center.
          * A 56-pixel offset gives the controller preview about half opacity. */
-        const int32_t draw_anchor[] = {gameplay_native.preview_position[0] + 56,
-                                      gameplay_native.preview_position[1], 0, 0};
+        const int32_t draw_anchor[] = {position[0] + 56, position[1], 0, 0};
         memcpy(startup_host_ptr(cpu, cursor + PLAY_CURSOR_PICKUP), draw_anchor, sizeof draw_anchor);
     } else {
         const int32_t offscreen[] = {-4096, -4096};
@@ -344,7 +384,8 @@ static bool gameplay_apply_plant(void *cpu, uint64_t board, unsigned seed, int c
         return gameplay_cancel_controller_cursor(cpu, board);
     const uint64_t entry = map_call_entry(PLAY_CURSOR_EVENT);
     if (!entry) return true;
-    const int x = (int)((PLAY_GRID_LEFT + column * PLAY_GRID_CELL_W + PLAY_GRID_CELL_W / 2) * grid.app_scale);
+    const int cell_x = PLAY_GRID_LEFT + column * PLAY_GRID_CELL_W + PLAY_GRID_CELL_W / 2;
+    const int x = (int)(cell_x * grid.app_scale);
     const uint64_t pending = menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR);
     if (action == GAME_PLAY_USE_TOOL) {
         if (!pending) return true;
@@ -392,6 +433,9 @@ static bool gameplay_apply_plant(void *cpu, uint64_t board, unsigned seed, int c
                    sizeof gameplay_native.pickup_bounds);
             memcpy(gameplay_native.preview_position, startup_host_ptr(cpu, cursor + PLAY_CURSOR_POSITION),
                    sizeof gameplay_native.preview_position);
+            // Plant entities spawn at this anchor. Preserve the separate touch position for cell validation.
+            gameplay_native.preview_draw_position[0] = cell_x;
+            gameplay_native.preview_draw_position[1] = PLAY_PLANT_FIRST_ROW_Y + row * PLAY_GRID_CELL_H;
             gameplay_native.preview = true;
             gameplay_update_plant_shadow(cpu, board);
             return true;

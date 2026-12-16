@@ -125,7 +125,7 @@ static void zen_capture_shop(void *cpu, game_menu_view *view, uint64_t shop,
         menu_query(cpu, MENU_HOT_ROOT_WIDGET, args, 1) : 0;
     const uint64_t frame = menu_find_child(cpu, root, ZEN_CARD_BODY_TYPE, -1);
     const uint64_t close = menu_find_child(cpu, frame, MENU_HOT_BUTTON_TYPE, -1);
-    menu_register_control(view, menu_control(cpu, view, close, GAME_MENU_B, source, dest), view->surface);
+    menu_register_control(view, menu_dialog_close(cpu, view, close, source, dest), view->surface);
 
     const uint64_t list = menu_hot_widget(cpu, instance, "StorePanelsHorizontalList");
     if (!menu_has_type(cpu, list, ZEN_SHOP_LIST_TYPE)) return;
@@ -184,7 +184,7 @@ static void menu_capture_shop_dialog(void *cpu, game_menu_view *view, uint64_t m
             const uint64_t widget = menu_read_pointer(cpu, node + 16);
             if (!menu_has_type(cpu, widget, MENU_HOT_BUTTON_TYPE) ||
                 menu_read_pointer(cpu, widget + MENU_WIDGET_PARENT) != modal) continue;
-            const auto close = menu_control(cpu, view, widget, GAME_MENU_B, source, dest);
+            const auto close = menu_dialog_close(cpu, view, widget, source, dest);
             if (close.enabled && close.bounds.w < view->surface.w * 0.1f) {
                 menu_register_control(view, close, view->surface);
                 break;
@@ -252,7 +252,7 @@ static bool menu_capture_zen(void *cpu, game_menu_view *view, uint64_t app, uint
     view->owner = view->input_owner = scene;
     constexpr unsigned shortcuts = (1u << GAME_MENU_B) | (1u << GAME_MENU_RB) |
                                    (1u << GAME_MENU_VIEW) | (1u << GAME_MENU_LT);
-    map_capture_hud(cpu, view, source, dest, shortcuts);
+    map_capture_hud(cpu, view, source, dest, GAME_MENU_OVERLAP, shortcuts);
     zen_capture_sprout_bank(cpu, view, source, dest);
     const uint64_t hud = menu_find_child(cpu, view->manager, ZEN_HUD_TYPE, -1);
     const uint64_t shovel = hud ? zen_shovel(cpu, hud) : 0;
