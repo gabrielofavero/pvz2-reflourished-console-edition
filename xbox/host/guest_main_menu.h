@@ -712,7 +712,7 @@ static game_menu_target menu_space_privacy_row(void *cpu, const game_menu_view *
                                                const int32_t *source, const int32_t *dest)
 {
     if (!privacy.enabled || !agreement.enabled) return privacy;
-    // Focus corners extend by at most 3.3% of each row's height, including the full bob.
+    // Leave clearance for the focus corners between the legal rows.
     const auto &p = privacy.bounds;
     const auto &a = agreement.bounds;
     const float overlap = p.y + p.h - a.y + (p.h + a.h) * 0.033f + view->scale;
@@ -1076,12 +1076,6 @@ static void startup_set_gameplay_hooks(bool install)
 {
     const uint64_t base = kGuestModules[2].base;
     if (!startup.menu_layout_supported) return;
-    if (startup_has_code(base + PLAY_PACKET_FIND_LAYOUT)) {
-        menu_set_guest_hook(base + PLAY_PACKET_DRAW, (void *)gameplay_draw_packet,
-                            &startup.gameplay_native_packet_draw[0], install);
-        menu_set_guest_hook(base + PLAY_PACKET_DRAW_THUNK, (void *)gameplay_draw_packet,
-                            &startup.gameplay_native_packet_draw[1], install);
-    }
     menu_set_guest_hook(base + PLAY_BOARD_DRAW_AIM_CROSS, (void *)gameplay_skip_aim_cross,
                         &startup.gameplay_native_aim_cross, install);
     if (startup_has_code(base + PLAY_SOUND_EVENT) && startup_has_code(base + PLAY_PLANT_EFFECTS) &&

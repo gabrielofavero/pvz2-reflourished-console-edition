@@ -562,7 +562,6 @@ typedef struct {
     float menu_face_left_fraction;
     void *menu_native_profile_border;
     void *gameplay_native_aim_cross, *gameplay_native_plant_effects, *gameplay_native_post_sound;
-    void *gameplay_native_packet_draw[2];
     uint64_t gameplay_sounded_plant;
     unsigned menu_tap_button;
     int menu_activity, menu_layout_supported;

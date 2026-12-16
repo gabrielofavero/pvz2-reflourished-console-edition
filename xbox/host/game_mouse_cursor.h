@@ -141,8 +141,14 @@ class GameSurfaceOverlay {
         glUniform4f(uniform, r.x, height - r.y - r.h, foreground.ellipse ? -r.w : r.w, r.h);
     }
 
+    static float corner_focus_bob(const game_menu_rect &bounds, double time)
+    {
+        constexpr double pi = 3.141592653589793;
+        return std::min(bounds.w, bounds.h) * 0.018f * static_cast<float>(std::sin(time * pi));
+    }
+
     void draw_corner_focus(const game_menu_view &view, const game_menu_row &row, game_menu_rect clip,
-                           double time, int width, int height) const
+                           int width, int height, float bob = 0) const
     {
         const auto &bounds = row.bounds;
         const auto visible = game_menu_clip(bounds, clip);
@@ -155,7 +161,6 @@ class GameSurfaceOverlay {
         const float h = std::min({bounds.h * corner_fraction, bounds.w * 0.5f / aspect, view.surface.h * 0.08f});
         const float w = h * aspect;
         const float outset = h * 0.06f;
-        const float bob = game_menu_focus_bob(bounds.w, bounds.h, time);
         const float left = bounds.x - outset, right = bounds.x + bounds.w + outset;
         const float top = bounds.y - outset + bob, bottom = bounds.y + bounds.h + outset + bob;
 
@@ -489,9 +494,9 @@ class GameSurfaceOverlay {
 
         game_menu_row focus{};
         focus.bounds = board.seed_focus;
-        draw_corner_focus(view, focus, view.surface, time, width, height);
+        draw_corner_focus(view, focus, view.surface, width, height);
         focus.bounds = board.cell;
-        draw_corner_focus(view, focus, view.surface, time, width, height);
+        draw_corner_focus(view, focus, view.surface, width, height, corner_focus_bob(focus.bounds, time));
         draw_lawn_arrow(board, width, height);
 
         if (board.seed_count) {
@@ -728,17 +733,21 @@ public:
         if (view.zen.show_cursor) {
             game_menu_row focus{};
             focus.bounds = view.zen.cell;
-            draw_corner_focus(view, focus, view.surface, time, width, height);
+            draw_corner_focus(view, focus, view.surface, width, height);
         }
         if (view.focus.corners.w > 0 && view.focus.corners.h > 0) {
             game_menu_row focus{};
             focus.bounds = view.focus.corners;
-            draw_corner_focus(view, focus, view.surface, time, width, height);
+            draw_corner_focus(view, focus, view.surface, width, height);
         }
         const unsigned row = game_menu_row_index(&view, selected);
         if (row < view.row_count) {
-            if (view.corner_focus) draw_corner_focus(view, view.rows[row], view.viewport, time, width, height);
-            const auto &action = view.rows[row].action;
+            const auto &selected_row = view.rows[row];
+            if (view.corner_focus) {
+                const float bob = view.map == GAME_MENU_MAP_LEVELS ? corner_focus_bob(selected_row.bounds, time) : 0;
+                draw_corner_focus(view, selected_row, view.viewport, width, height, bob);
+            }
+            const auto &action = selected_row.action;
             if (!view.map && view.selection_group != GAME_MENU_LIST_SETTINGS && game_menu_contains(view.viewport, action.bounds))
                 prompt(view, action, width, height);
         }

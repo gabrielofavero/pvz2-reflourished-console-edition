@@ -2,7 +2,6 @@
 #ifndef PVZ2_GAME_MENU_H
 #define PVZ2_GAME_MENU_H
 
-#include <math.h>
 #include <stdint.h>
 
 enum {
@@ -20,12 +19,6 @@ enum { GAME_MENU_INLINE_NONE, GAME_MENU_INLINE_BUTTON, GAME_MENU_INLINE_REVIEW,
        GAME_MENU_INLINE_NARRATION, GAME_MENU_INLINE_ROCK };
 
 typedef struct { float x, y, w, h; } game_menu_rect;
-
-static inline float game_menu_focus_bob(float width, float height, double time)
-{
-    constexpr double pi = 3.141592653589793;
-    return fminf(width, height) * 0.018f * (float)sin(time * pi);
-}
 
 #include "game_gameplay.h"
 #include "game_map_events.h"
