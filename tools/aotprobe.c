@@ -435,6 +435,7 @@ static guest_answers *g_guest;
 #define PVZ2_AUDIO_LOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 #include "../xbox/host/guest_startup.h"
 #include "../xbox/host/angle_surface.h"
+#include "aotprobe-screen-audit.h"
 
 static void desktop_draw_progress(void *context, const char *step, unsigned long long obb_bytes_read)
 {
@@ -582,7 +583,7 @@ static void guest_wfe(void *cpu) { (void)cpu; }
 static void guest_poll(void *cpu) { (void)cpu; }
 
 static int run_real_guest(const char *dll_path, const char *img_path, guest_answers *a,
-                          int check_startup)
+                          int check_startup, const char *route)
 {
     memset(a, 0, sizeof *a);
     g_guest = a;
@@ -737,6 +738,11 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
     HMODULE egl = NULL, gles = NULL;
     angle_surface surface = {0};
     guest_startup_video video = {0};
+    screen_audit audit = {0};
+    if (route && !audit_parse(&audit, route)) {
+        fprintf(stderr, "aotprobe: invalid audit route, expected screen:button:screen steps\n");
+        return 0;
+    }
     if (check_startup == 4) {
         egl = LoadLibraryW(L"libEGL.dll");
         gles = LoadLibraryW(L"libGLESv2.dll");
@@ -749,6 +755,13 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
         }
         video.gles = gles;
         video.progress = desktop_draw_progress;
+        if (route) {
+            audit.surface = &surface;
+            video.context = &audit;
+            video.menu_present = audit_menu;
+            video.input = audit_input;
+            video.present = audit_present;
+        }
     }
     g_guest = &stops;
     const guest_startup_result result = startup_run(disp, lo, cpu, scratch,
@@ -776,6 +789,7 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
     printf("startup stops: miss=0x%llx undef=0x%llx brk=0x%llx\n",
            stops.miss_pc, stops.undef_pc, stops.brk_pc);
     if (stops.hook_miss || result.fault) return 0;
+    if (route) return audit.done;
     if (check_startup == 4) return result.frames_drawn != 0;
     if (check_startup == 3) return result.will_finish_ok;
     return check_startup == 2 ? result.launch_ok : result.ok;
@@ -791,7 +805,7 @@ static int mode_guest(const char *dll_path, const char *img_path, int check_star
 {
 #if defined(HAVE_GUEST)
     guest_answers a;
-    int ok = run_real_guest(dll_path, img_path, &a, check_startup);
+    int ok = run_real_guest(dll_path, img_path, &a, check_startup, NULL);
     char first[64] = "?";
     if (a.first_stub > 0 && a.first_stub < SNX_GUEST_STUB_COUNT && kStubSymbols[a.first_stub])
         snprintf(first, sizeof first, "%s", kStubSymbols[a.first_stub]);
@@ -822,6 +836,12 @@ static int mode_guest(const char *dll_path, const char *img_path, int check_star
 
 int main(int argc, char **argv)
 {
+#if defined(HAVE_GUEST) && defined(SNX_GUEST_CTORS_BEFORE_JNI)
+    if (argc == 5 && !strcmp(argv[1], "audit")) {
+        guest_answers answers;
+        return run_real_guest(argv[2], argv[3], &answers, 4, argv[4]) ? 0 : 1;
+    }
+#endif
     if (argc == 4 && !strcmp(argv[1], "probe")) return mode_probe(argv[2], argv[3]);
     if (argc == 4 && !strcmp(argv[1], "guest")) return mode_guest(argv[2], argv[3], 0);
     if (argc == 4 && !strcmp(argv[1], "startup")) return mode_guest(argv[2], argv[3], 1);
@@ -830,6 +850,7 @@ int main(int argc, char **argv)
     if (argc == 4 && !strcmp(argv[1], "draw")) return mode_guest(argv[2], argv[3], 4);
     fprintf(stderr,
             "usage: aotprobe probe <probe.dll> <probe.img>\n"
-            "       aotprobe guest|startup|launch|lifecycle|draw <pvz2_native.dll> <pvz2_guest.img>\n");
+            "       aotprobe guest|startup|launch|lifecycle|draw <pvz2_native.dll> <pvz2_guest.img>\n"
+            "       aotprobe audit <pvz2_native.dll> <pvz2_guest.img> <screen:button:screen,...>\n");
     return 2;
 }

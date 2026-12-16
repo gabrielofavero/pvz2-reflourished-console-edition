@@ -333,19 +333,29 @@ def aarch64_pc_delta(word):
 
 
 def compact_jump_targets(image, image_base, lo, hi, pos):
-    """Recognize switches with signed byte or halfword instruction offsets."""
+    """Recognize switches with byte or halfword offsets in units of instructions."""
     def word_at(offset):
         return struct.unpack_from("<I", image, offset)[0]
 
     beginning = lo - image_base
-    load, anchor, offset_add, branch = struct.unpack_from("<4I", image, pos - 12)
-    halfword = offset_add & 0xffe0fc00 == 0x8b20a800  # add Xjump, Xbase, Woff, sxth #2
-    load_opcode = 0x78605800 if halfword else 0x38604800
+    first, second, offset_add, branch = struct.unpack_from("<4I", image, pos - 12)
+    anchor_before_load = first & 0x9f000000 == 0x10000000
+    anchor, load = (first, second) if anchor_before_load else (second, first)
+    anchor_pos = pos - (12 if anchor_before_load else 8)
+    add_opcode = offset_add & 0xffe0fc00
+    signed = add_opcode in (0x8b208800, 0x8b20a800)  # SXTB/SXTH #2
+    halfword = load >> 30 == 1
+    # LDRB/LDRH with UXTW or a 64-bit index. The halfword index is scaled by two.
+    load_opcode = load & 0xffe0fc00
+    byte_loads = (0x38604800, 0x38605800, 0x38606800, 0x38607800)
+    halfword_loads = (0x78605800, 0x78607800)
     offset_register = load & 31
     selector, table_register = (load >> 16) & 31, (load >> 5) & 31
-    if (load & 0xffe0fc00 != load_opcode or
+    if (load_opcode not in (halfword_loads if halfword else byte_loads) or
+        (signed and halfword != (add_opcode == 0x8b20a800)) or
         anchor & 0x9f000000 != 0x10000000 or  # adr Xbase, cases
         (anchor & 31) == offset_register or
+        (anchor_before_load and (anchor & 31) in (selector, table_register)) or
         ((offset_add >> 16) & 31) != offset_register or
         ((offset_add >> 5) & 31) != (anchor & 31) or
         (offset_add & 31) != ((branch >> 5) & 31)):
@@ -395,8 +405,9 @@ def compact_jump_targets(image, image_base, lo, hi, pos):
         table_pos = table - image_base
         if not 0 <= table_pos <= len(image) - count * (2 if halfword else 1):
             continue
-        origin = image_base + pos - 8 + aarch64_pc_delta(anchor)
-        displacements = struct.unpack_from(f"<{count}{'h' if halfword else 'b'}", image, table_pos)
+        origin = image_base + anchor_pos + aarch64_pc_delta(anchor)
+        element = ("h" if halfword else "b") if signed else ("H" if halfword else "B")
+        displacements = struct.unpack_from(f"<{count}{element}", image, table_pos)
         cases = [origin + displacement * 4 for displacement in displacements]
         if all(lo <= target < hi and target % 4 == 0 for target in cases):
             return cases
@@ -418,11 +429,11 @@ def switch_setup_preserves(instructions, registers):
     return True
 
 
-def relative_jump_targets(image, image_base, code_ranges):
+def relative_jump_tables(image, image_base, code_ranges):
     """Find bounded AArch64 switches that load signed offsets from a table."""
     import re
 
-    targets = set()
+    tables = {}
     branch_register = re.compile(rb"[\x00\x20\x40\x60\x80\xa0\xc0\xe0][\x00-\x03]\x1f\xd6")
     branch_lower_or_same = re.compile(rb"[\x09\x29\x49\x69\x89\xa9\xc9\xe9]..\x54", re.DOTALL)
     for lo, hi in code_ranges:
@@ -445,9 +456,12 @@ def relative_jump_targets(image, image_base, code_ranges):
             window_start = max(beginning, pos - 128)
             instructions = struct.unpack_from(f"<{(pos - window_start) // 4 + 1}I", image, window_start)
             branch = instructions[-1]
-            if instructions[-2] & 0xffe0fc00 in (0x8b208800, 0x8b20a800):  # add SXTB/SXTH #2
-                targets.update(compact_jump_targets(image, image_base, lo, hi, pos))
-                continue
+            # ADD with SXTB/SXTH, LSL or UXTW #2 (signed and unsigned compact offsets).
+            if instructions[-2] & 0xffe0fc00 in (0x8b208800, 0x8b20a800, 0x8b000800, 0x8b204800):
+                cases = compact_jump_targets(image, image_base, lo, hi, pos)
+                if cases:
+                    tables[image_base + pos] = sorted(set(cases))
+                    continue
             jump_register = (branch >> 5) & 31
             offset_add_index = next((i for i in range(len(instructions) - 2, len(instructions) - 6, -1)
                                      if instructions[i] & 0xffe0fc1f == 0x8b000000 | jump_register), None)
@@ -539,8 +553,8 @@ def relative_jump_targets(image, image_base, code_ranges):
 
             cases = [table + displacement for displacement in struct.unpack_from(f"<{count}i", image, table_pos)]
             if all(lo <= target < hi and target % 4 == 0 for target in cases):
-                targets.update(cases)
-    return sorted(targets)
+                tables[image_base + pos] = sorted(set(cases))
+    return tables
 
 
 def framed_function_entries(image, image_base, code_ranges):
@@ -708,12 +722,14 @@ def main(argv):
                        if ph["type"] == PT_LOAD and ph["flags"] & 1 and ph["filesz"]]
         code_relocations = sorted(address for address in relocated if address % 4 == 0 and
                                   any(lo <= address < hi for lo, hi in code_ranges))
+        jump_tables = relative_jump_tables(image, image_base, code_ranges)
         with open(symbols_out, "w", encoding="utf-8") as f:
             json.dump({"image_base": image_base, "image_span": len(image),
                        "stub_base": stub_base if stub_count else 0,
                        "stub_count": stub_count,
                        "code_relocations": code_relocations,
-                       "jump_targets": relative_jump_targets(image, image_base, code_ranges),
+                       "jump_tables": {f"0x{pc:x}": targets for pc, targets in jump_tables.items()},
+                       "jump_targets": sorted({target for targets in jump_tables.values() for target in targets}),
                        "function_prologues": framed_function_entries(image, image_base, code_ranges),
                        "symbols": {n: available[n] for n in want},
                        "libraries": {os.path.basename(l["path"]): {"base": l["base"], "span": l["span"]}

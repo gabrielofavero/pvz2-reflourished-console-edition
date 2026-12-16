@@ -1,0 +1,464 @@
+/* Universe and level-map controller adapter for the pinned guest. SPDX-License-Identifier: MIT */
+#ifndef PVZ2_GUEST_MAP_MENU_H
+#define PVZ2_GUEST_MAP_MENU_H
+
+enum {
+    MAP_APP_MANAGER = 0x380, MAP_APP_PREVIEW = 0xad0,
+    MAP_UNIVERSE_WIDGET_TYPE = 0x239a3e0, MAP_LEVEL_WIDGET_TYPE = 0x239b130,
+    MAP_PREVIEW_TYPE = 0x2426e10, MAP_UNIVERSE_WIDGET = 0x10,
+    MAP_UNIVERSE_STATE = 0xe0, MAP_UNIVERSE_READY = 2, MAP_UNIVERSE_AREA = 0x228, MAP_UNIVERSE_SCROLL = 0x230,
+    MAP_UNIVERSE_SNAPPER = 0x260, MAP_SNAP_NODES = 8, MAP_SNAP_SELECTED = 0x20,
+    MAP_WORLD_TYPE = 0x23c1450, MAP_CLUSTER_TYPE = 0x249e380, MAP_WORLD_FLAGS = 0x190,
+    MAP_SELECT_WORLD = 0x797c34, MAP_SNAP_WORLD = 0x12b2b7c,
+    MAP_CLOSE_PREVIEW = 0x941800,
+    MAP_LEVEL_DATA_SLOT = 0x25947e8, MAP_LEVEL_DATA_TYPE = 0x24312c0,
+    MAP_LEVEL_STATE = 0xc0, MAP_LEVEL_READY = 4, MAP_LEVEL_CAMERA = 0x1f8,
+    MAP_LEVEL_CAMERA_MIN = 0x200, MAP_LEVEL_CAMERA_RANGE = 0x208, MAP_LEVEL_TRANSFORM = 0x308,
+    MAP_LEVEL_INPUT_READY = 0x337, MAP_LEVEL_TRANSITION = 0x438,
+    MAP_NO_TRANSITION_VALUE = 0x1b8d218, MAP_GAME_SCALE_SLOT = 0x250f730,
+    MAP_LEVEL_NODE_SIZE = 0x180, MAP_LEVEL_NODE_POSITION = 8,
+    MAP_LEVEL_NODE_KIND = 0x14, MAP_LEVEL_NODE_FIRST_PLAYABLE = 1, MAP_LEVEL_NODE_LAST_PLAYABLE = 4,
+    MAP_LEVEL_NODE_VISIBLE = 0x170, MAP_LEVEL_NODE_UNLOCKED = 0x171,
+    MAP_LEVEL_NODE_PLAYABLE = 0x172,
+    MAP_EVENT_BAR_TYPE = 0x24cb520, MAP_EVENT_BAR_ACTIVE = 0x1ea, MAP_EVENT_PLAY_BUTTON = 0x1f8,
+    MAP_EVENT_BUTTON_TYPE = 0x237a730,
+};
+
+static unsigned map_vector_size(void *cpu, uint64_t vector, unsigned stride, unsigned limit, uint64_t *first)
+{
+    *first = menu_read_pointer(cpu, vector);
+    const uint64_t end = menu_read_pointer(cpu, vector + 8);
+    if (!*first || end < *first || (end - *first) % stride || (end - *first) / stride > limit) return 0;
+    return (unsigned)((end - *first) / stride);
+}
+
+static uint64_t map_call_entry(unsigned offset)
+{
+    const uint64_t entry = kGuestModules[2].base + offset;
+    return startup_has_code(entry) ? entry : 0;
+}
+
+static uint64_t map_hud_widget(void *cpu, const char *name)
+{
+    if (!menu_read_pointer(cpu, kGuestModules[2].base + 0x256a0d8)) return 0;
+    const size_t len = strlen(name);
+    unsigned char short_key[24] = {0};
+    const uint64_t long_key[] = { ((len + 1u + 15u) & ~15ull) | 1, len, startup_guest_ptr(cpu, name) };
+    if (len < sizeof short_key - 1) {
+        short_key[0] = (unsigned char)(2 * len);
+        memcpy(short_key + 1, name, len);
+    }
+    const unsigned long long args[] = {startup_guest_ptr(cpu,
+        len < sizeof short_key - 1 ? (const void *)short_key : (const void *)long_key)};
+    return menu_query(cpu, 0x5beb44, args, 1);
+}
+
+static int map_hud_bounds(void *cpu, uint64_t widget, game_menu_rect *bounds)
+{
+    const uint64_t entry = map_call_entry(MENU_UI_BOUNDS);
+    if (!entry) return 0;
+    int32_t rect[4] = {0};
+    const unsigned long long args[] = {widget};
+    if (startup_guest_callback_args(cpu, entry, args, 1, NULL,
+                                    startup_guest_ptr(cpu, rect), NULL) || rect[2] <= 0 || rect[3] <= 0) return 0;
+    *bounds = {(float)rect[0], (float)rect[1], (float)rect[2], (float)rect[3]};
+    return 1;
+}
+
+static void map_register_hud(game_menu_view *view, uint64_t widget, unsigned button,
+                             game_menu_rect bounds, const int32_t *source, const int32_t *dest)
+{
+    if (bounds.w > source[2] || bounds.h > source[3]) return;
+    game_menu_target target = {0};
+    target.widget = widget;
+    target.bounds = menu_surface_bounds(bounds, source, dest);
+    target.button = button;
+    target.enabled = 1;
+    menu_register_control(view, target, view->surface);
+}
+
+static void map_capture_hud(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest,
+                            unsigned mask = (1u << GAME_MENU_BUTTONS) - 1)
+{
+    static const struct { const char *name; unsigned type, button; } controls[] = {
+        {"UIWorldMapBackButton", 0x23c4df0, GAME_MENU_B},
+        {"UIWorldMapSettingsButton", 0x23aedb8, GAME_MENU_MENU},
+        {"UIWorldMapAlmanacButton", 0x241b810, GAME_MENU_RB},
+        {"UIWorldMapMiniGameButton", 0x242bc80, GAME_MENU_LT},
+        {"UIWorldMapZenGardenButton", 0x23927f0, GAME_MENU_LB},
+        {"UIWorldMapStoreButton", 0x23be580, GAME_MENU_VIEW},
+        {"UIWorldMapQuestButton", MENU_QUEST_SHORTCUT_TYPE, GAME_MENU_X},
+    };
+    for (unsigned i = 0; i < sizeof controls / sizeof *controls; ++i) {
+        const auto &control = controls[i];
+        if (!(mask & (1u << control.button))) continue;
+        const uint64_t widget = map_hud_widget(cpu, control.name);
+        if (!menu_has_type(cpu, widget, control.type)) continue;
+        game_menu_rect bounds;
+        if (!map_hud_bounds(cpu, widget, &bounds) || bounds.x < 0 || bounds.y < 0) continue;
+        const unsigned long long hit_args[] = {widget, (uint32_t)(bounds.x + bounds.w / 2),
+                                                       (uint32_t)(bounds.y + bounds.h / 2)};
+        if (!(menu_query(cpu, MENU_UI_HIT_TEST, hit_args, 3) & 1)) continue;
+        map_register_hud(view, widget, control.button, bounds, source, dest);
+    }
+}
+
+static void map_capture_play_event(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
+{
+    const uint64_t bar = map_hud_widget(cpu, "UIWorldMapEventBar");
+    if (!menu_has_type(cpu, bar, MAP_EVENT_BAR_TYPE) || !menu_flag(cpu, bar, MAP_EVENT_BAR_ACTIVE)) return;
+    const uint64_t button = menu_read_pointer(cpu, bar + MAP_EVENT_PLAY_BUTTON);
+    if (!menu_has_type(cpu, button, MENU_BUTTON_TYPE) || !menu_flag(cpu, button, MENU_WIDGET_VISIBLE) ||
+        menu_flag(cpu, button, MENU_WIDGET_DISABLED)) return;
+    game_menu_rect origin;
+    if (!map_hud_bounds(cpu, bar, &origin)) return;
+    int32_t rect[4];
+    memcpy(rect, startup_host_ptr(cpu, button + MENU_WIDGET_BOUNDS), sizeof rect);
+    if (rect[2] <= 0 || rect[3] <= 0) return;
+    const game_menu_rect bounds = {origin.x + rect[0], origin.y + rect[1], (float)rect[2], (float)rect[3]};
+    map_register_hud(view, button, GAME_MENU_Y, bounds, source, dest);
+}
+
+static void map_capture_events(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
+{
+    auto &events = view->map_events;
+    constexpr const char *buttons[] = {"UIWorldMapThymedEventButton1", "UIWorldMapThymedEventButton2",
+                                       "UIWorldMapThymedEventButton3"};
+    static_assert(_countof(buttons) == GAME_MAP_EVENT_LIMIT);
+    for (const char *name : buttons) {
+        const uint64_t widget = map_hud_widget(cpu, name);
+        game_menu_rect icon{};
+        if (!menu_has_type(cpu, widget, MAP_EVENT_BUTTON_TYPE) || !map_hud_bounds(cpu, widget, &icon)) continue;
+        const unsigned long long args[] = {widget, (uint32_t)(icon.x + icon.w * 0.5f),
+                                                    (uint32_t)(icon.y + icon.h * 0.5f)};
+        if (!(menu_query(cpu, MENU_UI_HIT_TEST, args, 3) & 1)) continue;
+        const auto hit = menu_surface_bounds(icon, source, dest);
+        if (!game_menu_contains(view->surface, hit)) continue;
+        auto &event = events.entries[events.count++];
+        event.widget = widget;
+        event.hit_x = (int)(hit.x + hit.w * 0.5f);
+        event.hit_y = (int)(hit.y + hit.h * 0.5f);
+        // The visible medallion extends beyond the touch box. The countdown overlaps its lower edge.
+        event.icon = {hit.x + hit.w * 0.02f, hit.y + hit.h * 0.01f, hit.w * 1.18f, hit.h * 1.18f};
+        event.timer = {hit.x + hit.w * 0.02f, hit.y + hit.h * 0.92f, hit.w * 1.47f, hit.h * 0.51f};
+        if (widget == startup.map_event_selected) events.selected = events.count - 1;
+    }
+    if (events.count && view->owner == startup.map_events_owner) {
+        events.open = true;
+        events.time = startup.input.menu_pad.time;
+        view->screen = "select-event";
+        view->input_owner = view->owner + 1; // Keep held map inputs outside the picker.
+        view->modal = 1;
+        view->target_count = 0;
+        view->row_count = 0;
+        view->corner_focus = 0;
+    }
+}
+
+static void map_capture_worlds(void *cpu, game_menu_view *view, uint64_t universe,
+                               const int32_t *source, const int32_t *dest)
+{
+    const uint64_t snapper = universe + MAP_UNIVERSE_SNAPPER;
+    uint64_t nodes;
+    const unsigned count = map_vector_size(cpu, snapper + MAP_SNAP_NODES, 8, GAME_MENU_ROWS, &nodes);
+    const uint64_t selected = menu_read_pointer(cpu, snapper + MAP_SNAP_SELECTED);
+    view->map_scroller = menu_read_pointer(cpu, universe + MAP_UNIVERSE_SCROLL);
+    if (!count || !selected || !menu_has_type(cpu, view->map_scroller, MENU_SCROLL_PVZ2_TYPE)) return;
+    view->map = GAME_MENU_MAP_WORLDS;
+    view->preferred_row = selected;
+    view->viewport = view->surface;
+    for (unsigned i = 0; i < count; ++i) {
+        const uint64_t node = menu_read_pointer(cpu, nodes + 8 * i);
+        auto &row = view->rows[i];
+        if (menu_has_type(cpu, node, MAP_WORLD_TYPE) || menu_has_type(cpu, node, MAP_CLUSTER_TYPE)) row.id = node;
+    }
+    view->row_count = count;
+    if (game_menu_row_index(view, selected) == count || menu_flag(cpu, selected, MENU_WIDGET_DISABLED)) return;
+    game_menu_target select = {0};
+    select.widget = selected;
+    select.action_pc = map_call_entry(MAP_SELECT_WORLD);
+    select.action_argument = selected;
+    select.listener = universe;
+    select.button = GAME_MENU_A;
+    select.enabled = select.action_pc != 0;
+    view->targets[view->target_count++] = select;
+
+    /* Review is part of the selected world's artwork. Its native hit test uses
+     * the scrolling area's origin and a scaled offset below the world. */
+    if (!menu_has_type(cpu, selected, MAP_WORLD_TYPE) || !(menu_read_int(cpu, selected + MAP_WORLD_FLAGS) & 2)) return;
+    const uint64_t area = menu_read_pointer(cpu, universe + MAP_UNIVERSE_AREA);
+    const uint64_t scale_source = menu_read_pointer(cpu, menu_read_pointer(cpu,
+        kGuestModules[2].base + MAP_GAME_SCALE_SLOT));
+    if (!area || !scale_source) return;
+    const float scale = menu_read_float(cpu, scale_source + 0x988);
+    if (!(scale > 0)) return;
+    int32_t node[4], scroll[2], content[2];
+    memcpy(node, startup_host_ptr(cpu, selected + MENU_WIDGET_BOUNDS), sizeof node);
+    memcpy(scroll, startup_host_ptr(cpu, view->map_scroller + MENU_WIDGET_BOUNDS), sizeof scroll);
+    memcpy(content, startup_host_ptr(cpu, area + MENU_WIDGET_BOUNDS), sizeof content);
+    const float width = 130 * scale;
+    const game_menu_rect bounds = {
+        (float)(node[0] + scroll[0] + content[0]) + (node[2] - width) * 0.5f,
+        (float)(node[1] + scroll[1] + content[1]) + 400 * scale, width, 48 * scale,
+    };
+    map_register_hud(view, selected, GAME_MENU_Y, bounds, source, dest);
+}
+
+static void map_capture_level_nodes(void *cpu, game_menu_view *view, uint64_t nodes, unsigned count,
+                                    float scale_x, float scale_y, float origin_x, float origin_y,
+                                    const int32_t *source, const int32_t *dest)
+{
+    for (unsigned i = 0; i < count && view->row_count < GAME_MENU_ROWS; ++i) {
+        const uint64_t node = nodes + i * MAP_LEVEL_NODE_SIZE;
+        const int kind = menu_read_int(cpu, node + MAP_LEVEL_NODE_KIND);
+        /* Native level and minigame hit targets share their record with background scenery. */
+        if (!menu_flag(cpu, node, MAP_LEVEL_NODE_VISIBLE) ||
+            kind < MAP_LEVEL_NODE_FIRST_PLAYABLE || kind > MAP_LEVEL_NODE_LAST_PLAYABLE) continue;
+        const float x = origin_x + menu_read_float(cpu, node + MAP_LEVEL_NODE_POSITION) * scale_x;
+        const float y = origin_y + menu_read_float(cpu, node + MAP_LEVEL_NODE_POSITION + 4) * scale_y;
+        if (!isfinite(x) || !isfinite(y)) continue;
+        game_menu_row row = {0};
+        row.id = node;
+        row.bounds = menu_surface_bounds({x - 80 * scale_x, y - 59 * scale_y, 160 * scale_x, 98 * scale_y},
+                                         source, dest);
+        row.action.widget = node;
+        row.action.button = GAME_MENU_A;
+        row.action.enabled = menu_flag(cpu, node, MAP_LEVEL_NODE_UNLOCKED) &&
+                             (kind != 2 || menu_flag(cpu, node, MAP_LEVEL_NODE_PLAYABLE));
+        row.action.bounds = menu_surface_bounds({x - 4, y - 4, 8, 8}, source, dest);
+        row.action.hit_bounds = game_menu_clip(row.action.bounds, view->viewport);
+
+        /* Map segments can supply nodes in separate arrays. Keep spatial order across them. */
+        unsigned next = view->row_count++;
+        while (next && view->rows[next - 1].bounds.x > row.bounds.x) {
+            view->rows[next] = view->rows[next - 1];
+            --next;
+        }
+        view->rows[next] = row;
+    }
+}
+
+static void map_capture_levels(void *cpu, game_menu_view *view, uint64_t map,
+                               const int32_t *source, const int32_t *dest)
+{
+    const uint64_t base = kGuestModules[2].base;
+    const uint64_t list = menu_read_pointer(cpu, base + MAP_LEVEL_DATA_SLOT);
+    const uint64_t transform = menu_read_pointer(cpu, map + MAP_LEVEL_TRANSFORM);
+    const uint64_t scale_source = menu_read_pointer(cpu, menu_read_pointer(cpu, base + MAP_GAME_SCALE_SLOT));
+    if (!menu_has_type(cpu, list, MAP_LEVEL_DATA_TYPE) || !transform || !scale_source) return;
+    const float game_scale = menu_read_float(cpu, scale_source + 0x980);
+    const float scale_x = menu_read_float(cpu, transform + 0x10);
+    const float scale_y = menu_read_float(cpu, transform + 0x14);
+    if (!(game_scale > 0 && scale_x > 0 && scale_y > 0)) return;
+
+    /* Invert the map's native hit test to project level nodes into the widget manager. */
+    const float pivot_x = menu_read_float(cpu, transform + 0x18);
+    const float pivot_y = menu_read_float(cpu, transform + 0x1c);
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        view->camera[axis] = menu_read_float(cpu, map + MAP_LEVEL_CAMERA + 4 * axis);
+        view->camera_min[axis] = (float)menu_read_int(cpu, map + MAP_LEVEL_CAMERA_MIN + 4 * axis);
+        view->camera_max[axis] = view->camera_min[axis] + menu_read_int(cpu, map + MAP_LEVEL_CAMERA_RANGE + 4 * axis);
+        view->camera_scale[axis] = (float)dest[2 + axis] / source[2 + axis];
+        if (!isfinite(view->camera[axis]) || view->camera_max[axis] < view->camera_min[axis]) return;
+    }
+    const float origin_x = pivot_x * (1 - scale_x) - view->camera[0];
+    const float origin_y = pivot_y * (1 - scale_y) - view->camera[1];
+    uint64_t groups;
+    const unsigned count = map_vector_size(cpu, list + 8, 8, GAME_MENU_ROWS, &groups);
+    view->viewport = view->surface;
+    for (unsigned i = 0; i < count; ++i) {
+        const uint64_t group = menu_read_pointer(cpu, groups + i * 8);
+        const uint64_t widget = menu_read_pointer(cpu, group + 0xc0);
+        if (!widget || !menu_flag(cpu, widget, MENU_WIDGET_VISIBLE)) continue;
+        const unsigned node_arrays[] = {8, 0x20};
+        for (unsigned offset : node_arrays) {
+            uint64_t nodes;
+            const unsigned size = map_vector_size(cpu, group + offset, MAP_LEVEL_NODE_SIZE, 1024, &nodes);
+            map_capture_level_nodes(cpu, view, nodes, size, scale_x * game_scale, scale_y * game_scale,
+                                    origin_x, origin_y, source, dest);
+        }
+    }
+    view->map = GAME_MENU_MAP_LEVELS;
+    view->corner_focus = 1;
+}
+
+static int menu_capture_world_preview(void *cpu, game_menu_view *view, uint64_t app, uint64_t modal,
+                                      const int32_t *source, const int32_t *dest)
+{
+    const uint64_t preview = menu_read_pointer(cpu, app + MAP_APP_PREVIEW);
+    if (!menu_has_type(cpu, preview, MAP_PREVIEW_TYPE)) return 0;
+    const uint64_t prefab = menu_read_pointer(cpu, preview + 0xe8);
+    if (modal && modal != preview) {
+        const unsigned long long args[] = {prefab};
+        if (!menu_has_type(cpu, prefab, MENU_HOT_FILE_TYPE) || modal != menu_query(cpu, MENU_HOT_ROOT_WIDGET, args, 1))
+            return 0;
+    }
+    view->screen = "world-preview";
+    view->owner = view->input_owner = preview;
+    view->modal = 1;
+    const uint64_t close = menu_hot_widget(cpu, prefab, "CloseButton");
+    game_menu_target back = menu_control(cpu, view, close, GAME_MENU_B, source, dest);
+    back.widget = preview;
+    back.listener = app;
+    back.action_pc = map_call_entry(MAP_CLOSE_PREVIEW);
+    back.button = GAME_MENU_B;
+    back.enabled = back.action_pc != 0;
+    view->targets[view->target_count++] = back;
+    return 1;
+}
+
+static void menu_capture_map(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
+{
+    const uint64_t universe = menu_find_child(cpu, view->manager, MAP_UNIVERSE_WIDGET_TYPE, -1);
+    const uint64_t level_map = menu_find_child(cpu, view->manager, MAP_LEVEL_WIDGET_TYPE, -1);
+    if (universe && menu_read_int(cpu, universe - MAP_UNIVERSE_WIDGET + MAP_UNIVERSE_STATE) == MAP_UNIVERSE_READY) {
+        view->screen = "world-map";
+        view->owner = view->input_owner = universe - MAP_UNIVERSE_WIDGET;
+        map_capture_hud(cpu, view, source, dest);
+        map_capture_worlds(cpu, view, view->owner, source, dest);
+    } else if (level_map && !universe &&
+               menu_read_int(cpu, level_map + MAP_LEVEL_STATE) == MAP_LEVEL_READY &&
+               menu_flag(cpu, level_map, MAP_LEVEL_INPUT_READY) &&
+               menu_read_float(cpu, level_map + MAP_LEVEL_TRANSITION) ==
+                   menu_read_float(cpu, kGuestModules[2].base + MAP_NO_TRANSITION_VALUE)) {
+        view->screen = "level-select";
+        view->owner = view->input_owner = level_map;
+        map_capture_hud(cpu, view, source, dest);
+        map_capture_play_event(cpu, view, source, dest);
+        map_capture_levels(cpu, view, level_map, source, dest);
+    }
+    if (view->map) map_capture_events(cpu, view, source, dest);
+}
+
+static unsigned map_event_pointer_target(const game_map_event_layout &layout, unsigned count, int x, int y)
+{
+    const game_menu_rect point = {(float)x, (float)y, 1, 1};
+    if (game_menu_contains(layout.back, point)) return GAME_MAP_EVENT_LIMIT + 1;
+    for (unsigned i = 0; i < count; ++i)
+        if (game_menu_contains(layout.cards[i], point)) return i + 1;
+    return 0;
+}
+
+static int menu_update_map_events(const game_menu_view &view, game_menu_intent intent)
+{
+    const auto &events = view.map_events;
+    unsigned selected = events.selected;
+    if (intent.adjust < 0 && selected > 0) --selected;
+    if (intent.adjust > 0 && selected + 1 < events.count) ++selected;
+
+    const auto layout = game_map_layout_events(view.surface, events.count);
+    for (unsigned i = 0; i < startup.input.count; ++i) {
+        const auto &input = startup.input.events[i];
+        if (input.type == GAME_INPUT_KEY && input.action == GAME_KEY_BACK) intent.pressed |= 1u << GAME_MENU_B;
+        if (input.type != GAME_INPUT_TOUCH) continue;
+        const unsigned target = map_event_pointer_target(layout, events.count, input.x, input.y);
+        if (input.action == GAME_TOUCH_DOWN) {
+            startup.map_events_down = true;
+            startup.map_event_pointer = target;
+        } else if (input.action == GAME_TOUCH_CANCEL) {
+            startup.map_events_down = false;
+        } else if (input.action == GAME_TOUCH_UP && startup.map_events_down) {
+            startup.map_events_down = false;
+            if (!target || target != startup.map_event_pointer) continue;
+            if (target == GAME_MAP_EVENT_LIMIT + 1) {
+                intent.pressed |= 1u << GAME_MENU_B;
+            } else {
+                selected = target - 1;
+                intent.pressed |= 1u << GAME_MENU_A;
+            }
+        }
+    }
+    startup.input.count = 0;
+    startup.map_event_selected = events.entries[selected].widget;
+    if (intent.pressed || intent.adjust) startup.menu_activity = 1;
+    if (intent.pressed & (1u << GAME_MENU_B)) {
+        startup.map_events_owner = 0;
+    } else if (intent.pressed & (1u << GAME_MENU_A)) {
+        startup.map_events_owner = 0;
+        startup.menu_tap_owner = view.owner;
+        startup.menu_tap_widget = startup.map_event_selected;
+        startup.menu_tap_button = GAME_MENU_BUTTONS; // Revalidate the native map button before launching it.
+    }
+    return 1;
+}
+
+static int menu_update_worlds(void *cpu, const game_menu_view *view, game_menu_intent intent)
+{
+    if (!intent.adjust) return 1;
+    const uint64_t next = game_menu_step(view, view->preferred_row, intent.adjust);
+    const uint64_t entry = map_call_entry(MAP_SNAP_WORLD);
+    if (!next || next == view->preferred_row || !entry) return 1;
+    const unsigned long long args[] = {view->owner + MAP_UNIVERSE_SNAPPER,
+                                      game_menu_row_index(view, next), view->map_scroller};
+    startup.menu_activity = 1;
+    return !startup_guest_callback(cpu, entry, args, 3);
+}
+
+static int menu_update_levels(void *cpu, const game_menu_view *view, game_menu_intent intent, double time)
+{
+    if (!view->row_count) return 1;
+    const float center[] = {view->surface.x + view->surface.w * 0.5f,
+                            view->surface.y + view->surface.h * 0.5f};
+    if (startup.level_map_owner != view->owner ||
+        game_menu_row_index(view, startup.level_map_selected) == view->row_count) {
+        float distance = INFINITY;
+        for (unsigned i = 0; i < view->row_count; ++i) {
+            const auto &bounds = view->rows[i].action.bounds;
+            const float dx = fabsf(bounds.x + bounds.w * 0.5f - center[0]);
+            if (dx < distance) {
+                distance = dx;
+                startup.level_map_selected = view->rows[i].id;
+            }
+        }
+        startup.level_map_owner = view->owner;
+        startup.level_map_camera_time = time;
+        startup.level_map_centering = startup.level_map_confirm = 0;
+    }
+    const uint64_t next = game_menu_step(view, startup.level_map_selected, intent.adjust);
+    const auto &action = view->rows[game_menu_row_index(view, next)].action;
+    if (next != startup.level_map_selected) {
+        startup.level_map_selected = next;
+        const float focus[] = {action.bounds.x + action.bounds.w * 0.5f,
+                               action.bounds.y + action.bounds.h * 0.5f};
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            const float desired = view->camera[axis] + (focus[axis] - center[axis]) / view->camera_scale[axis];
+            startup.level_map_target[axis] = fmaxf(view->camera_min[axis], fminf(view->camera_max[axis], desired));
+        }
+        startup.level_map_camera_time = time;
+        startup.level_map_centering = 1;
+        startup.level_map_confirm = 0;
+        startup.menu_activity = 1;
+    }
+    if (intent.pressed & (1u << GAME_MENU_A)) {
+        startup.level_map_confirm = action.enabled;
+        startup.menu_activity = 1;
+    }
+    if (startup.level_map_confirm && game_menu_contains(view->viewport, action.bounds)) {
+        startup.level_map_confirm = 0;
+        startup.menu_tap_widget = action.widget;
+        startup.menu_tap_owner = view->input_owner;
+        startup.menu_tap_button = GAME_MENU_A;
+        startup.level_map_centering = 0;
+        return 1;
+    }
+    if (startup.level_map_centering) {
+        const double elapsed = time - startup.level_map_camera_time;
+        const float dt = (float)fmax(0.0, fmin(0.05, elapsed));
+        startup.level_map_camera_time = time;
+        const float blend = -expm1f(-12 * dt);
+        float position[2];
+        int finished = 1;
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            const float remaining = startup.level_map_target[axis] - view->camera[axis];
+            const int arrived = fabsf(remaining) < 0.75f;
+            finished &= arrived;
+            position[axis] = arrived ? startup.level_map_target[axis] : view->camera[axis] + remaining * blend;
+        }
+        memcpy(startup_host_ptr(cpu, view->owner + MAP_LEVEL_CAMERA), position, sizeof position);
+        startup.level_map_centering = !finished;
+        if (finished) startup.level_map_confirm = 0;
+    }
+    return 1;
+}
+
+#endif

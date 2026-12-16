@@ -185,7 +185,7 @@ if (Test-Path $vswhere) {
             $zlibInputs = ($zlibSources | ForEach-Object { "zlib\$_.c" }) -join ' '
             $zlibArgs = "/DPVZ2_GUEST_ZLIB /Izlib $zstdFlag $zlibInputs"
         }
-        $cmd = "@echo off`r`ncall `"$vcvars`" >nul`r`ncd /d `"%~dp0`"`r`ncl /nologo /O2 /W3 /Fe:aotprobe.exe $zlibArgs `"$(Join-Path $repo 'tools\aotprobe.c')`" /link /SUBSYSTEM:CONSOLE`r`n"
+        $cmd = "@echo off`r`ncall `"$vcvars`" >nul`r`ncd /d `"%~dp0`"`r`ncl /nologo /O2 /W3 /std:c++17 /EHsc /Fe:aotprobe.exe $zlibArgs /Tp`"$(Join-Path $repo 'tools\aotprobe.c')`" /link /SUBSYSTEM:CONSOLE`r`n"
         $cmdPath = Join-Path $OutDir 'build-aotprobe.cmd'
         Set-Content -Path $cmdPath -Value $cmd -Encoding ASCII
         & cmd.exe /c "`"$cmdPath`""

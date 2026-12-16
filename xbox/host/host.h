@@ -34,6 +34,7 @@ typedef struct xbox_pad {
     float lx, ly, rx, ry;
     float lt, rt;
     uint64_t device;
+    unsigned count;
 } xbox_pad;
 
 /* ---- results ------------------------------------------------------------ */
@@ -71,6 +72,10 @@ typedef struct xbox_metrics {
     int pad_connected;
     uint32_t pad_buttons;
     int pad_samples;         /* frames that saw a reading */
+    unsigned pad_count;
+    uint32_t pad_buttons_seen;
+    uint64_t game_pad_device;
+    int game_pad_enabled;
     unsigned game_input_events;
     int game_keyboard;
     int game_keyboard_visible;
@@ -172,6 +177,8 @@ typedef struct xbox_metrics {
     int display_width, display_height;
     int boot_ok;
     unsigned long long boot_entry, boot_stop_pc, boot_worker_entry, boot_first_uninstalled_hook;
+    unsigned long long boot_miss_pc, boot_undef_pc, boot_brk_pc;
+    const char *boot_screen;
     int splash_width, splash_height, splash_window_width, splash_window_height;
 } xbox_metrics;
 
@@ -209,7 +216,7 @@ void xbox_aot_probe(xbox_metrics* m);
 void xbox_exec_probe(xbox_metrics* m);
 /* The real guest: its translated image, its memory image, and calls through host stubs. */
 void xbox_guest_image_probe(xbox_metrics* m, HMODULE gles, void* context,
-                              int (*present)(void*, unsigned), void (*progress)(void*, const char*, unsigned long long),
+                              int (*present)(void*, unsigned, unsigned), void (*progress)(void*, const char*, unsigned long long),
                               game_input_poll input, int (*web_link)(void*, const char*, int) = nullptr,
                               game_menu_present menu_present = nullptr);
 

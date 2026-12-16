@@ -138,7 +138,7 @@ static void startup_wake_workers(void)
 static int startup_guest_callback_args(void *cpu, unsigned long long entry,
                                        const unsigned long long *args, unsigned count,
                                        const double *d0, unsigned long long indirect_result,
-                                       unsigned long long *result)
+                                       unsigned long long *result, float (*float_pair)[2] = NULL)
 {
     __declspec(align(16)) unsigned char callback_cpu[SNX_CPU_SIZE];
     memcpy(callback_cpu, cpu, sizeof callback_cpu);
@@ -150,6 +150,10 @@ static int startup_guest_callback_args(void *cpu, unsigned long long entry,
     cpu_u64(callback_cpu, SNX_CPU_PC, entry);
     const int fault = call_guest(startup.dispatch[(entry - startup.code_lo) >> 2], callback_cpu, entry);
     if (!fault && result) *result = x[0];
+    if (!fault && float_pair) {
+        memcpy(&(*float_pair)[0], callback_cpu + SNX_CPU_V, sizeof(float));
+        memcpy(&(*float_pair)[1], callback_cpu + SNX_CPU_V + 16, sizeof(float));
+    }
     return fault;
 }
 
@@ -164,6 +168,18 @@ static int startup_guest_callback(void *cpu, unsigned long long entry,
                                   const unsigned long long *args, unsigned count)
 {
     return startup_guest_callback_result(cpu, entry, args, count, NULL);
+}
+
+static int startup_guest_callback_parallel(void *cpu, unsigned long long entry,
+                                           const unsigned long long *args, unsigned count)
+{
+    /* Like native surface callbacks, these actions can wait for a guest asset job. */
+    startup.main_thread.running_unlocked = 1;
+    LeaveCriticalSection(&startup.execution);
+    const int fault = startup_guest_callback(cpu, entry, args, count);
+    EnterCriticalSection(&startup.execution);
+    startup.main_thread.running_unlocked = 0;
+    return fault || startup.worker_fault;
 }
 
 static int startup_once(void *cpu, unsigned long long *x)

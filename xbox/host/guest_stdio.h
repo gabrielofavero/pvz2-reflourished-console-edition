@@ -39,6 +39,12 @@ static int startup_stdio(void *cpu, const char *name, unsigned long long *x)
 {
     if (!strcmp(name, "fopen") && x[0] && x[1]) {
         const char *path = startup_storage_normalize((const char *)startup_host_ptr(cpu, x[0]));
+        // The native audio streamer can probe for a loose wave after its archive lookup.
+        if (!strncmp(path, "ASSET:streamingwaves/", sizeof "ASSET:streamingwaves/" - 1)) {
+            startup_set_errno(cpu, 2); /* ENOENT */
+            x[0] = 0;
+            return 1;
+        }
         if (strncmp(path, "/sdcard", 7) || (path[7] && path[7] != '/')) return 0;
         FILE *file;
         int error = startup_stdio_open(path, (const char *)startup_host_ptr(cpu, x[1]), &file);

@@ -9,7 +9,7 @@ has no JIT and the translated image's code is not what the guest writes to, so t
 written here, at build time, and the runtime request only fills a slot.
 
 For every site in the hooks table (converter/aot-hook-sites.py's output: the function's
-address in libPVZ2.so), the site's first four instructions become
+address in libPVZ2.so), the site's first five instructions become
 
     adrp  x16, slots_page
     ldr   x16, [x16, #slot]
@@ -18,8 +18,8 @@ address in libPVZ2.so), the site's first four instructions become
   +16:
     br    x16
 
-and the four displaced instructions go to a trampoline in a synthetic module appended to the
-layout, followed by a branch to site+16. Anything position-dependent among them (adr, adrp,
+and the five displaced instructions go to a trampoline in a synthetic module appended to the
+layout, followed by a branch to site+20. Anything position-dependent among them (adr, adrp,
 literal loads) is rewritten to an absolute form, because the trampoline is somewhere else.
 A site whose displaced instructions cannot be made position-independent is left alone and
 listed, so nothing is silently half-hooked.
@@ -170,9 +170,8 @@ def relocate_displaced(words, pc):
     """The displaced instructions at pc, made position-independent for a trampoline elsewhere.
 
     Anything that names an address through the program counter is rewritten to a form that
-    names it absolutely: adr/adrp and literal loads, and the branch family (a jump becomes
-    ldr/br to an address; a call sets x30 to the guest's next instruction first, which is
-    what the callee returns to)."""
+    names it absolutely: adr/adrp and literal loads, and the branch family. Calls must
+    return to the trampoline before it continues into the original function."""
     out = []
     for i, w in enumerate(words):
         at = pc + 4 * i
@@ -207,9 +206,8 @@ def relocate_displaced(words, pc):
             out += enc_jump_abs(target)
         elif (w >> 26) == 0x25:                       # bl
             target = at + sign_extend(w & 0x03FFFFFF, 26) * 4
-            out += enc_mov_abs(30, pc + 4 * len(words))   # returns to where the block ends
-            odd_pad(out)
-            out += enc_jump_abs(target)
+            out += enc_mov_abs(17, target)
+            out.append(0xD63F0220)                   # blr x17
         elif (w & 0x7E000000) == 0x34000000:          # cbz/cbnz
             target = at + sign_extend((w >> 5) & 0x7FFFF, 19) * 4
             odd_pad(out)
@@ -362,15 +360,24 @@ def main(argv):
         baked.append({"site": site, "tramp": tramp_abs, "len": len(body) * 4})
         symbols.append(("hook_tramp_%d" % len(baked), tramp_vaddr))
 
-    # The self-test: a victim that answers 7, a replacement that answers 9. The victim is
-    # five words so a real prefix fits over it, and its trampoline is built the same way.
+    # The self-test: the unhooked victim calls a helper and adds 2 to its result.
+    # Keep that addition in the displaced prefix to test resuming after a relocated call.
+    helper_vaddr = emit_words([enc_mov_w_imm(0, 5), enc_ret()])
     victim_vaddr = CODE_VADDR + len(code)
-    victim_words = [enc_mov_w_imm(0, 7), enc_ret(), 0xD503201F, 0xD503201F, 0xD503201F]
-    emit_words(victim_words)
+    victim_call = enc_b(victim_vaddr + 8, helper_vaddr) | 0x80000000
+    victim_words = [
+        0xA9BF7BFD,  # stp x29, x30, [sp, #-16]!
+        0x910003FD,  # mov x29, sp
+        victim_call,
+        0x11000800,  # add w0, w0, #2
+        0xD503201F,  # nop
+    ]
+    emit_words(victim_words + [0xA8C17BFD, enc_ret()])  # ldp x29, x30, [sp], #16
     replacement_vaddr = CODE_VADDR + len(code)
     emit_words([enc_mov_w_imm(0, 9), enc_ret()])
     while len(code) % 16:
         code.extend(struct.pack("<I", 0xD503201F))
+    symbols.append(("hook_selftest_helper", helper_vaddr))
     symbols.append(("hook_selftest_victim", victim_vaddr))
     symbols.append(("hook_selftest_replacement", replacement_vaddr))
 

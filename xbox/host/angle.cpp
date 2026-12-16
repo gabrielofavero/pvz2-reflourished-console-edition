@@ -4,8 +4,22 @@
 #include "angle_surface.h"
 #include "game_surface_input.h"
 #include "startup_artwork.h"
+#include <algorithm>
+#include <gamingdeviceinformation.h>
 
 namespace {
+
+bool is_series_x()
+{
+    GAMING_DEVICE_MODEL_INFORMATION model{};
+    const HRESULT result = GetGamingDeviceModelInformation(&model);
+    if (FAILED(result)) {
+        xbox_log("Xbox device model: 0x%08x", static_cast<unsigned>(result));
+        return false;
+    }
+    return model.deviceId == GAMING_DEVICE_DEVICE_ID_XBOX_SERIES_X ||
+           model.deviceId == GAMING_DEVICE_DEVICE_ID_XBOX_SERIES_X_DEVKIT;
+}
 
 void launch_system_uri(const winrt::Windows::Foundation::Uri &uri)
 {
@@ -86,20 +100,32 @@ void capture_menu_frame(void *context, const game_menu_view *view, uint64_t sele
     auto &state = *static_cast<GameSurface *>(context);
     state.menu_view = *view;
     state.menu_selected = selected;
+    state.metrics->boot_screen = view->screen;
     if (controller_active) state.mouse_in_window = false;
 }
 
-int present_game_frame(void *context, unsigned frames_drawn)
+int present_game_frame(void *context, unsigned frames_drawn, unsigned target_fps)
 {
     auto &state = *static_cast<GameSurface *>(context);
     auto &m = *state.metrics;
     m.boot_frames_drawn = frames_drawn;
-    if (accepts_pointer_input(state)) {
-        state.overlay.draw(state.menu_view, state.menu_selected, state.system_cursor_hidden && state.mouse_in_window,
-                           pointer_pixel(state.mouse_position.X, state.egl.width),
-                           pointer_pixel(state.mouse_position.Y, state.egl.height),
-                           state.egl.width, state.egl.height);
+    if (state.target_fps != target_fps) {
+        state.target_fps = target_fps;
+        // Present every other refresh for the 30 FPS mode on the Xbox's 60 Hz surface.
+        if (state.egl.swap_interval && !state.egl.swap_interval(state.egl.display, target_fps == 30 ? 2 : 1))
+            xbox_log("game frame rate: swap interval rejected for %u FPS (EGL 0x%x)",
+                     target_fps, state.egl.get_error());
     }
+    const auto action = state.overlay.update_announcements(state.menu_view, xbox_now_us() / 1000000.0);
+    if (!action.empty() && accepts_pointer_input(state)) {
+        const auto url = winrt::to_string(action);
+        game_web_link(context, url.c_str(), 1);
+    }
+    const bool cursor = accepts_pointer_input(state) && state.system_cursor_hidden && state.mouse_in_window;
+    state.overlay.draw(state.menu_view, state.menu_selected, cursor,
+                       pointer_pixel(state.mouse_position.X, state.egl.width),
+                       pointer_pixel(state.mouse_position.Y, state.egl.height),
+                       state.egl.width, state.egl.height);
     if (!state.egl.swap(state.egl.display, state.egl.surface)) {
         m.angle_egl_error = state.egl.get_error();
         m.angle_step = "present game frame";
@@ -158,13 +184,25 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
     CoreWindow core_window{nullptr};
     CoreWindow::Activated_revoker activation;
     winrt::Windows::Foundation::Collections::PropertySet native_window{nullptr};
+    int render_width = m->display_width;
+    int render_height = m->display_height;
     try {
         core_window = CoreWindow::GetForCurrentThread();
-        if (m->display_width > 0 && m->display_height > 0) {
+        if (render_width > 0 && render_height > 0) {
+            constexpr int max_width = 2560, max_height = 1440;
+            if (!diagnostics && (render_width > max_width || render_height > max_height) && is_series_x()) {
+                // ANGLE stretches the swap chain to the CoreWindow at presentation.
+                const double scale = std::min(static_cast<double>(max_width) / render_width,
+                                              static_cast<double>(max_height) / render_height);
+                render_width = static_cast<int>(render_width * scale + 0.5);
+                render_height = static_cast<int>(render_height * scale + 0.5);
+                xbox_log("ANGLE: targeting %dx%d for %dx%d display", render_width, render_height,
+                         m->display_width, m->display_height);
+            }
             const winrt::Windows::Foundation::Collections::PropertySet properties;
             properties.Insert(L"EGLNativeWindowTypeProperty", core_window);
             properties.Insert(L"EGLRenderSurfaceSizeProperty", winrt::box_value(winrt::Windows::Foundation::Size{
-                static_cast<float>(m->display_width), static_cast<float>(m->display_height)}));
+                static_cast<float>(render_width), static_cast<float>(render_height)}));
             native_window = properties;
         }
     } catch (const winrt::hresult_error &error) {
@@ -174,7 +212,8 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
     if (native_window) {
         ready = angle_surface_open(&state.egl, egl, winrt::get_abi(native_window), 0, 0) != 0;
         if (!ready) {
-            xbox_log("ANGLE: display-sized surface rejected with EGL error 0x%x", state.egl.error);
+            xbox_log("ANGLE: %dx%d surface rejected with EGL error 0x%x", render_width, render_height,
+                     state.egl.error);
             state.egl = {};
         }
     }

@@ -18,6 +18,7 @@
 #include "guest_stub_symbols.h"
 #include "hook_table.h"
 
+#include <algorithm>
 #include <stddef.h>
 #include <bcrypt.h>
 #include <ctype.h>
@@ -677,7 +678,7 @@ bool xbox_game_packaged()
 }
 
 void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
-                              int (*present)(void *, unsigned), void (*progress)(void *, const char *, unsigned long long),
+                              int (*present)(void *, unsigned, unsigned), void (*progress)(void *, const char *, unsigned long long),
                               game_input_poll input, int (*web_link)(void *, const char *, int),
                               game_menu_present menu_present)
 {
@@ -887,6 +888,9 @@ void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
         m->boot_fault = result.fault;
         m->boot_unhandled_svc = result.unhandled_svc;
         m->boot_entry = result.entry;
+        m->boot_miss_pc = g_guest_state.miss_pc;
+        m->boot_undef_pc = g_guest_state.undef_pc;
+        m->boot_brk_pc = g_guest_state.brk_pc;
         m->boot_stop_pc = g_guest_state.miss_pc ? g_guest_state.miss_pc :
                           g_guest_state.undef_pc ? g_guest_state.undef_pc : g_guest_state.brk_pc;
         const char *name = startup_service_name(result.unhandled_svc);

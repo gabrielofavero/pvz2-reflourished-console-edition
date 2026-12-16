@@ -6,8 +6,10 @@
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
 
 #include "game_input.h"
+#include "game_gameplay_controller.h"
 #include <errno.h>
 #include <math.h>
+#include <stdlib.h>
 
 static int startup_main_menu_visible(void *cpu, int require_modal);
 static void startup_prepare_keyboard_events(void *cpu, game_input_queue *queue);
@@ -116,6 +118,9 @@ enum {
     CLASS_ENUM,
     CLASS_NIMBLE_SYNERGY,
     CLASS_NIMBLE_ISYNERGY,
+    CLASS_JAVA_COLLECTION,
+    CLASS_JAVA_LIST,
+    CLASS_JAVA_ITERATOR,
     REF_CLASS_LOADER,
     METHOD_GET_CLASS_LOADER,
     METHOD_LOAD_CLASS,
@@ -168,7 +173,7 @@ typedef struct {
 typedef struct {
     HMODULE gles;
     void *context;
-    int (*present)(void *context, unsigned frames_drawn);
+    int (*present)(void *context, unsigned frames_drawn, unsigned target_fps);
     void (*progress)(void *context, const char *step, unsigned long long obb_bytes_read);
     void (*memory)(unsigned long long *usage, unsigned long long *limit);
     game_input_poll input;
@@ -259,6 +264,9 @@ static const char *const kStartupClasses[] = {
     "java/lang/Enum",
     "com/ea/nimble/SynergyEnvironment",
     "com/ea/nimble/ISynergyEnvironment",
+    "java/util/Collection",
+    "java/util/List",
+    "java/util/Iterator",
 };
 static const struct {
     unsigned class_handle;
@@ -375,6 +383,16 @@ static const struct {
     {CLASS_GAME_APP, "Web_SysOpenURL", "(Ljava/lang/String;)Z"},
     {CLASS_HTTP_PROXY, "GetNetworkStatus", "()I"},
     {CLASS_NIMBLE_IMTX, "refreshAvailableCatalogItems", "()V"},
+    {CLASS_NIMBLE_IMTX, "getAvailableCatalogItems", "()Ljava/util/List;"},
+    {CLASS_NIMBLE_IMTX, "getPendingTransactions", "()Ljava/util/List;"},
+    {CLASS_NIMBLE_IMTX, "getPurchasedTransactions", "()Ljava/util/List;"},
+    {CLASS_NIMBLE_IMTX, "getRecoveredTransactions", "()Ljava/util/List;"},
+    {CLASS_JAVA_COLLECTION, "iterator", "()Ljava/util/Iterator;"},
+    {CLASS_JAVA_LIST, "iterator", "()Ljava/util/Iterator;"},
+    {CLASS_JAVA_LIST, "size", "()I"},
+    {CLASS_JAVA_LIST, "add", "(Ljava/lang/Object;)Z"},
+    {CLASS_JAVA_ITERATOR, "hasNext", "()Z"},
+    {CLASS_JAVA_ITERATOR, "next", "()Ljava/lang/Object;"},
     {CLASS_NIMBLE_INETWORK, "getStatus", "()Lcom/ea/nimble/Network$Status;"},
     {CLASS_HTTP_TRANSACTION, "<init>", "(JLjava/lang/String;Ljava/lang/String;)V"},
     {CLASS_HTTP_TRANSACTION, "SetRequestHeader", "(Ljava/lang/String;Ljava/lang/String;)V"},
@@ -490,12 +508,35 @@ typedef struct {
     game_input_queue input;
     game_menu_edges menu_edges;
     game_menu_selection menu_selections[GAME_MENU_LISTS];
+    game_gameplay_controller gameplay_controller;
+    game_grid_cursor zen_cursor, zen_shop_cursor;
+    uint64_t zen_scene, zen_shop;
+    uint64_t almanac_power_page, almanac_power_card;
+    uint64_t store_tab_owner, store_tab_requested;
+    uint64_t map_events_owner, map_event_selected;
+    unsigned map_event_pointer;
+    bool map_events_down;
+    bool gameplay_power_touch;
+    int gameplay_touch_x, gameplay_touch_y;
+    uint64_t chooser_pending_remove;
+    uint64_t level_map_owner, level_map_selected;
+    double level_map_camera_time;
+    float level_map_target[2];
+    int level_map_centering, level_map_confirm;
     unsigned menu_selection_group;
-    uint64_t menu_settings_owner;
-    int menu_news_from_title;
+    int menu_news_from_title, menu_opening_news;
+    int menu_announcements, menu_announcement_step, menu_announcement_select;
+    int menu_announcement_pointer_down, menu_announcement_pointer_x;
+    void *menu_native_title_release, *menu_native_settings_release;
     uint64_t menu_tap_owner, menu_tap_widget;
+    uint64_t menu_highlight_widget;
+    uint64_t arcade_focus_owner;
+    void *arcade_native_hub_update;
+    int32_t menu_highlight_width;
+    void *menu_native_row_draw[2];
+    void *menu_native_profile_border;
     unsigned menu_tap_button;
-    int menu_activity, menu_layout_supported;
+    int menu_activity, menu_layout_supported, menu_welcome_keyboard_deferred;
     uint64_t tutorial_direct_board;
     int keyboard;
     startup_config_entry *config;
@@ -518,6 +559,7 @@ typedef struct {
     const wchar_t *packaged_storage_root;
     const wchar_t *cdn_storage_root;
     float gl_view_scale;
+    unsigned target_fps;
     void **dispatch;
     unsigned long long code_lo, code_hi;
     unsigned long long maps_handle;
@@ -717,8 +759,10 @@ static int startup_config(void *cpu, unsigned slot, unsigned long long *x, const
     if (!ref || !ref->is_string) return 0;
     startup_config_entry *entry = startup.config;
     while (entry && strcmp(entry->key, ref->text)) entry = entry->next;
-    if (exists) x[0] = entry != NULL;
-    else if (read) x[0] = entry ? (uint32_t)entry->value : 0;
+    // The mod checks for the key before reading it. Supply the default until it writes a value.
+    const int default_60_fps = !strcmp(ref->text, "Use60FPS");
+    if (exists) x[0] = entry != NULL || default_60_fps;
+    else if (read) x[0] = entry ? (uint32_t)entry->value : default_60_fps;
     else if (read_string) {
         x[0] = startup_new_local(cpu, entry && entry->string ? entry->string : "");
         return x[0] != 0;
@@ -1096,10 +1140,38 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
         const size_t i = (size_t)(x[2] - METHOD_GAME_BRIDGE_FIRST);
         startup_local_ref *receiver = *startup_local(cpu, x[1]);
         const unsigned long long class_handle = receiver ? receiver->class_handle : x[1];
-        if (class_handle == kGameMethods[i].class_handle) {
+        const unsigned declaring_class = kGameMethods[i].class_handle;
+        if (class_handle == declaring_class ||
+            (class_handle == CLASS_JAVA_LIST && declaring_class == CLASS_JAVA_COLLECTION)) {
             const char *name = kGameMethods[i].name;
             if (class_handle == CLASS_NIMBLE_IMTX && !strcmp(name, "refreshAvailableCatalogItems") &&
                 (slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V)) return 1;
+            // The offline MTX service has no catalog entries or transactions to enumerate.
+            if (slot == JNI_CALL_OBJECT_METHOD || slot == JNI_CALL_OBJECT_METHOD_V) {
+                if (class_handle == CLASS_NIMBLE_IMTX && !strcmp(kGameMethods[i].signature, "()Ljava/util/List;")) {
+                    x[0] = CLASS_JAVA_LIST;
+                    return 1;
+                }
+                if (class_handle == CLASS_JAVA_LIST && !strcmp(name, "iterator")) {
+                    x[0] = CLASS_JAVA_ITERATOR;
+                    return 1;
+                }
+                if (class_handle == CLASS_JAVA_ITERATOR && !strcmp(name, "next")) {
+                    x[0] = 0;
+                    return 1;
+                }
+            }
+            if (class_handle == CLASS_JAVA_ITERATOR && !strcmp(name, "hasNext") &&
+                (slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V)) {
+                x[0] = 0;
+                return 1;
+            }
+            if (class_handle == CLASS_JAVA_LIST &&
+                ((!strcmp(name, "size") && (slot == JNI_CALL_INT_METHOD || slot == JNI_CALL_INT_METHOD_V)) ||
+                 (!strcmp(name, "add") && (slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V)))) {
+                x[0] = 0;
+                return 1;
+            }
             if (class_handle == CLASS_NIMBLE_INETWORK && !strcmp(name, "getStatus") &&
                 (slot == JNI_CALL_OBJECT_METHOD || slot == JNI_CALL_OBJECT_METHOD_V)) {
                 x[0] = CLASS_NIMBLE_NETWORK_STATUS;
@@ -1230,7 +1302,13 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
             }
             if ((slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V) &&
                 class_handle == CLASS_SURFACE_VIEW) {
-                if (!strcmp(name, "Graphics_SetFramerate")) return 1;
+                if (!strcmp(name, "Graphics_SetFramerate")) {
+                    const uint32_t rate = (uint32_t)(slot == JNI_CALL_VOID_METHOD_V ?
+                        startup_jni_object_arg(cpu, x[3]) : x[3]);
+                    // The mod also requests an uncapped rate during loading. Keep console VSync.
+                    startup.target_fps = rate == 30 ? 30 : 60;
+                    return 1;
+                }
                 if (!strcmp(name, "Graphics_SetGLViewScaleFactor")) {
                     double requested;
                     if (slot == JNI_CALL_VOID_METHOD_V) {
@@ -1890,6 +1968,30 @@ static int startup_storage_svc(void *cpu, const char *name, unsigned long long *
 #include "guest_zlib.h"
 #endif
 
+static void startup_qsort(void *cpu, const unsigned long long *x)
+{
+    const size_t count = (size_t)x[1], size = (size_t)x[2];
+    if (count < 2 || !size) return;
+    if (!x[0] || count > (UINT64_MAX - x[0]) / size || !startup_has_code(x[3])) {
+        snprintf(startup.result->detail, sizeof startup.result->detail,
+                 "invalid guest qsort array or comparator 0x%llx", x[3]);
+        startup_stop();
+        return;
+    }
+    struct guest_comparison {
+        void *cpu;
+        unsigned long long entry;
+    } compare = {cpu, x[3]};
+    qsort_s(startup_host_ptr(cpu, x[0]), count, size,
+        [](void *context, const void *left, const void *right) -> int {
+            const auto *call = static_cast<const guest_comparison *>(context);
+            const unsigned long long args[] = {startup_guest_ptr(call->cpu, left), startup_guest_ptr(call->cpu, right)};
+            unsigned long long result = 0;
+            if (startup_guest_callback_result(call->cpu, call->entry, args, 2, &result)) startup_stop();
+            return (int32_t)result;
+        }, &compare);
+}
+
 static void startup_svc_locked(void *cpu, uint32_t imm)
 {
     /* Existing AOT images may still call the retired controller sound observer. */
@@ -1928,6 +2030,10 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
     if (name && startup_socket_svc(cpu, name, x)) return;
     if (name && startup_directory_svc(cpu, name, x)) return;
     if (name && startup_storage_svc(cpu, name, x)) return;
+    if (name && !strcmp(name, "qsort")) {
+        startup_qsort(cpu, x);
+        return;
+    }
     if (name && (!strcmp(name, "setjmp") || !strcmp(name, "_setjmp")) && x[0]) {
         /* Save x19 through x30, SP, and the low lanes of v8 through v15.
          * The paired longjmp will need to resume from the saved guest LR. */
@@ -2692,18 +2798,20 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
         return;
     }
     if (name && (!strcmp(name, "snprintf") || !strcmp(name, "vsnprintf") || !strcmp(name, "__vsnprintf_chk") ||
-                 !strcmp(name, "sprintf") || !strcmp(name, "vsprintf"))) {
+                 !strcmp(name, "sprintf") || !strcmp(name, "vsprintf") || !strcmp(name, "printf"))) {
         const int checked = !strcmp(name, "__vsnprintf_chk");
         const int bounded = strstr(name, "snprintf") != NULL;
-        const unsigned format_index = checked ? 4 : (bounded ? 2 : 1);
+        const int debug_output = name[0] == 'p';
+        char output[512];
+        const unsigned format_index = debug_output ? 0 : checked ? 4 : bounded ? 2 : 1;
         const unsigned first_arg = format_index + 1;
-        const size_t capacity = bounded ? (size_t)x[1] : SIZE_MAX;
+        const size_t capacity = debug_output ? sizeof output : bounded ? (size_t)x[1] : SIZE_MAX;
         if (checked && capacity > x[3]) startup_stop();
         const char *format = (const char *)startup_host_ptr(cpu, x[format_index]);
-        char *dest = x[0] ? (char *)startup_host_ptr(cpu, x[0]) : NULL;
+        char *dest = debug_output ? output : x[0] ? (char *)startup_host_ptr(cpu, x[0]) : NULL;
         startup_va_list args = {0};
         startup_va_list *arguments = &args;
-        if (name[0] == 's') {
+        if (name[0] == 's' || debug_output) {
             args.stack = x[31];
             args.gp_top = startup_guest_ptr(cpu, x + 8);
             args.fp_top = startup_guest_ptr(cpu, (const char *)cpu + SNX_CPU_V + 8 * 16);
@@ -2716,7 +2824,12 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
         }
         size_t length;
         if (x[format_index] && (!capacity || dest) && startup_format(cpu, dest, capacity, format, arguments, &length)) {
+            if (debug_output) OutputDebugStringA(output);
             x[0] = length;
+            return;
+        }
+        if (debug_output) {
+            x[0] = UINT32_MAX;
             return;
         }
         if (x[format_index]) snprintf(startup.result->detail, sizeof startup.result->detail, "%.127s", format);
@@ -3064,6 +3177,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup.packaged_storage_root = packaged_storage_root;
     startup.cdn_storage_root = startup_cdn_root(storage_root, packaged_storage_root);
     startup.gl_view_scale = 1.0f;
+    startup.target_fps = 60;
     startup.width = width;
     startup.height = height;
     startup.video = video;
@@ -3071,6 +3185,9 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup.dispatch = disp;
     startup.code_lo = lo;
     startup.code_hi = *(const unsigned long long *)((char *)cpu + SNX_CPU_CODE_HI);
+    startup_set_menu_row_drawing(true);
+    gameplay_reset_board();
+    startup_set_menu_navigation(true);
     startup.maps_handle = scratch + 0x130;
     startup.null_handle = scratch + 0x140;
     for (size_t i = 0; i < SNX_GUEST_STUB_COUNT; ++i) {
@@ -3196,6 +3313,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
         if (video && video->progress) video->progress(video->context, "first guest draw", result.obb_bytes_read);
         for (;;) {
             if (video && video->input) {
+                startup_defer_welcome_keyboard(cpu);
                 startup_read_edit_field(cpu, &startup.input.edit_field);
                 video->input(video->context, &startup.input, &startup.keyboard);
             }
@@ -3211,6 +3329,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             }
             const uint8_t previous_draw_flag = draw_flag ? *draw_flag : 0;
             if (draw_flag) *draw_flag = 0;
+            startup_capture_menu_highlight(cpu);
             const int drew = startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0);
             if (draw_flag) *draw_flag = previous_draw_flag;
             if (!drew) break;
@@ -3224,12 +3343,20 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             if (!video || !video->present) break;
             if (video->menu_present) {
                 game_menu_view view = {0};
-                if (startup.input.menu_pad.device) startup_capture_main_menu(cpu, &view);
-                const uint64_t selected = startup.menu_selections[view.selection_group].selected;
+                if (startup.input.menu_pad.device || startup.menu_announcements || startup.map_events_owner)
+                    startup_capture_main_menu(cpu, &view);
+                const uint64_t selected = view.map == GAME_MENU_MAP_LEVELS ?
+                    (view.owner == startup.level_map_owner ? startup.level_map_selected : 0) :
+                    view.selection_group == GAME_MENU_LIST_CHOOSER || view.selection_group == GAME_MENU_LIST_STORE ||
+                    view.selection_group == GAME_MENU_LIST_ARCADE_LEVELS ||
+                    game_menu_event_track(view.selection_group) ||
+                    view.almanac.tab ? view.preferred_row :
+                    startup.menu_selections[view.selection_group].selected;
                 video->menu_present(video->context, &view, selected, startup.menu_activity);
             }
+            const unsigned target_fps = startup.target_fps;
             LeaveCriticalSection(&startup.execution);
-            const int next = video->present(video->context, result.frames_drawn);
+            const int next = video->present(video->context, result.frames_drawn, target_fps);
             EnterCriticalSection(&startup.execution);
             if (startup.worker_fault) {
                 result.fault = 1;
@@ -3255,6 +3382,9 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     }
     result.ok = !result.entry && !result.fault && result.hooks_installed == HOOK_SITES_COUNT;
     startup_stop_workers();
+    startup_set_menu_navigation(false);
+    gameplay_reset_board();
+    startup_set_menu_row_drawing(false);
 #ifdef PVZ2_GUEST_AUDIO
     startup_sl_shutdown();
 #endif

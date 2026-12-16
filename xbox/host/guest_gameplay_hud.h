@@ -1,0 +1,174 @@
+/* Controller actions on the live board HUD. SPDX-License-Identifier: MIT */
+#ifndef PVZ2_GUEST_GAMEPLAY_HUD_H
+#define PVZ2_GUEST_GAMEPLAY_HUD_H
+
+#include <algorithm>
+
+enum {
+    GAME_HUD_UI_ANCHORED_BOUNDS = 0x5c1788, GAME_HUD_VISIBLE_VFUNC = 0xa8,
+    GAME_HUD_CHILDREN = 0x78,
+    GAME_HUD_TURBO_TYPE = 0x24b2dc0, GAME_HUD_TURBO_TOGGLE = 0x12300ec,
+    GAME_HUD_FOOD_TYPE = 0x24c21b0, GAME_HUD_FOOD_BUY_ENABLED = 0x1a5,
+    GAME_HUD_FOOD_OFFER_OPEN = 0x1b1, GAME_HUD_FOOD_OFFER_IMAGE = 0x2590ee0,
+    GAME_HUD_FOOD_BUY_BOUNDS = 0x1311ba4, GAME_HUD_FOOD_HIT_TEST = 0x13126ec,
+    GAME_HUD_ATLAS_IMAGE = 0x5d7904, GAME_HUD_IMAGE_WIDTH = 0x48, GAME_HUD_IMAGE_HEIGHT = 0x4c,
+    GAME_HUD_POWER_TYPE = 0x249dfa0, GAME_HUD_POWER_DISABLED = 0x1c8,
+    GAME_HUD_BOARD_POWER_MODULE = 0xaa1348, GAME_HUD_ACTIVE_POWER = 0x28,
+    GAME_HUD_IS_POWER_ACTIVE = 0x8e2e60, GAME_HUD_BOARD_CURSOR = 0x408,
+    GAME_HUD_SHOVEL_CURSOR = 0x24d8b60, GAME_HUD_FOOD_CURSOR = 0x241d3a0,
+};
+
+static bool gameplay_hud_bounds(void *cpu, uint64_t widget, unsigned offset, game_menu_rect *bounds)
+{
+    const uint64_t entry = map_call_entry(offset);
+    if (!widget || !entry) return false;
+    int32_t rect[4] = {};
+    const unsigned long long args[] = {widget};
+    if (startup_guest_callback_args(cpu, entry, args, 1, nullptr, startup_guest_ptr(cpu, rect), nullptr) ||
+        rect[2] <= 0 || rect[3] <= 0) return false;
+    *bounds = {(float)rect[0], (float)rect[1], (float)rect[2], (float)rect[3]};
+    return true;
+}
+
+static bool gameplay_hud_visible(void *cpu, uint64_t widget)
+{
+    const uint64_t vtable = menu_read_pointer(cpu, widget);
+    const uint64_t entry = menu_read_pointer(cpu, vtable ? vtable + GAME_HUD_VISIBLE_VFUNC : 0);
+    const unsigned long long args[] = {widget};
+    unsigned long long result = 0;
+    return entry && startup_has_code(entry) &&
+           !startup_guest_callback_result(cpu, entry, args, 1, &result) && (result & 1);
+}
+
+static bool gameplay_hud_hit(void *cpu, uint64_t widget, game_menu_rect bounds, unsigned hit = MENU_UI_HIT_TEST)
+{
+    const unsigned long long args[] = {widget, (uint32_t)(int32_t)(bounds.x + bounds.w / 2),
+                                       (uint32_t)(int32_t)(bounds.y + bounds.h / 2)};
+    return (menu_query(cpu, hit, args, 3) & 1) != 0;
+}
+
+static game_menu_target gameplay_hud_target(uint64_t widget, unsigned button, game_menu_rect bounds)
+{
+    game_menu_target target = {};
+    target.widget = widget;
+    target.button = button;
+    target.bounds = bounds;
+    target.enabled = 1;
+    return target;
+}
+
+static void gameplay_capture_food(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
+{
+    const uint64_t food = map_hud_widget(cpu, "UIPlantfood");
+    game_menu_rect whole;
+    if (!menu_has_type(cpu, food, GAME_HUD_FOOD_TYPE) ||
+        !gameplay_hud_bounds(cpu, food, GAME_HUD_UI_ANCHORED_BOUNDS, &whole)) return;
+
+    game_menu_rect leaf = whole;
+    leaf.w = (std::min)(leaf.w, leaf.h);
+    if (gameplay_hud_hit(cpu, food, leaf))
+        menu_register_control(view, gameplay_hud_target(food, GAME_MENU_Y, menu_surface_bounds(leaf, source, dest)),
+                              view->surface);
+
+    game_menu_rect buy;
+    if (!menu_flag(cpu, food, GAME_HUD_FOOD_BUY_ENABLED) ||
+        !gameplay_hud_visible(cpu, food) ||
+        !gameplay_hud_bounds(cpu, food, GAME_HUD_FOOD_BUY_BOUNDS, &buy)) return;
+    if (menu_flag(cpu, food, GAME_HUD_FOOD_OFFER_OPEN)) {
+        // The native price control opens directly above the plus.
+        const unsigned long long args[] = {kGuestModules[2].base + GAME_HUD_FOOD_OFFER_IMAGE};
+        const uint64_t offer = menu_query(cpu, GAME_HUD_ATLAS_IMAGE, args, 1);
+        const int width = offer ? menu_read_int(cpu, offer + GAME_HUD_IMAGE_WIDTH) : 0;
+        const int height = offer ? menu_read_int(cpu, offer + GAME_HUD_IMAGE_HEIGHT) : 0;
+        if (width > 0 && height > 0)
+            buy = {buy.x + (int(buy.w) - width) / 2, buy.y - height, (float)width, (float)height};
+    }
+    if (!gameplay_hud_hit(cpu, food, buy, GAME_HUD_FOOD_HIT_TEST)) return;
+    menu_register_control(view, gameplay_hud_target(food, GAME_MENU_LS, menu_surface_bounds(buy, source, dest)),
+                          view->surface);
+}
+
+static void gameplay_capture_powers(void *cpu, game_menu_view *view, const int32_t *source,
+                                    const int32_t *dest, unsigned selected)
+{
+    const uint64_t holder = map_hud_widget(cpu, "UIPowerupHolder");
+    if (!gameplay_hud_visible(cpu, holder)) return;
+    uint64_t children;
+    const unsigned count = map_vector_size(cpu, holder + GAME_HUD_CHILDREN, 8, 32, &children);
+    game_menu_target actions[GAME_PLAY_POWERS] = {};
+    unsigned size = 0;
+    for (unsigned i = 0; i < count && size < GAME_PLAY_POWERS; ++i) {
+        const uint64_t widget = menu_reflected_object(cpu, children + i * 8);
+        game_menu_rect bounds;
+        if (menu_has_type(cpu, widget, GAME_HUD_POWER_TYPE) &&
+            gameplay_hud_bounds(cpu, widget, GAME_HUD_UI_ANCHORED_BOUNDS, &bounds) &&
+            gameplay_hud_hit(cpu, widget, bounds)) {
+            actions[size++] = gameplay_hud_target(widget, GAME_MENU_X, menu_surface_bounds(bounds, source, dest));
+        }
+    }
+    if (!size) return;
+    std::sort(actions, actions + size, [](const game_menu_target &a, const game_menu_target &b) {
+        return a.bounds.x < b.bounds.x;
+    });
+    auto &board = view->gameplay;
+    board.power_mask = (1u << size) - 1;
+    board.power_index = selected < size ? selected : 0;
+    const auto &action = actions[board.power_index];
+    if (!menu_flag(cpu, action.widget, GAME_HUD_POWER_DISABLED))
+        menu_register_control(view, action, view->surface);
+    if (size < 2) return;
+    auto previous = actions[0];
+    previous.button = GAME_MENU_LT;
+    previous.anchor = GAME_MENU_TAB_LEFT;
+    menu_register_control(view, previous, view->surface);
+    auto next = actions[size - 1];
+    next.button = GAME_MENU_RT;
+    next.anchor = GAME_MENU_TAB_RIGHT;
+    menu_register_control(view, next, view->surface);
+}
+
+static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t *source,
+                                 const int32_t *dest, unsigned power_index)
+{
+    static const struct { const char *name; unsigned button; } controls[] = {
+        {"UIPauseButton", GAME_MENU_MENU}, {"UIFastForwardButton", GAME_MENU_VIEW},
+        {"UIShovel", GAME_MENU_B}, {"UILastStandStartButton", GAME_MENU_RS},
+    };
+    for (const auto &control : controls) {
+        const uint64_t widget = map_hud_widget(cpu, control.name);
+        game_menu_rect bounds;
+        if (!gameplay_hud_bounds(cpu, widget, GAME_HUD_UI_ANCHORED_BOUNDS, &bounds) ||
+            !gameplay_hud_hit(cpu, widget, bounds)) continue;
+        auto target = gameplay_hud_target(widget, control.button, menu_surface_bounds(bounds, source, dest));
+        if (control.button == GAME_MENU_VIEW) {
+            if (!menu_has_type(cpu, widget, GAME_HUD_TURBO_TYPE)) continue;
+            target.action_pc = map_call_entry(GAME_HUD_TURBO_TOGGLE);
+        }
+        menu_register_control(view, target, view->surface);
+    }
+    gameplay_capture_food(cpu, view, source, dest);
+    gameplay_capture_powers(cpu, view, source, dest, power_index);
+    const uint64_t board = view->gameplay.board;
+    const uint64_t cursor = menu_read_pointer(cpu, board ? board + GAME_HUD_BOARD_CURSOR : 0);
+    view->gameplay.tool_active = menu_has_type(cpu, cursor, GAME_HUD_SHOVEL_CURSOR) ||
+                                 menu_has_type(cpu, cursor, GAME_HUD_FOOD_CURSOR);
+    if (board) {
+        const unsigned long long board_args[] = {board};
+        const uint64_t module = menu_query(cpu, GAME_HUD_BOARD_POWER_MODULE, board_args, 1);
+        if (module) {
+            const unsigned long long power_args[] = {module + GAME_HUD_ACTIVE_POWER};
+            view->gameplay.power_active = (menu_query(cpu, GAME_HUD_IS_POWER_ACTIVE, power_args, 1) & 1) != 0;
+        }
+    }
+}
+
+static bool gameplay_run_hud_action(void *cpu, const game_menu_target &action)
+{
+    if (!action.action_pc || action.action_pc != map_call_entry(GAME_HUD_TURBO_TOGGLE) ||
+        !menu_has_type(cpu, action.widget, GAME_HUD_TURBO_TYPE) || !gameplay_hud_visible(cpu, action.widget))
+        return true;
+    const unsigned long long args[] = {action.widget};
+    return !startup_guest_callback(cpu, action.action_pc, args, 1);
+}
+
+#endif

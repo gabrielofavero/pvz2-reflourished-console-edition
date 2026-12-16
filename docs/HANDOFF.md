@@ -4,6 +4,9 @@ Written at the end of the session that proved translated code runs on the consol
 where it looks for guest memory, and ran the real guest on a PC. This handoff records the
 measured results. [Plans](plans/README.md) · [Phase 1 details](PHASE1.md)
 
+Follow the [local cleanup policy](../AGENTS.md#local-build-and-scratch-cleanup)
+when rebuilding the port or collecting replay evidence.
+
 ## Where things stand
 
 | Gate | Evidence | Version |
@@ -284,6 +287,36 @@ The desktop host (which runs the real game on a PC, the instrument the coverage 
 # run it with TL_X64_MISS_LOG=<file> set, then map the misses back to hints:
 .\scripts\close-loop.ps1 -RuntimeLog <pvz2.log> -MissLog <miss.log> -LibDir <dir of .so> -OutDir <out>
 ```
+
+### Verify AOT coverage before packaging
+
+`build-guest.ps1` scans the executable segments for bounded switch tables and adds every
+decoded case to the translation seeds alongside constructors, relocated code pointers,
+frame prologues, and recorded coverage. Its `symbols.json` records each decoded switch
+address and its destinations. The build checks every seed against the linked DLL's
+dispatch table and stops with the missing library and offset if any entry has no code.
+`python tools/test-elf-image.py` exercises the unsigned compact switch encodings that
+include the Reflourished settings handler.
+
+Run the silent screen replays against the same DLL and memory image you plan to package.
+Use a disposable profile with the relevant screens unlocked. The FPS route opens Settings,
+asserts the 60 FPS default, switches to 30 and back to 60, and returns to the title screen.
+
+```powershell
+.\scripts\screen-audit.ps1 -Replay -RequireVerified -CollectHints -Route settings-fps `
+    -ProfileRoot <disposable-profile> -Obb <expansion.obb> -GuestDir <guest-build>
+```
+
+Omit `-Route` to run all scripted routes for that profile. Provide `-XboxReport` with a
+report from the same guest build to include console failures. If a route records an AOT
+dispatch miss, `-CollectHints` writes its module-relative address under `hints\` in the
+audit output. Rebuild with `build-guest.ps1 -Hints <audit-output>\hints` and replay the route.
+When a miss comes from a new switch encoding, extend the scanner and add a regression
+fixture so every case in that encoding is covered on the next build.
+
+The static check establishes coverage for the destinations it can identify. Targets built
+from runtime state, and screens without a scripted route, still require runtime coverage.
+The audit catalog tracks these routes and the fixtures they need.
 
 ## What this session added
 

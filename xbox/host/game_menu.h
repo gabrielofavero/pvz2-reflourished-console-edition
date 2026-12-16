@@ -6,37 +6,74 @@
 
 enum {
     GAME_MENU_A, GAME_MENU_B, GAME_MENU_X, GAME_MENU_Y,
-    GAME_MENU_LB, GAME_MENU_RB, GAME_MENU_VIEW, GAME_MENU_MENU, GAME_MENU_BUTTONS,
+    GAME_MENU_LB, GAME_MENU_RB, GAME_MENU_VIEW, GAME_MENU_MENU, GAME_MENU_LT,
+    GAME_MENU_RT, GAME_MENU_LS, GAME_MENU_RS, GAME_MENU_BUTTONS,
     GAME_MENU_UP = 1u << GAME_MENU_BUTTONS, GAME_MENU_DOWN = GAME_MENU_UP << 1,
     GAME_MENU_LEFT = GAME_MENU_DOWN << 1, GAME_MENU_RIGHT = GAME_MENU_LEFT << 1,
-    GAME_MENU_TARGETS = 8, GAME_MENU_ROWS = 128, GAME_MENU_FOREGROUND = 2,
+    GAME_MENU_TARGETS = GAME_MENU_BUTTONS, GAME_MENU_ROWS = 128, GAME_MENU_ROW_FOREGROUND = 2,
 };
+enum { GAME_MENU_MAP_NONE, GAME_MENU_MAP_WORLDS, GAME_MENU_MAP_LEVELS };
+enum { GAME_MENU_ALMANAC_NONE, GAME_MENU_ALMANAC_PLANTS, GAME_MENU_ALMANAC_ZOMBIES, GAME_MENU_ALMANAC_POWERS };
 enum { GAME_MENU_OVERLAP, GAME_MENU_CENTER, GAME_MENU_TAB_LEFT, GAME_MENU_TAB_RIGHT };
+
+typedef struct { float x, y, w, h; } game_menu_rect;
+#include "game_gameplay.h"
+#include "game_map_events.h"
+
 enum {
     GAME_MENU_LIST_NONE, GAME_MENU_LIST_SETTINGS, GAME_MENU_LIST_PROFILES,
     GAME_MENU_LIST_QUEST_FIRST, GAME_MENU_QUEST_TABS = 16,
-    GAME_MENU_LISTS = GAME_MENU_LIST_QUEST_FIRST + GAME_MENU_QUEST_TABS,
+    GAME_MENU_LIST_CHOOSER = GAME_MENU_LIST_QUEST_FIRST + GAME_MENU_QUEST_TABS,
+    GAME_MENU_LIST_STORE, GAME_MENU_LIST_ARCADE_HUB, GAME_MENU_LIST_ARCADE_LEVELS, GAME_MENU_LIST_PAUSE,
+    GAME_MENU_LIST_EVENT_FIRST,
+    GAME_MENU_LISTS = GAME_MENU_LIST_EVENT_FIRST + GAME_MAP_EVENT_LIMIT,
 };
 
-typedef struct { float x, y, w, h; } game_menu_rect;
+static inline bool game_menu_event_track(unsigned group)
+{
+    return group >= GAME_MENU_LIST_EVENT_FIRST && group < GAME_MENU_LISTS;
+}
+
+struct game_zen_view {
+    uint64_t scene;
+    unsigned columns, rows;
+    bool shop, tool, show_cursor;
+    game_menu_rect cell;
+    float aim_x, aim_y;
+    double animation_time;
+};
+
+struct game_almanac_view {
+    unsigned tab, count, selected;
+    uint64_t content, entries, details_scroll;
+    bool scroll_details;
+};
+
+typedef struct {
+    game_menu_rect bounds;
+    int ellipse;
+} game_menu_foreground;
 
 typedef struct {
     uint64_t widget;
-    uint64_t listener, action_pc;
+    uint64_t listener, action_pc, action_argument;
     game_menu_rect bounds, anchor_bounds, hit_bounds;
-    unsigned button, anchor, action_id;
-    int enabled;
+    unsigned button, anchor;
+    int enabled, hide_prompt, compact_prompt;
 } game_menu_target;
 
 typedef struct {
-    uint64_t id;
-    game_menu_rect bounds, foreground;
+    uint64_t id, widget;
+    game_menu_rect bounds;
+    /* Live artwork that should cover the selection corners, such as a badge. */
+    game_menu_foreground foreground[GAME_MENU_ROW_FOREGROUND];
     game_menu_target action;
     uint64_t slider;
 } game_menu_row;
 
 typedef struct {
     uint64_t owner, input_owner, manager, scroll_widget, preferred_row;
+    const char *screen;
     unsigned selection_group;
     /* Native UI coordinates mapped to top-left surface coordinates. */
     game_menu_rect surface;
@@ -44,9 +81,20 @@ typedef struct {
     game_menu_target targets[GAME_MENU_TARGETS];
     game_menu_row rows[GAME_MENU_ROWS];
     unsigned target_count, row_count;
-    game_menu_rect viewport, foreground[GAME_MENU_FOREGROUND];
+    game_menu_rect viewport, scrollbar;
+    game_menu_rect extra_focus;
     float scroll, scroll_min, scroll_max;
-    int modal, settings, settings_subpage, free_scroll;
+    int modal, settings, settings_subpage, free_scroll, scroll_with_dpad;
+    /* Draw the shared selection corners around the active row, clipped to viewport. */
+    int corner_focus;
+    int announcements, announcement_step, announcement_select;
+    int map;
+    game_map_events map_events;
+    uint64_t map_scroller;
+    float camera[2], camera_min[2], camera_max[2], camera_scale[2];
+    game_gameplay_view gameplay;
+    game_zen_view zen;
+    game_almanac_view almanac;
 } game_menu_view;
 
 typedef struct {
@@ -61,6 +109,7 @@ typedef struct {
     double time;
     int enabled;
     float x;
+    float right_y;
 } game_menu_pad;
 
 typedef struct {
@@ -68,7 +117,7 @@ typedef struct {
     unsigned held;
     int direction, stick_armed;
     double repeat_at, last_poll;
-    int horizontal, horizontal_armed;
+    int horizontal, horizontal_armed, right_stick_armed;
     double horizontal_repeat_at;
 } game_menu_edges;
 
@@ -77,6 +126,7 @@ typedef struct {
     int step;
     float scroll;
     int adjust;
+    float right_scroll;
 } game_menu_intent;
 
 typedef void (*game_menu_present)(void *, const game_menu_view *, uint64_t selected, int controller_active);
@@ -117,12 +167,15 @@ static inline game_menu_intent game_menu_read_pad(game_menu_edges *edges, const 
     const float deadzone = 0.30f;
     const float axis = pad->y > deadzone ? (pad->y - deadzone) / (1 - deadzone) :
                        pad->y < -deadzone ? (pad->y + deadzone) / (1 - deadzone) : 0;
+    const float right_axis = pad->right_y > deadzone ? (pad->right_y - deadzone) / (1 - deadzone) :
+                             pad->right_y < -deadzone ? (pad->right_y + deadzone) / (1 - deadzone) : 0;
     const int up = (pad->buttons & GAME_MENU_UP) != 0;
     const int down = (pad->buttons & GAME_MENU_DOWN) != 0;
     const int reset = !owner || !pad->enabled || !pad->device ||
                       owner != edges->owner || pad->device != edges->device;
-    if (reset) edges->stick_armed = edges->horizontal_armed = 0;
+    if (reset) edges->stick_armed = edges->horizontal_armed = edges->right_stick_armed = 0;
     if (!axis) edges->stick_armed = 1;
+    if (!right_axis) edges->right_stick_armed = 1;
     if (pad->x > -deadzone && pad->x < deadzone) edges->horizontal_armed = 1;
     const int stick_direction = !edges->stick_armed ? 0 : axis >= 0.22f ? -1 : axis <= -0.22f ? 1 : 0;
     const int direction = up || down ? down - up : stick_direction;
@@ -136,10 +189,11 @@ static inline game_menu_intent game_menu_read_pad(game_menu_edges *edges, const 
     if (!reset) {
         intent.pressed = (pad->buttons & ~edges->held) & ((1u << GAME_MENU_BUTTONS) - 1);
         const double dt = pad->time - edges->last_poll;
-        if (dt > 0 && edges->stick_armed)
-            intent.scroll = -(float)(dt < 0.05 ? dt : 0.05) * axis;
+        const float elapsed = dt <= 0 ? 0 : (float)(dt < 0.05 ? dt : 0.05);
+        if (edges->stick_armed) intent.scroll = -elapsed * axis;
+        if (edges->right_stick_armed) intent.right_scroll = -elapsed * right_axis;
     }
-    edges->owner = owner;
+    edges->owner = pad->enabled ? owner : 0;
     edges->device = pad->device;
     edges->held = pad->buttons;
     edges->last_poll = pad->time;

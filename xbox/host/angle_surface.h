@@ -13,6 +13,7 @@ typedef struct {
     angle_bool (WINAPI *destroy_context)(angle_handle, angle_handle);
     angle_bool (WINAPI *terminate)(angle_handle);
     angle_bool (WINAPI *swap)(angle_handle, angle_handle);
+    angle_bool (WINAPI *swap_interval)(angle_handle, angle_int);
     angle_int (WINAPI *get_error)(void);
     int width, height;
     const char *step;
@@ -54,6 +55,7 @@ static int angle_surface_open(angle_surface *state, HMODULE egl, void *window, i
     state->destroy_context = (angle_bool (WINAPI *)(angle_handle, angle_handle))GetProcAddress(egl, "eglDestroyContext");
     state->terminate = (angle_bool (WINAPI *)(angle_handle))GetProcAddress(egl, "eglTerminate");
     state->swap = (angle_bool (WINAPI *)(angle_handle, angle_handle))GetProcAddress(egl, "eglSwapBuffers");
+    state->swap_interval = (angle_bool (WINAPI *)(angle_handle, angle_int))GetProcAddress(egl, "eglSwapInterval");
     state->step = "resolve EGL exports";
     if (!get_proc || !initialize || !choose || !create_context || !query ||
         !(window ? create_window != NULL : create_pbuffer != NULL) || !state->get_error ||

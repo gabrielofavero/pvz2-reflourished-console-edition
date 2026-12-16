@@ -17,11 +17,13 @@
 #include <windows.system.h>
 #include <windows.gaming.input.h>
 
+#include <algorithm>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 using Microsoft::WRL::Wrappers::HString;
@@ -264,45 +266,103 @@ void xbox_memory_probe(xbox_metrics *m, bool measure_ceiling)
     for (int i = 0; i < n; ++i) VirtualFree(chunks[i], 0, MEM_RELEASE);
 }
 
-static ComPtr<ABI::Windows::Gaming::Input::IGamepad> first_gamepad()
+namespace {
+using namespace ABI::Windows::Gaming::Input;
+
+struct ConnectedGamepad {
+    ComPtr<IGamepad> handle;
+    bool armed;
+};
+
+void refresh_gamepads(std::vector<ConnectedGamepad> &pads)
 {
-    static ComPtr<ABI::Windows::Gaming::Input::IGamepadStatics> statics;
+    static ComPtr<IGamepadStatics> statics;
     if (!statics) {
         RoGetActivationFactory(
             HStringReference(RuntimeClass_Windows_Gaming_Input_Gamepad).Get(), IID_PPV_ARGS(&statics));
     }
-    if (!statics) return {};
+    if (!statics) return;
 
     /* The collection's element is the runtime class pointer, but its items come
      * back as the interface: ABI class types are opaque by design. */
-    ComPtr<ABI::Windows::Foundation::Collections::IVectorView<ABI::Windows::Gaming::Input::Gamepad *>> list;
-    if (FAILED(statics->get_Gamepads(&list)) || !list) return {};
+    ComPtr<ABI::Windows::Foundation::Collections::IVectorView<Gamepad *>> list;
+    if (FAILED(statics->get_Gamepads(&list)) || !list) return;
     UINT32 count = 0;
-    list->get_Size(&count);
-    if (!count) return {};
+    if (FAILED(list->get_Size(&count))) return;
 
-    ComPtr<ABI::Windows::Gaming::Input::IGamepad> pad;
-    if (FAILED(list->GetAt(0, pad.GetAddressOf()))) return {};
-    return pad;
+    std::vector<ConnectedGamepad> updated;
+    updated.reserve(count);
+    for (UINT32 i = 0; i < count; ++i) {
+        ComPtr<IGamepad> handle;
+        if (FAILED(list->GetAt(i, handle.GetAddressOf())) || !handle) return;
+        const auto previous = std::find_if(pads.begin(), pads.end(), [&](const ConnectedGamepad &pad) {
+            return pad.handle.Get() == handle.Get();
+        });
+        updated.push_back({handle, previous != pads.end() && previous->armed});
+    }
+    pads.swap(updated);
 }
+
+bool has_gamepad_input(const GamepadReading &reading)
+{
+    constexpr double stick_deadzone_squared = 0.22 * 0.22;
+    return reading.Buttons || reading.LeftTrigger >= 0.55 || reading.RightTrigger >= 0.55 ||
+           reading.LeftThumbstickX * reading.LeftThumbstickX +
+               reading.LeftThumbstickY * reading.LeftThumbstickY > stick_deadzone_squared ||
+           reading.RightThumbstickX * reading.RightThumbstickX +
+               reading.RightThumbstickY * reading.RightThumbstickY > stick_deadzone_squared;
+}
+} // namespace
 
 int xbox_pad_poll(xbox_pad *out)
 {
-    static ComPtr<ABI::Windows::Gaming::Input::IGamepad> previous;
+    static std::vector<ConnectedGamepad> pads;
+    static ComPtr<IGamepad> selected;
+    static unsigned long long next_refresh;
     static uint64_t device;
+    static bool connected, was_active;
     memset(out, 0, sizeof *out);
-    auto pad = first_gamepad();
-    ABI::Windows::Gaming::Input::GamepadReading r = {};
-    if (!pad || FAILED(pad->GetCurrentReading(&r))) {
-        previous.Reset();
-        return 0;
-    }
-    if (pad.Get() != previous.Get()) {
-        ++device;
-        previous = pad;
+    const auto now = xbox_now_us();
+    if (!next_refresh || now >= next_refresh) {
+        refresh_gamepads(pads);
+        next_refresh = now + 250000;
     }
 
-    using namespace ABI::Windows::Gaming::Input;
+    // Keep one controller's complete reading. An idle controller yields to a pad in use.
+    ComPtr<IGamepad> active, idle;
+    GamepadReading active_reading{}, idle_reading{};
+    for (auto &pad : pads) {
+        GamepadReading reading{};
+        if (FAILED(pad.handle->GetCurrentReading(&reading))) {
+            pad.armed = false;
+            continue;
+        }
+        const bool has_input = has_gamepad_input(reading);
+        if (!has_input) pad.armed = true;
+        const bool is_selected = pad.handle.Get() == selected.Get();
+        if (pad.armed && has_input && (!active || is_selected)) {
+            active = pad.handle;
+            active_reading = reading;
+        }
+        if (!idle || is_selected) {
+            idle = pad.handle;
+            idle_reading = pad.armed && !has_input ? reading : GamepadReading{};
+        }
+    }
+    out->count = static_cast<unsigned>(pads.size());
+    if (!idle) {
+        selected.Reset();
+        connected = was_active = false;
+        return 0;
+    }
+
+    // Release held input for a frame before handing control to a different pad.
+    if (was_active && active.Get() != selected.Get()) active.Reset();
+    selected = active ? active : idle;
+    was_active = active.Get() != nullptr;
+    if (!connected) ++device;
+    connected = true;
+    const auto &r = active ? active_reading : idle_reading;
     uint32_t b = 0;
     if (r.Buttons & GamepadButtons_Menu) b |= XBOX_PAD_MENU;
     if (r.Buttons & GamepadButtons_View) b |= XBOX_PAD_VIEW;
@@ -381,7 +441,8 @@ void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
              "\"ms_p50\": %.3f, \"ms_p99\": %.3f},\n"
              "  \"modules\": {\"d3d11\": %d, \"dxgi\": %d, \"d2d1\": %d, \"dwrite\": %d},\n"
              "  \"gate_input\": {\"pad\": %d, \"buttons\": %u, \"samples\": %d, \"game_events\": %u, "
-             "\"keyboard\": %d, \"keyboard_visible\": %d},\n"
+             "\"keyboard\": %d, \"keyboard_visible\": %d, \"device\": %llu, \"enabled\": %d, "
+             "\"count\": %u, \"buttons_seen\": %u},\n"
              "  \"codegen\": {\"fromapp_alloc\": %d, \"fromapp_exec\": %d, \"fromapp_value\": %d, "
              "\"rwx_alloc\": %d, \"rwx_value\": %d},\n"
              "  \"guest\": {\"loaded\": %d, \"via\": \"%s\", \"init\": %d, \"entry\": %llu, "
@@ -401,10 +462,11 @@ void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
              "\"nimble_jni_version\": %d, \"natives_registered\": %u, \"hooks_installed\": %u, \"hooks_baked\": %u, "
              "\"threads_started\": %u, \"threads_exited\": %u, \"worker_entry\": %llu, "
              "\"first_uninstalled_hook\": %llu, "
-             "\"fault\": %d, \"unhandled_svc\": %d, \"service\": \"%s\", \"entry\": %llu, \"stop_pc\": %llu, \"ok\": %d},\n"
+             "\"fault\": %d, \"unhandled_svc\": %d, \"service\": \"%s\", \"entry\": %llu, \"stop_pc\": %llu, "
+             "\"miss_pc\": %llu, \"undef_pc\": %llu, \"brk_pc\": %llu, \"ok\": %d},\n"
              "  \"game_launch\": {\"step\": \"%s\", \"initialized\": %d, \"will_finish\": %d, "
              "\"additional_natives\": %u, \"frames_drawn\": %u, \"frames_presented\": %u, "
-             "\"obb_bytes_read\": %llu, \"detail\": \"%s\"},\n"
+             "\"obb_bytes_read\": %llu, \"screen\": \"%s\", \"detail\": \"%s\"},\n"
              "  \"game_audio\": {\"buffers_played\": %u, \"non_silent_played\": %u},\n"
              "  \"shell_splash\": {\"w\": %d, \"h\": %d, \"window_w\": %d, \"window_h\": %d},\n"
              "  \"angle\": {\"loaded\": %d, \"step\": \"%s\", \"w\": %d, \"h\": %d, "
@@ -420,7 +482,8 @@ void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
              m->fps_vsync, m->fps_free, m->ms_p50, m->ms_p99,
              m->has_d3d11, m->has_dxgi, m->has_d2d1, m->has_dwrite,
              m->pad_connected, m->pad_buttons, m->pad_samples, m->game_input_events, m->game_keyboard,
-             m->game_keyboard_visible,
+             m->game_keyboard_visible, (unsigned long long)m->game_pad_device, m->game_pad_enabled,
+             m->pad_count, m->pad_buttons_seen,
              m->codegen_fromapp_alloc, m->codegen_fromapp_exec, m->codegen_fromapp_value,
              m->codegen_rwx_alloc, m->codegen_rwx_value,
              m->guest_loaded, m->guest_via, m->guest_init, m->guest_entry,
@@ -442,10 +505,10 @@ void xbox_report_text(const xbox_metrics *m, char *out, size_t cap)
              m->boot_threads_started, m->boot_threads_exited, m->boot_worker_entry,
              m->boot_first_uninstalled_hook,
              m->boot_fault, m->boot_unhandled_svc, m->boot_service ? m->boot_service : "",
-             m->boot_entry, m->boot_stop_pc, m->boot_ok,
+             m->boot_entry, m->boot_stop_pc, m->boot_miss_pc, m->boot_undef_pc, m->boot_brk_pc, m->boot_ok,
              m->boot_launch_step ? m->boot_launch_step : "", m->boot_game_initialized,
              m->boot_will_finish, m->boot_launch_natives, m->boot_frames_drawn, m->boot_frames_presented,
-             m->boot_obb_bytes_read, detail,
+             m->boot_obb_bytes_read, m->boot_screen ? m->boot_screen : "", detail,
              audio_buffers_played, audio_non_silent_played,
              m->splash_width, m->splash_height, m->splash_window_width, m->splash_window_height,
              m->angle_loaded, m->angle_step ? m->angle_step : "", m->angle_width, m->angle_height,

@@ -9,6 +9,7 @@
 #include <windows.ui.core.h>
 #include <winrt/Windows.Devices.Input.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Input.h>
 
 namespace {
@@ -17,6 +18,7 @@ using winrt::Windows::Devices::Input::PointerDeviceType;
 using winrt::Windows::Foundation::Point;
 using winrt::Windows::UI::Core::CoreCursor;
 using winrt::Windows::UI::Core::CoreWindow;
+using winrt::Windows::UI::Core::SystemNavigationManager;
 using winrt::Windows::UI::Input::PointerPoint;
 using winrt::Windows::UI::Input::PointerUpdateKind;
 
@@ -26,11 +28,13 @@ struct GameSurface {
     int (*pump_window)(void *);
     void *window_context;
     ABI::Windows::UI::Core::ICoreWindow *window;
+    unsigned target_fps = 60;
     CoreWindow core_window{nullptr};
     CoreCursor system_cursor{nullptr};
     GameSurfaceOverlay overlay;
     game_menu_view menu_view{};
     uint64_t menu_selected = 0;
+    uint64_t menu_pad_device = 0;
     game_keyboard::Keyboard keyboard;
     game_input_queue pointer_events = {};
     Point pointer_last{}, mouse_position{};
@@ -45,6 +49,7 @@ struct GameSurface {
     CoreWindow::PointerExited_revoker pointer_exited;
     CoreWindow::PointerWheelChanged_revoker pointer_wheel;
     CoreWindow::KeyDown_revoker keys;
+    SystemNavigationManager::BackRequested_revoker back_requested;
 };
 
 bool accepts_pointer_input(const GameSurface &state)
@@ -246,6 +251,15 @@ void bind_external_input(GameSurface &state, const CoreWindow &window)
         if (key == game_keyboard::VirtualKey::Escape || key == game_keyboard::VirtualKey::Enter)
             push_pointer_key(state, key == game_keyboard::VirtualKey::Escape ? GAME_KEY_BACK : GAME_KEY_ENTER);
     });
+    try {
+        /* The Xbox shell routes the controller B button through BackRequested.
+         * Claim it so that button never suspends or closes the game. */
+        const auto navigation = SystemNavigationManager::GetForCurrentView();
+        state.back_requested = navigation.BackRequested(winrt::auto_revoke,
+            [](auto const &, auto const &args) { args.Handled(true); });
+    } catch (const winrt::hresult_error &error) {
+        xbox_log("game back request: 0x%08x", static_cast<unsigned>(error.code().value));
+    }
 }
 
 bool forward_external_input(GameSurface &state, game_input_queue &queue, bool cancel, double time)
@@ -287,26 +301,40 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
     m.game_keyboard = *keyboard;
     m.game_keyboard_visible = state.keyboard.visible();
 
-    const bool owns_pointer = state.window_active && visible && !editing && !m.game_keyboard_visible;
+    const bool window_ready = state.window_active && visible;
+    const bool owns_pointer = window_ready && !editing && !m.game_keyboard_visible;
     const double now = xbox_now_us() / 1000000.0;
     const bool reset = state.input_reset;
     state.input_reset = !forward_external_input(state, *queue, !owns_pointer || reset, now);
-    queue->menu_pad = {};
-    xbox_pad pad;
-    if (owns_pointer && xbox_pad_poll(&pad)) {
+    xbox_pad pad = {};
+    unsigned mask = 0;
+    // Keep the last connected pad's prompts when the shell owns focus.
+    if (window_ready) {
+        if (xbox_pad_poll(&pad)) ++m.pad_samples;
+        state.menu_pad_device = pad.device;
+        m.pad_count = pad.count;
         constexpr unsigned buttons[] = {XBOX_PAD_A, XBOX_PAD_B, XBOX_PAD_X, XBOX_PAD_Y,
                                         XBOX_PAD_LB, XBOX_PAD_RB, XBOX_PAD_VIEW, XBOX_PAD_MENU};
-        static_assert(std::size(buttons) == GAME_MENU_BUTTONS);
-        unsigned mask = 0;
-        for (unsigned i = 0; i < GAME_MENU_BUTTONS; ++i)
+        static_assert(std::size(buttons) == GAME_MENU_LT);
+        for (unsigned i = 0; i < std::size(buttons); ++i)
             if (pad.buttons & buttons[i]) mask |= 1u << i;
+        if (pad.lt >= 0.55f) mask |= 1u << GAME_MENU_LT;
+        if (pad.rt >= 0.55f) mask |= 1u << GAME_MENU_RT;
+        if (pad.buttons & XBOX_PAD_LS) mask |= 1u << GAME_MENU_LS;
+        if (pad.buttons & XBOX_PAD_RS) mask |= 1u << GAME_MENU_RS;
         if (pad.buttons & XBOX_PAD_UP) mask |= GAME_MENU_UP;
         if (pad.buttons & XBOX_PAD_DOWN) mask |= GAME_MENU_DOWN;
         if (pad.buttons & XBOX_PAD_LEFT) mask |= GAME_MENU_LEFT;
         if (pad.buttons & XBOX_PAD_RIGHT) mask |= GAME_MENU_RIGHT;
-        queue->menu_pad = {pad.device, mask, pad.ly, now,
-                           !reset && !state.pointer_down && !state.guest_pointer_down, pad.lx};
     }
+    const bool pad_enabled = state.menu_pad_device && owns_pointer && !reset &&
+                             !state.pointer_down && !state.guest_pointer_down;
+    queue->menu_pad = {state.menu_pad_device, mask, pad.ly, now, pad_enabled, pad.lx, pad.ry};
+    m.pad_connected = state.menu_pad_device != 0;
+    m.pad_buttons = pad.buttons;
+    m.pad_buttons_seen |= pad.buttons;
+    m.game_pad_device = state.menu_pad_device;
+    m.game_pad_enabled = pad_enabled;
     set_system_cursor_hidden(state, owns_pointer && state.overlay.cursor_ready() && !state.cursor_control_failed);
     m.game_input_events = queue->delivered;
 }

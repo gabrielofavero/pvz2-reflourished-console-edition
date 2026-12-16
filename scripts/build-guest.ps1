@@ -160,6 +160,8 @@ if ($Hints) { $snxtlArgs += @('--hints', $Hints) }
 & $snxtl @snxtlArgs
 if ($LASTEXITCODE -ne 0) { throw "snxtl failed (exit $LASTEXITCODE)" }
 if (-not (Test-Path $dll)) { throw "no image at $dll" }
+& $Python (Join-Path $repo 'tools\verify-aot-coverage.py') $dll $symbols $startup
+if ($LASTEXITCODE -ne 0) { throw "The translated guest is missing required AOT coverage" }
 Say ("translated image {0:N1} MB" -f ((Get-Item $dll).Length / 1MB))
 
 # ---------------------------------------------------------------- the generated headers

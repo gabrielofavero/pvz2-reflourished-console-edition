@@ -10,7 +10,10 @@ $pvz2Dev = @{
     WorkRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkRoot)
     Msys2Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Msys2Root)
 }
+# Reuse the portable PC build and its compiler output directory on every build.
 $pvz2Dev.PcExe = Join-Path $pvz2Dev.WorkRoot 'rfl-x64-portable\PvZ2 Reflourished x64.exe'
+# Versioned APPX files here are managed dev builds. Keep release and rollback copies elsewhere.
+$pvz2Dev.XboxOut = Join-Path $pvz2Dev.Root 'out\dev-xbox'
 
 function run-pc {
     [CmdletBinding()]
@@ -44,23 +47,28 @@ function build-pc {
     Write-Host "PC executable: $($exe.FullName)"
 }
 
-function import-xbox {
-    [CmdletBinding()]
-    param(
-        [string]$Package,
-        [string]$ConsoleIp = 'xbox'
-    )
-
-    $ErrorActionPreference = 'Stop'
-    if (-not $Package) {
-        $outDir = Join-Path $pvz2Dev.Root 'out\dev-xbox'
-        if (Test-Path -LiteralPath $outDir -PathType Container) {
-            $Package = Get-ChildItem -LiteralPath $outDir -Filter 'PvZ2Reflourished.Phase0_*_x64.appx' -File |
-                Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
-        }
-        if (-not $Package) { throw "No Xbox package in $outDir. Run build-xbox or specify import-xbox -Package <path>." }
+function Get-DevXboxPackages([string]$Directory) {
+    if (Test-Path -LiteralPath $Directory -PathType Container) {
+        Get-ChildItem -LiteralPath $Directory -Filter 'PvZ2Reflourished.Phase0_*_x64.appx' -File |
+            Where-Object { $_.Name -match '^PvZ2Reflourished\.Phase0_\d+\.\d+\.\d+\.\d+_x64\.appx$' }
     }
+}
 
+function Enter-DevXboxOutput {
+    $outDir = $pvz2Dev.XboxOut
+    foreach ($directory in @((Split-Path -Parent $outDir), $outDir, (Join-Path $outDir 'pending'))) {
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+        $item = Get-Item -LiteralPath $directory -Force
+        if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Xbox development output must be a local directory: $directory"
+        }
+    }
+    $lockPath = Join-Path $outDir '.build.lock'
+    try { [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch [IO.IOException] { throw "Cannot lock $outDir. Check for another Xbox development build or import. $_" }
+}
+
+function Install-DevXboxPackage([string]$Package, [string]$ConsoleIp) {
     $file = Get-Item -LiteralPath $Package
     if ($file.PSIsContainer -or $file.Extension -ne '.appx') { throw "Supply a signed Xbox APPX file: $Package" }
 
@@ -88,6 +96,55 @@ function import-xbox {
         -Deploy -ExpectedVersion ([version]$identity.Version)
 }
 
+function Move-DevXboxPackage([string]$Package, [string]$Destination) {
+    if ($Package -ne $Destination) {
+        if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+            [IO.File]::Replace($Package, $Destination, [NullString]::Value)
+        } else {
+            Move-Item -LiteralPath $Package -Destination $Destination
+        }
+    }
+    Get-DevXboxPackages (Split-Path -Parent $Destination) |
+        Where-Object FullName -ne $Destination |
+        Remove-Item -Force
+}
+
+function Complete-DevXboxBuild([string]$Package, [string]$ConsoleIp) {
+    $retained = Join-Path $pvz2Dev.XboxOut (Split-Path -Leaf $Package)
+    try { Install-DevXboxPackage $Package $ConsoleIp }
+    catch { throw "Xbox deployment failed. Signed APPX available at $Package. $_" }
+
+    Move-DevXboxPackage $Package $retained
+    Write-Host "Retained Xbox package: $retained"
+}
+
+function import-xbox {
+    [CmdletBinding()]
+    param(
+        [string]$Package,
+        [string]$ConsoleIp = 'xbox'
+    )
+
+    $ErrorActionPreference = 'Stop'
+    if ($Package) {
+        Install-DevXboxPackage $Package $ConsoleIp
+        return
+    }
+
+    $outputLock = Enter-DevXboxOutput
+    try {
+        $pendingDir = Join-Path $pvz2Dev.XboxOut 'pending'
+        $file = Get-DevXboxPackages $pendingDir | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $file) {
+            $file = Get-DevXboxPackages $pvz2Dev.XboxOut | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        }
+        if (-not $file) { throw "No Xbox package in $($pvz2Dev.XboxOut). Run build-xbox or specify import-xbox -Package <path>." }
+        Complete-DevXboxBuild $file.FullName $ConsoleIp
+    } finally {
+        $outputLock.Dispose()
+    }
+}
+
 function build-xbox {
     [CmdletBinding()]
     param(
@@ -101,8 +158,7 @@ function build-xbox {
 
     $ErrorActionPreference = 'Stop'
     $scripts = Join-Path $pvz2Dev.Root 'scripts'
-    $outDir = Join-Path $pvz2Dev.Root 'out\dev-xbox'
-    $xboxRun = Join-Path $scripts 'xbox-run.ps1'
+    $outDir = $pvz2Dev.XboxOut
     $zlib = Join-Path $pvz2Dev.WorkRoot 'zdeps\zlib-1.3.1'
     $hooks = Join-Path $pvz2Dev.Root 'deps\reflourished-darwin\data\hooks-1.5.0.json'
     $pcData = Join-Path $env:LOCALAPPDATA 'PvZ2 Reflourished'
@@ -126,6 +182,19 @@ function build-xbox {
         }
     }
 
+    $outputLock = Enter-DevXboxOutput
+    try {
+        Build-DevXboxPackage -Scripts $scripts -OutDir $outDir -ConsoleIp $ConsoleIp -Version $Version `
+            -Layout $Layout -Hooks $hooks -Zlib $zlib -Obb $Obb -StartupCdnArchive $StartupCdnArchive -AngleDir $AngleDir
+    } finally {
+        $outputLock.Dispose()
+    }
+}
+
+function Build-DevXboxPackage {
+    param($Scripts, $OutDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir)
+
+    $pendingDir = Join-Path $outDir 'pending'
     $tools = @{ Msys2Root = $pvz2Dev.Msys2Root; WorkRoot = $pvz2Dev.WorkRoot }
     $translatorDir = Join-Path $pvz2Dev.WorkRoot 'dev-xbox-translator'
     $guestDir = Join-Path $pvz2Dev.WorkRoot 'dev-xbox-guest'
@@ -145,24 +214,40 @@ function build-xbox {
 
     if (-not $Version) {
         $versions = @([version]'0.16.0.0')
-        try { $versions += & $xboxRun -ConsoleIp $ConsoleIp -InstalledVersion }
+        try { $versions += & (Join-Path $scripts 'xbox-run.ps1') -ConsoleIp $ConsoleIp -InstalledVersion }
         catch { Write-Warning "Unable to read the installed Xbox version: $($_.Exception.Message)" }
-        if (Test-Path -LiteralPath $outDir -PathType Container) {
-            $versions += Get-ChildItem -LiteralPath $outDir -Filter 'PvZ2Reflourished.Phase0_*_x64.appx' -File |
-                ForEach-Object {
-                    if ($_.Name -match '^PvZ2Reflourished\.Phase0_(\d+\.\d+\.\d+\.\d+)_x64\.appx$') {
-                        [version]$Matches[1]
-                    }
-                }
+        $versions += $(Get-DevXboxPackages $outDir; Get-DevXboxPackages $pendingDir) | ForEach-Object {
+            [version]($_.Name -split '_')[1]
         }
         $latest = $versions | Sort-Object -Descending | Select-Object -First 1
         if ($latest.Build -eq 65535) { throw 'Supply the next APPX version with build-xbox -Version <version>.' }
         $Version = [version]::new($latest.Major, $latest.Minor, ($latest.Build + 1), 0)
     }
 
-    & (Join-Path $scripts 'build-xbox-package.ps1') -Version $Version -OutDir $outDir -ZlibSource $zlib `
-        -AotDll (Join-Path $guestDir 'pvz2_native.dll') -RealGuestImage (Join-Path $guestDir 'pvz2_guest.img') `
-        -AotExecDll (Join-Path $probeDir 'snx_probe_image.dll') -GuestImage (Join-Path $probeDir 'snx_probe.img') `
-        -AngleDir $AngleDir -Obb $Obb -StartupCdnArchive $StartupCdnArchive
-    import-xbox -ConsoleIp $ConsoleIp -Package (Join-Path $outDir "PvZ2Reflourished.Phase0_${Version}_x64.appx")
+    $scratchDirs = 'stage', 'obj' | ForEach-Object { Join-Path $outDir $_ }
+    foreach ($directory in $scratchDirs) {
+        if (Test-Path -LiteralPath $directory) {
+            $item = Get-Item -LiteralPath $directory -Force
+            if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Xbox packaging scratch must be a local directory: $directory"
+            }
+        }
+    }
+    $packageName = "PvZ2Reflourished.Phase0_${Version}_x64.appx"
+    $packageDir = Join-Path $outDir 'obj'
+    $package = Join-Path $pendingDir $packageName
+    try {
+        & (Join-Path $scripts 'build-xbox-package.ps1') -Version $Version -OutDir $outDir -PackageDir $packageDir -ZlibSource $zlib `
+            -AotDll (Join-Path $guestDir 'pvz2_native.dll') -RealGuestImage (Join-Path $guestDir 'pvz2_guest.img') `
+            -AotExecDll (Join-Path $probeDir 'snx_probe_image.dll') -GuestImage (Join-Path $probeDir 'snx_probe.img') `
+            -AngleDir $AngleDir -Obb $Obb -StartupCdnArchive $StartupCdnArchive
+        Move-DevXboxPackage (Join-Path $packageDir $packageName) $package
+    } finally {
+        foreach ($directory in $scratchDirs) {
+            if (Test-Path -LiteralPath $directory -PathType Container) {
+                Remove-Item -LiteralPath $directory -Recurse -Force
+            }
+        }
+    }
+    Complete-DevXboxBuild $package $ConsoleIp
 }

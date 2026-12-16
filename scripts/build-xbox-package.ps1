@@ -31,7 +31,9 @@ param(
     # Optional cached Reflourished 1.5.0 startup archive for an offline boot.
     [string]$StartupCdnArchive = "",
     [switch]$NoSign,
-    [switch]$Timestamp
+    [switch]$Timestamp,
+    # Optional APPX output folder. Staging and signing files still use OutDir.
+    [string]$PackageDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -39,6 +41,7 @@ $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $app = Join-Path $root "xbox\host"
 if (-not $OutDir) { $OutDir = Join-Path $root "out" }
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
+if (-not $PackageDir) { $PackageDir = $OutDir }
 $stage = Join-Path $OutDir "stage"
 $obj = Join-Path $OutDir "obj"
 
@@ -70,8 +73,10 @@ foreach ($d in @($stage, $obj)) {
 }
 New-Item -ItemType Directory -Path (Join-Path $stage "Assets") | Out-Null
 Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\mouse.png') -Destination (Join-Path $stage 'Assets\MouseCursor.png')
+Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\corner.png') -Destination (Join-Path $stage 'Assets\SelectionCorner.png')
+Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\arrow.png') -Destination (Join-Path $stage 'Assets\LawnArrow.png')
 $buttons = New-Item -ItemType Directory -Path (Join-Path $stage 'Assets\Buttons')
-foreach ($button in @('00 A', '01 B', '02 X', '03 Y', '23 LB', '24 RB', '25 View', '26 Menu')) {
+foreach ($button in @('00 A', '01 B', '02 X', '03 Y', '13 Left Stick Down Arrow Above', '18 Right Stick Down Arrow Above', '21 LT', '22 RT', '23 LB', '24 RB', '25 View', '26 Menu')) {
     Copy-Item -LiteralPath (Join-Path $root "assets\buttons\$button.png") -Destination $buttons.FullName
 }
 
@@ -80,6 +85,37 @@ $exeName = "PvZ2Reflourished.exe"
 # Size the supplied artwork for the shell.
 Write-Host "   generating cover tiles"
 Add-Type -AssemblyName System.Drawing
+function Save-ControllerLabel([string]$name, [string]$label) {
+    $font = [System.Drawing.Font]::new('Segoe UI', 64, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+    $scratch = [System.Drawing.Bitmap]::new(1, 1)
+    try {
+        $measure = [System.Drawing.Graphics]::FromImage($scratch)
+        try { $size = $measure.MeasureString($label, $font) }
+        finally { $measure.Dispose() }
+        $tile = [System.Drawing.Bitmap]::new([int][Math]::Ceiling($size.Width), [int][Math]::Ceiling($size.Height))
+        try {
+            $graphics = [System.Drawing.Graphics]::FromImage($tile)
+            try {
+                $graphics.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+                $graphics.DrawString($label, $font, [System.Drawing.Brushes]::White, [single]0, [single]0)
+            } finally { $graphics.Dispose() }
+            $tile.Save((Join-Path $stage "Assets\$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        } finally { $tile.Dispose() }
+    } finally {
+        $scratch.Dispose()
+        $font.Dispose()
+    }
+}
+
+Save-ControllerLabel 'AnnouncementsSelect' 'Select'
+Save-ControllerLabel 'AnnouncementsBack' 'Back'
+Save-ControllerLabel 'AnnouncementsNews' 'News & Updates'
+Save-ControllerLabel 'AnnouncementsLoading' 'Loading announcements'
+Save-ControllerLabel 'AnnouncementsUnavailable' 'Announcements unavailable'
+Save-ControllerLabel 'MapEvents' 'Events'
+Save-ControllerLabel 'AlmanacScrollDetails' 'Scroll details'
+Save-ControllerLabel 'MapSelectEvent' 'Select Event'
+
 function Save-ShellImage([System.Drawing.Image]$image, [string]$name, [int]$width, [int]$height = $width) {
     $tile = [System.Drawing.Bitmap]::new($width, $height)
     try {
@@ -303,7 +339,8 @@ if ($StartupCdnArchive) {
 }
 
 Write-Host "== packaging =="
-$msix = Join-Path $OutDir "PvZ2Reflourished.Phase0_${Version}_x64.appx"
+New-Item -ItemType Directory -Path $PackageDir -Force | Out-Null
+$msix = Join-Path $PackageDir "PvZ2Reflourished.Phase0_${Version}_x64.appx"
 & $makeappx pack /d $stage /p $msix /o /h SHA256 | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed" }
 
