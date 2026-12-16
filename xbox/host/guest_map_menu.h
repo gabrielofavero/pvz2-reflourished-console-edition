@@ -2,6 +2,8 @@
 #ifndef PVZ2_GUEST_MAP_MENU_H
 #define PVZ2_GUEST_MAP_MENU_H
 
+#include <string_view>
+
 enum {
     MAP_APP_MANAGER = 0x380, MAP_APP_PREVIEW = 0xad0,
     MAP_UNIVERSE_WIDGET_TYPE = 0x239a3e0, MAP_LEVEL_WIDGET_TYPE = 0x239b130,
@@ -10,6 +12,7 @@ enum {
     MAP_UNIVERSE_SNAPPER = 0x260, MAP_SNAP_NODES = 8, MAP_SNAP_SELECTED = 0x20,
     MAP_WORLD_TYPE = 0x23c1450, MAP_CLUSTER_TYPE = 0x249e380, MAP_WORLD_FLAGS = 0x190,
     MAP_SELECT_WORLD = 0x797c34, MAP_SNAP_WORLD = 0x12b2b7c,
+    MAP_WORLD_DRAW = 0xa1ff3c, MAP_REVIEW_LABEL_RETURN = 0xa21068,
     MAP_CLOSE_PREVIEW = 0x941800,
     MAP_LEVEL_DATA_SLOT = 0x25947e8, MAP_LEVEL_DATA_TYPE = 0x24312c0,
     MAP_LEVEL_STATE = 0xc0, MAP_LEVEL_READY = 4, MAP_LEVEL_CAMERA = 0x1f8,
@@ -21,6 +24,9 @@ enum {
     MAP_LEVEL_NODE_VISIBLE = 0x170, MAP_LEVEL_NODE_UNLOCKED = 0x171,
     MAP_LEVEL_NODE_PLAYABLE = 0x172,
     MAP_EVENT_BAR_TYPE = 0x24cb520, MAP_EVENT_BAR_ACTIVE = 0x1ea, MAP_EVENT_PLAY_BUTTON = 0x1f8,
+    MAP_EVENT_REPLAY_COST = 0x200, MAP_EVENT_BUTTON_TEXT = 0x168,
+    MAP_PLAY_NOW_KEY = 0x1c3b204, MAP_TRANSLATE = 0x14a2f54, MAP_FREE_TEXT = 0x531570,
+    MAP_LOCALE_MANAGER_SLOT = 0x25110e0, MAP_LOCALE_TREE_ROOT = 0x758,
     MAP_EVENT_BUTTON_TYPE = 0x237a730,
 };
 
@@ -66,7 +72,8 @@ static int map_hud_bounds(void *cpu, uint64_t widget, game_menu_rect *bounds)
 }
 
 static void map_register_hud(game_menu_view *view, uint64_t widget, unsigned button,
-                             game_menu_rect bounds, const int32_t *source, const int32_t *dest)
+                             game_menu_rect bounds, const int32_t *source, const int32_t *dest,
+                             unsigned inline_glyph = 0)
 {
     if (bounds.w > source[2] || bounds.h > source[3]) return;
     game_menu_target target = {0};
@@ -74,6 +81,7 @@ static void map_register_hud(game_menu_view *view, uint64_t widget, unsigned but
     target.bounds = menu_surface_bounds(bounds, source, dest);
     target.button = button;
     target.enabled = 1;
+    target.inline_glyph = inline_glyph;
     menu_register_control(view, target, view->surface);
 }
 
@@ -103,6 +111,60 @@ static void map_capture_hud(void *cpu, game_menu_view *view, const int32_t *sour
     }
 }
 
+static struct {
+    uint64_t catalog, widget;
+    char32_t text[96];
+    size_t length;
+    bool play_now;
+} map_event_label_cache;
+
+static std::u32string_view map_event_text(void *cpu, uint64_t address)
+{
+    const auto *object = (const uint8_t *)startup_host_ptr(cpu, address);
+    const bool heap = (object[0] & 1) != 0;
+    const uint64_t count = heap ? menu_read_pointer(cpu, address + 8) : object[0] >> 1;
+    if (!count || count > (heap ? _countof(map_event_label_cache.text) : 4)) return {};
+    if (!heap) return {(const char32_t *)(object + 4), (size_t)count};
+    const uint64_t data = menu_read_pointer(cpu, address + 16);
+    return data ? std::u32string_view((const char32_t *)startup_host_ptr(cpu, data), (size_t)count) :
+                  std::u32string_view{};
+}
+
+static bool map_event_is_play_now(void *cpu, uint64_t bar, uint64_t button)
+{
+    // Resume, event replay and Retry reuse the banner's native button slot.
+    if (menu_read_int(cpu, bar + MAP_EVENT_REPLAY_COST) != 0) return false;
+    const auto label = map_event_text(cpu, button + MAP_EVENT_BUTTON_TEXT);
+    if (label.empty()) return false;
+    const uint64_t base = kGuestModules[2].base;
+    const uint64_t manager = menu_read_pointer(cpu, menu_read_pointer(cpu, base + MAP_LOCALE_MANAGER_SLOT));
+    const uint64_t catalog = manager ? menu_read_pointer(cpu, manager + MAP_LOCALE_TREE_ROOT) : 0;
+    if (!catalog) return false;
+
+    auto &cached = map_event_label_cache;
+    if (cached.catalog == catalog && cached.widget == button &&
+        label == std::u32string_view(cached.text, cached.length)) return cached.play_now;
+
+    const uint64_t translate = map_call_entry(MAP_TRANSLATE), free_text = map_call_entry(MAP_FREE_TEXT);
+    if (!translate || !free_text) return false;
+    alignas(16) uint64_t translated[3] = {};
+    const unsigned long long args[] = {base + MAP_PLAY_NOW_KEY};
+    const uint64_t result = startup_guest_ptr(cpu, translated);
+    const bool translated_ok = !startup_guest_callback_args(cpu, translate, args, 1, nullptr, result, nullptr);
+    const bool play_now = translated_ok && label == map_event_text(cpu, result);
+    if (translated[0] & 1) {
+        const unsigned long long free_args[] = {translated[2]};
+        startup_guest_callback(cpu, free_text, free_args, 1);
+    }
+    if (!translated_ok) return false;
+    cached.catalog = catalog;
+    cached.widget = button;
+    cached.length = label.size();
+    memcpy(cached.text, label.data(), label.size() * sizeof(char32_t));
+    cached.play_now = play_now;
+    return play_now;
+}
+
 static void map_capture_play_event(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
 {
     const uint64_t bar = map_hud_widget(cpu, "UIWorldMapEventBar");
@@ -116,7 +178,9 @@ static void map_capture_play_event(void *cpu, game_menu_view *view, const int32_
     memcpy(rect, startup_host_ptr(cpu, button + MENU_WIDGET_BOUNDS), sizeof rect);
     if (rect[2] <= 0 || rect[3] <= 0) return;
     const game_menu_rect bounds = {origin.x + rect[0], origin.y + rect[1], (float)rect[2], (float)rect[3]};
-    map_register_hud(view, button, GAME_MENU_Y, bounds, source, dest);
+    const unsigned placement = map_event_is_play_now(cpu, bar, button) ?
+        GAME_MENU_INLINE_BUTTON : GAME_MENU_INLINE_NONE;
+    map_register_hud(view, button, GAME_MENU_Y, bounds, source, dest, placement);
 }
 
 static void map_capture_events(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
@@ -201,7 +265,7 @@ static void map_capture_worlds(void *cpu, game_menu_view *view, uint64_t univers
         (float)(node[0] + scroll[0] + content[0]) + (node[2] - width) * 0.5f,
         (float)(node[1] + scroll[1] + content[1]) + 400 * scale, width, 48 * scale,
     };
-    map_register_hud(view, selected, GAME_MENU_Y, bounds, source, dest);
+    map_register_hud(view, selected, GAME_MENU_Y, bounds, source, dest, GAME_MENU_INLINE_REVIEW);
 }
 
 static void map_capture_level_nodes(void *cpu, game_menu_view *view, uint64_t nodes, unsigned count,
@@ -463,6 +527,36 @@ static int menu_update_levels(void *cpu, const game_menu_view *view, game_menu_i
         if (finished) startup.level_map_confirm = 0;
     }
     return 1;
+}
+
+static void menu_set_guest_hook(uint64_t entry, void *hook, void **native, bool install);
+static bool menu_inline_matches(void *cpu, unsigned kind, uint64_t widget);
+static bool menu_inline_font_rect(void *cpu);
+
+static void menu_draw_map_world(void *cpu, unsigned long long pc)
+{
+    const bool main = startup_current_thread(cpu) == &startup.main_thread;
+    const uint64_t previous = main ? startup.menu_review_drawing : 0;
+    if (main) startup.menu_review_drawing = cpu_x(cpu)[0];
+    ((void (*)(void *, unsigned long long))startup.menu_native_review_draw)(cpu, pc);
+    if (main) startup.menu_review_drawing = previous;
+}
+
+static bool menu_draw_map_review_inline(void *cpu)
+{
+    // The world draws its own localized Review label after the native button art.
+    return startup_current_thread(cpu) == &startup.main_thread && startup.menu_review_drawing &&
+           cpu_x(cpu)[30] == kGuestModules[2].base + MAP_REVIEW_LABEL_RETURN &&
+           menu_inline_matches(cpu, GAME_MENU_INLINE_REVIEW, startup.menu_review_drawing) &&
+           menu_inline_font_rect(cpu);
+}
+
+static void startup_set_map_inline_drawing(bool install)
+{
+    map_event_label_cache = {};
+    if (!startup.menu_layout_supported) return;
+    menu_set_guest_hook(kGuestModules[2].base + MAP_WORLD_DRAW, (void *)menu_draw_map_world,
+                        &startup.menu_native_review_draw, install);
 }
 
 #endif

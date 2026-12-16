@@ -139,7 +139,11 @@ static void store_capture_offer(void *cpu, game_menu_view *view, const int32_t *
     const uint64_t primary = menu_has_type(cpu, purchase, STORE_PURCHASE_TYPE) ||
                              menu_has_type(cpu, purchase, STORE_SIMPLE_PURCHASE_TYPE) ||
                              menu_has_type(cpu, purchase, MENU_HOT_BUTTON_TYPE) ? purchase : navigation;
-    const auto buy = menu_control(cpu, view, primary, GAME_MENU_A, source, dest);
+    auto buy = menu_control(cpu, view, primary, GAME_MENU_A, source, dest);
+    if (buy.enabled && primary == purchase) {
+        buy.selected_face = 1;
+        buy.hide_prompt = 1;
+    }
     if (game_menu_contains(view->viewport, buy.bounds)) menu_register_control(view, buy, view->viewport);
     const uint64_t info = menu_hot_widget(cpu, instance, "InfoButton");
     if (!menu_has_type(cpu, info, MENU_HOT_BUTTON_TYPE)) return;
@@ -164,7 +168,9 @@ static bool menu_capture_store(void *cpu, game_menu_view *view, uint64_t modal,
             const uint64_t close = menu_find_child(cpu, modal, MENU_HOT_BUTTON_TYPE, -1);
             const uint64_t buy = menu_find_child(cpu, modal, STORE_PURCHASE_TYPE, -1);
             menu_register_control(view, menu_control(cpu, view, close, GAME_MENU_B, source, dest), view->surface);
-            menu_register_control(view, menu_control(cpu, view, buy, GAME_MENU_A, source, dest), view->surface);
+            auto price = menu_control(cpu, view, buy, GAME_MENU_A, source, dest);
+            price.selected_face = price.hide_prompt = price.enabled;
+            menu_register_control(view, price, view->surface);
 
             const uint64_t panel = menu_find_child(cpu, modal, ZEN_CARD_TYPE, -1);
             const uint64_t container = menu_find_child(cpu, panel, MENU_HOT_SCROLL_TYPE, -1);
@@ -173,7 +179,7 @@ static bool menu_capture_store(void *cpu, game_menu_view *view, uint64_t modal,
             view->free_scroll = view->scroll_widget != 0;
             view->scroll_with_dpad = view->free_scroll;
         } else {
-            menu_capture_shop_dialog(cpu, view, modal, source, dest);
+            menu_capture_shop_dialog(cpu, view, modal, source, dest, true);
             if (menu_has_type(cpu, modal, MENU_CONFIRM_TYPE) && !menu_flag(cpu, modal, DIALOG_LAYOUT_DIRTY) &&
                 std::none_of(view->targets, view->targets + view->target_count,
                              [](const game_menu_target &target) { return target.button == GAME_MENU_B; })) {

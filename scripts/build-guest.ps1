@@ -95,7 +95,8 @@ if ($Hooks) {
     if ($LASTEXITCODE -ne 0) { throw "build-hooks.py failed (exit $LASTEXITCODE)" }
     # Both halves read the layout the baker wrote: patched libraries plus hooks.so.
     $Layout = Join-Path $hookDir 'layout.txt'
-    $reservedStubs += '4096=A64HookFunction', '4097=A64HookFunctionV'
+    $reservedStubs += '4096=A64HookFunction', '4097=A64HookFunctionV', '4101=InlineReview',
+                      '4102=InlineNarration', '4103=InlineRock'
     Copy-Item (Join-Path $hookDir 'hook_table.h') (Join-Path $repo 'xbox\host\hook_table.h') -Force
     Say 'wrote xbox\host\hook_table.h'
 }

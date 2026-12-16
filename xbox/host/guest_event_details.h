@@ -185,7 +185,9 @@ static bool menu_capture_event_details(void *cpu, game_menu_view *view, uint64_t
         const uint64_t contents = menu_read_pointer(cpu, pane + EVENT_PREFAB);
         const uint64_t play = menu_hot_widget(cpu, contents, "PlayButton");
         const uint64_t info = menu_hot_widget(cpu, contents, "InfoButton");
-        menu_register_control(view, menu_control(cpu, view, play, GAME_MENU_A, source, dest), view->surface);
+        auto play_action = menu_control(cpu, view, play, GAME_MENU_A, source, dest);
+        play_action.inline_glyph = GAME_MENU_INLINE_BUTTON;
+        menu_register_control(view, play_action, view->surface);
         menu_register_control(view, menu_control(cpu, view, info, GAME_MENU_MENU, source, dest), view->surface);
         event_capture_track(cpu, view, pane, (unsigned)track, source, dest);
         break;

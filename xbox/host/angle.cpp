@@ -325,7 +325,7 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
 
     if (ready && m->angle_width > 8 && m->angle_height > 8 && pump_window(window_context))
         xbox_guest_image_probe(m, gles, &state, present_game_frame, publish_step,
-                               poll_game_input, game_web_link, capture_menu_frame);
+                               poll_game_input, game_web_link, capture_menu_frame, state.overlay.inline_glyphs());
     else if (diagnostics)
         xbox_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr, nullptr);
 

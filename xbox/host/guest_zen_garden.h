@@ -95,9 +95,20 @@ static void zen_capture_pots(void *cpu, game_menu_view *view, uint64_t scene,
         const auto purchase = menu_control(cpu, view, buy, GAME_MENU_A, source, dest);
         row.action.enabled = !purchase.enabled && (!lock || !menu_flag(cpu, lock, MENU_WIDGET_VISIBLE));
         if (view->zen.tool) continue;
-        if (purchase.enabled) row.action = purchase;
-        else if (row.action.enabled && menu_flag(cpu, widget, MENU_WIDGET_VISIBLE))
+        if (purchase.enabled) {
+            row.action = purchase;
+            // The unlock artwork includes a tag to the left of the purple face.
+            row.action.face_left_fraction = 0.29f;
+            row.action.face_icon = {0.22f, 0.25f, 0.20f, 0.48f};
+        } else if (row.action.enabled && menu_flag(cpu, widget, MENU_WIDGET_VISIBLE)) {
             row.action = menu_control(cpu, view, widget, GAME_MENU_A, source, dest);
+            // The speed-up skin includes the gem in the 90 by 60 background image.
+            row.action.face_icon = {0, 17.0f / 60, 29.0f / 90, 28.0f / 60};
+        }
+        if (row.action.enabled && !row.action.hide_prompt) {
+            row.action.selected_face = 1;
+            row.action.hide_prompt = 1;
+        }
     }
 }
 
@@ -133,6 +144,7 @@ static void zen_capture_shop(void *cpu, game_menu_view *view, uint64_t shop,
         row.id = card;
         row.bounds = menu_surface_bounds(bounds, source, dest);
         row.action = menu_control(cpu, view, buy, GAME_MENU_A, source, dest);
+        row.action.selected_face = row.action.hide_prompt = row.action.enabled;
     }
     if (!view->row_count) return;
     std::sort(view->rows, view->rows + view->row_count, [](const game_menu_row &a, const game_menu_row &b) {
@@ -155,13 +167,15 @@ static void zen_capture_shop(void *cpu, game_menu_view *view, uint64_t shop,
 }
 
 static void menu_capture_shop_dialog(void *cpu, game_menu_view *view, uint64_t modal,
-                                     const int32_t *source, const int32_t *dest)
+                                     const int32_t *source, const int32_t *dest, bool shop_open)
 {
     if (menu_has_type(cpu, modal, ZEN_CARD_BODY_TYPE) &&
         menu_find_child(cpu, modal, ZEN_PURCHASE_CONTENT_TYPE, -1)) {
         const uint64_t buttons = menu_find_child(cpu, modal, ZEN_PURCHASE_BUTTONS_TYPE, -1);
         const uint64_t buy = menu_find_child(cpu, buttons, MENU_HOT_BUTTON_TYPE, -1);
-        menu_register_control(view, menu_control(cpu, view, buy, GAME_MENU_A, source, dest), view->surface);
+        auto purchase = menu_control(cpu, view, buy, GAME_MENU_A, source, dest);
+        purchase.selected_face = purchase.hide_prompt = purchase.enabled;
+        menu_register_control(view, purchase, view->surface);
 
         // The full-panel HotUIButton dismisses on an outside tap. Use the visible close icon.
         const uint64_t end = modal + 8;
@@ -178,7 +192,8 @@ static void menu_capture_shop_dialog(void *cpu, game_menu_view *view, uint64_t m
         }
         return;
     }
-    const uint64_t list = menu_has_type(cpu, modal, MENU_CONFIRM_TYPE) ?
+    const uint64_t list = menu_has_type(cpu, modal, MENU_CONFIRM_TYPE) &&
+                          !menu_flag(cpu, modal, DIALOG_LAYOUT_DIRTY) ?
         menu_read_pointer(cpu, modal + 0xe8) : 0;
     if (menu_has_type(cpu, list, MENU_BUTTON_LIST_TYPE) &&
         menu_read_pointer(cpu, list + MENU_WIDGET_PARENT) == modal) {
@@ -191,7 +206,14 @@ static void menu_capture_shop_dialog(void *cpu, game_menu_view *view, uint64_t m
         }
         if (cancel || accept) {
             const uint64_t button = cancel ? cancel : accept;
-            menu_register_control(view, menu_control(cpu, view, button, GAME_MENU_A, source, dest), view->surface);
+            auto primary = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
+            const uint64_t first = menu_read_pointer(cpu, list + 0xc0);
+            const uint64_t last = menu_read_pointer(cpu, list + 0xc8);
+            // Store and Sprouts use the sole native list action for the price and receipt.
+            if (shop_open && first && last == first + 0x40 && menu_read_pointer(cpu, first) == button) {
+                primary.selected_face = primary.hide_prompt = primary.enabled;
+            }
+            menu_register_control(view, primary, view->surface);
             return;
         }
     }
@@ -206,7 +228,8 @@ static bool menu_capture_zen(void *cpu, game_menu_view *view, uint64_t app, uint
     view->zen.scene = scene;
     if (modal) {
         view->screen = "zen-dialog";
-        menu_capture_shop_dialog(cpu, view, modal, source, dest);
+        const bool sprouts = menu_find_child(cpu, view->manager, ZEN_QUICK_SHOP_TYPE, -1) != 0;
+        menu_capture_shop_dialog(cpu, view, modal, source, dest, sprouts);
         for (unsigned i = 0; i < view->target_count; ++i) view->targets[i].compact_prompt = 1;
         return true;
     }

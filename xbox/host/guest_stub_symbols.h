@@ -4102,6 +4102,12 @@ static const char *const kStubSymbols[] = {
     NULL,
     "A64HookFunction",
     "A64HookFunctionV",
+    NULL,
+    NULL,
+    NULL,
+    "InlineReview",
+    "InlineNarration",
+    "InlineRock",
 };
 
 #endif /* GUEST_STUB_SYMBOLS_H */

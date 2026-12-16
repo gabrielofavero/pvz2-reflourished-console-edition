@@ -26,6 +26,7 @@
 #include <locale.h>
 #include <stdio.h>
 #include <string.h>
+#include <string_view>
 #include <time.h>
 #include <wchar.h>
 #ifdef PVZ2_GUEST_ZLIB
@@ -681,7 +682,7 @@ void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
                               int (*present)(void *, unsigned, unsigned, const game_frame_timing *),
                               void (*progress)(void *, const char *, unsigned long long),
                               game_input_poll input, int (*web_link)(void *, const char *, int),
-                              game_menu_present menu_present)
+                              game_menu_present menu_present, unsigned inline_glyphs)
 {
     HMODULE dll = LoadPackagedLibrary(L"pvz2_native.dll", 0);
     if (!dll) dll = LoadLibraryW(L"pvz2_native.dll");
@@ -860,7 +861,7 @@ void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
             wcsrchr(packaged_storage_root, L'\\') : nullptr;
         if (separator) *separator = L'\0';
         const guest_startup_video video = {gles, context, present, progress, xbox_memory_numbers,
-                                           input, web_link, menu_present, xbox_now_us};
+                                           input, web_link, menu_present, xbox_now_us, inline_glyphs};
         const auto result = startup_run(disp, lo, cpu, scratch, run_function,
                                         xbox_local_folder(), separator ? packaged_storage_root : nullptr,
                                         gles ? STARTUP_DRAW_GAME : STARTUP_BOOT_GAME,

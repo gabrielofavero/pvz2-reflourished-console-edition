@@ -46,6 +46,14 @@ PAGE = 0x1000
 HOOK_PAGE_ALIGN = 0x10000
 SVC_HOOK = 4096       # A64HookFunction
 SVC_HOOKV = 4097      # A64HookFunctionV
+# The four callers keep their native arguments and link register through a
+# thunk. The original draw is the default when the host declines the inline glyph.
+INLINE_DRAWS = (
+    (0xA21064, 0x16B3DF4, 4101, "inline_review"),
+    (0x111525C, 0x16B3A3C, 4102, "inline_narration"),
+    (0x7EE334, 0x16B3724, 4103, "inline_rock"),
+    (0x7EE3AC, 0x16B3724, 4103, "inline_rock"),
+)
 CODE_VADDR = 0x1000   # the synthetic module's code, after its headers
 PREFIX_WORDS = 5      # adrp, ldr, cbnz, b(trampoline), br
 DISPLACED = 5
@@ -394,6 +402,21 @@ def main(argv):
         code.extend(struct.pack("<I", 0xD503201F))
     symbols.append(("hook_selftest_tramp", victim_tramp_vaddr))
 
+    inline_sites = []
+    if all((off := file_offset(pvz2["elf"].phdrs, call)) is not None and
+           struct.unpack_from("<I", pvz2_data, off)[0] == (enc_b(call, target) | 0x80000000)
+           for call, target, _, _ in INLINE_DRAWS):
+        thunks = {}
+        for call, target, imm, name in INLINE_DRAWS:
+            if name not in thunks:
+                vaddr = CODE_VADDR + len(code)
+                pc = hooks_base + vaddr
+                emit_words([enc_svc(imm), enc_cbnz(pc + 4, 16, pc + 12),
+                            enc_b(pc + 8, pvz2_base + target), enc_ret()])
+                symbols.append((name, vaddr))
+                thunks[name] = pc
+            inline_sites.append((call, target, thunks[name]))
+
     slots_len = (len(baked) + 1) * 8 + 8      # one more slot for the victim, then the miss counter
     elf_bytes, slots_vaddr = build_synthetic_elf(bytes(code), slots_len, symbols)
     slots_abs = hooks_base + slots_vaddr
@@ -418,6 +441,12 @@ def main(argv):
             die("site 0x%x is not in libPVZ2's file" % site_vaddr)
         for j, w in enumerate(prefix):
             struct.pack_into("<I", pvz2_data, off + 4 * j, w)
+
+    for call, target, thunk in inline_sites:
+        off = file_offset(pvz2["elf"].phdrs, call)
+        if struct.unpack_from("<I", pvz2_data, off)[0] != (enc_b(call, target) | 0x80000000):
+            die("inline draw call 0x%x overlaps a baked hook" % call)
+        struct.pack_into("<I", pvz2_data, off, enc_b(pvz2_base + call, thunk) | 0x80000000)
 
     # The self-test's prefix
     victim_slot = slots_abs + 8 * len(baked)
@@ -492,6 +521,8 @@ def main(argv):
         "api": {"A64HookFunction": SVC_HOOK, "A64HookFunctionV": SVC_HOOKV},
         "baked": baked,
         "skipped": skipped,
+        "inline_draw_calls": [{"call": pvz2_base + call, "target": pvz2_base + target, "thunk": thunk}
+                              for call, target, thunk in inline_sites],
         "selftest": {"victim": victim_site, "replacement": hooks_base + replacement_vaddr,
                      "slot": victim_slot, "tramp": hooks_base + victim_tramp_vaddr},
     }
@@ -530,8 +561,8 @@ def main(argv):
     with open(os.path.join(out_dir, "hook_table.h"), "w", encoding="ascii") as f:
         f.write("\n".join(hdr) + "\n")
 
-    print("build-hooks: %d site(s) baked, %d skipped; hooks at 0x%x, slots at 0x%x"
-          % (len(baked), len(skipped), hooks_base, slots_abs))
+    print("build-hooks: %d mod site(s) baked, %d skipped, %d inline draws; hooks at 0x%x, slots at 0x%x"
+          % (len(baked), len(skipped), len(inline_sites), hooks_base, slots_abs))
     for s in skipped[:10]:
         print("  skipped 0x%x: %s" % (s["site"], s["reason"]))
     return 0

@@ -220,7 +220,7 @@ void xbox_guest_image_probe(xbox_metrics* m, HMODULE gles, void* context,
                               int (*present)(void*, unsigned, unsigned, const game_frame_timing*),
                               void (*progress)(void*, const char*, unsigned long long),
                               game_input_poll input, int (*web_link)(void*, const char*, int) = nullptr,
-                              game_menu_present menu_present = nullptr);
+                              game_menu_present menu_present = nullptr, unsigned inline_glyphs = 0);
 
 /* ---- rendering ---------------------------------------------------------- */
 int  xbox_render_create(void* core_window, xbox_metrics* m);  /* IDXGI core window */

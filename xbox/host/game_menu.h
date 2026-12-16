@@ -15,7 +15,9 @@ enum {
 };
 enum { GAME_MENU_MAP_NONE, GAME_MENU_MAP_WORLDS, GAME_MENU_MAP_LEVELS };
 enum { GAME_MENU_ALMANAC_NONE, GAME_MENU_ALMANAC_PLANTS, GAME_MENU_ALMANAC_ZOMBIES, GAME_MENU_ALMANAC_POWERS };
-enum { GAME_MENU_OVERLAP, GAME_MENU_CENTER, GAME_MENU_TAB_LEFT, GAME_MENU_TAB_RIGHT };
+enum { GAME_MENU_OVERLAP, GAME_MENU_CENTER, GAME_MENU_TAB_LEFT, GAME_MENU_TAB_RIGHT, GAME_MENU_CIRCULAR_INSET };
+enum { GAME_MENU_INLINE_NONE, GAME_MENU_INLINE_BUTTON, GAME_MENU_INLINE_REVIEW,
+       GAME_MENU_INLINE_NARRATION, GAME_MENU_INLINE_ROCK };
 
 typedef struct { float x, y, w, h; } game_menu_rect;
 
@@ -32,7 +34,7 @@ enum {
     GAME_MENU_LIST_NONE, GAME_MENU_LIST_SETTINGS, GAME_MENU_LIST_PROFILES,
     GAME_MENU_LIST_QUEST_FIRST, GAME_MENU_QUEST_TABS = 16,
     GAME_MENU_LIST_CHOOSER = GAME_MENU_LIST_QUEST_FIRST + GAME_MENU_QUEST_TABS,
-    GAME_MENU_LIST_STORE, GAME_MENU_LIST_ARCADE_HUB, GAME_MENU_LIST_ARCADE_LEVELS, GAME_MENU_LIST_PAUSE,
+    GAME_MENU_LIST_STORE, GAME_MENU_LIST_ARCADE_HUB, GAME_MENU_LIST_ARCADE_LEVELS,
     GAME_MENU_LIST_EVENT_FIRST,
     GAME_MENU_LISTS = GAME_MENU_LIST_EVENT_FIRST + GAME_MAP_EVENT_LIMIT,
 };
@@ -63,10 +65,48 @@ typedef struct {
 typedef struct {
     uint64_t widget;
     uint64_t listener, action_pc, action_argument;
+    uint64_t inline_widget;
     game_menu_rect bounds, anchor_bounds, hit_bounds;
-    unsigned button, anchor;
-    int enabled, hide_prompt, compact_prompt;
+    /* Optional fractions of the native widget for decorative purchase artwork. */
+    game_menu_rect face_icon;
+    float face_left_fraction;
+    unsigned button, anchor, inline_glyph;
+    int enabled, hide_prompt, compact_prompt, selected_face;
 } game_menu_target;
+
+struct game_menu_inline_glyph {
+    uint64_t widget;
+    unsigned button, kind;
+    game_menu_rect bounds, clip;
+};
+
+enum {
+    GAME_MENU_FOCUS_NONE, GAME_MENU_FOCUS_TITLE, GAME_MENU_FOCUS_EDITOR,
+    GAME_MENU_FOCUS_CONFIRMATION, GAME_MENU_FOCUS_PAUSE, GAME_MENU_FOCUS_GAME_DIALOG,
+    GAME_MENU_FOCUS_CHOOSER_PLANT, GAME_MENU_FOCUS_CHOOSER_SLOT,
+    GAME_MENU_FOCUS_GROUPS,
+};
+
+enum { GAME_MENU_FOCUS_SLOTS = 7 };
+
+struct game_menu_focus_node {
+    game_menu_target target;
+    unsigned up, down, left, right;
+    bool corners;
+    uint64_t slider;
+    const char *name;
+};
+
+struct game_menu_focus {
+    unsigned group, default_slot, selected;
+    game_menu_focus_node nodes[GAME_MENU_FOCUS_SLOTS];
+    game_menu_rect corners;
+};
+
+struct game_menu_focus_state {
+    uint64_t owner;
+    unsigned slot;
+};
 
 typedef struct {
     uint64_t id, widget;
@@ -83,12 +123,15 @@ typedef struct {
     unsigned selection_group;
     /* Native UI coordinates mapped to top-left surface coordinates. */
     game_menu_rect surface;
+    game_menu_inline_glyph inline_label;
     float scale;
     game_menu_target targets[GAME_MENU_TARGETS];
     game_menu_row rows[GAME_MENU_ROWS];
+    game_menu_focus focus;
     unsigned target_count, row_count;
     game_menu_rect viewport, scrollbar;
-    bool chooser_slot_offer;
+    game_menu_target chooser_header_hint;
+    bool chooser_slot_offer, chooser_plant_details;
     float scroll, scroll_min, scroll_max;
     int modal, settings, settings_subpage, free_scroll, scroll_with_dpad;
     /* Draw the shared selection corners around the active row, clipped to viewport. */

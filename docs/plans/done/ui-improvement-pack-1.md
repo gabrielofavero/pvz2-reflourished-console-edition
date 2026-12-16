@@ -73,6 +73,30 @@ Run the changed-screen acceptance checks and sample unchanged screens with share
 
 Follow the repo’s free-space and scratch cleanup instructions for builds and replays. Keep the signed Xbox APPX available, deploy via `scripts/xbox-run.ps1 -Deploy -Launch -Report`, and verify the installed Developer Mode version and the changed screens. Record the package version, verification evidence, and any blockers. If deployment is unavailable, record the blocker and the signed APPX path. [Build and deployment handoff](../../HANDOFF.md) · [Build and scratch instructions](../../../AGENTS.md)
 
+### Phase 1 controller adaptations found during the audit
+
+| Screen or dialog | Previous shortcut | Default focus and navigation |
+| --- | --- | --- |
+| New Profile | Y for name entry and A for Save | Name field. Down selects Save when available and Up returns to the name. A activates the selected control and B goes back. |
+| Tutorial choice | A for Play Through and B for Skip Over | Play Through. Left selects Skip Over and Right returns to Play Through. A confirms the selected choice. |
+| Restart confirmation | B for Cancel and A for Restart | Cancel. Right selects Restart and Left returns to Cancel. A confirms the selected choice. |
+| Store Bundle Details | A for price | Price. A starts the purchase and B closes the dialog. The directions still scroll the details. |
+| Store and Sprouts purchase confirmations | A for price | Price. A confirms the purchase and B closes the dialog. |
+| Store and Sprouts receipts | A for Continue | Continue. A returns to the shelf or shop. |
+| Zen Garden Purchase Empty Slot | A for the five-gem price | Price. A confirms the purchase and B closes the dialog. |
+
+The defeat replay identified Retry and Exit and successfully invoked Retry. The captured frame precedes the button animation. Archived award frames show the pickup and transition. Both variants still need a capture showing their actionable button faces to confirm eligibility for migration.
+
+### Desktop validation
+
+Silent 1080p replays verified automatic Welcome keyboard entry, name validation on dismissal, both legal URL handoffs and focus restoration, both Skip choices on disposable profiles, title shortcuts, profile rename and Save, Keep, Delete, and editor Back. Settings exercised the shared menu code. Captures show the native pressed state and multiple selected pulse values. The 4K capture sampled the selected Skip confirmation.
+
+Silent Store and Zen Garden replays verified shelf navigation and scroll, native prices and purchases, Store and Sprouts receipts, and the existing pot focus. Pixel samples confirmed `#FFF3B5` on selected prices and native gem colors through the pulse. The replay logs and selected captures are in `out/ui-pack-1-validation/evidence/`.
+
+The Pause and Turbo fixture verified the focus paths, direct Resume shortcuts, modal press isolation, and the scoped Turbo callback. The live desktop gameplay replays stalled before reaching the prompts. Xbox installation, system keyboard and browser UI, controller reconnect, and live gameplay checks at 1080p and 4K remain pending with the console off.
+
+Signed development package **0.16.66.0** is in `out/dev-xbox/pending/PvZ2Reflourished.Phase0_0.16.66.0_x64.appx`. Local checks verified the manifest version, package signature, and packaged host hash. The previous signed packages remain available until Xbox deployment can be verified.
+
 ## Phase 2 · Inwards button icons
 
 Move the existing Xbox glyph into the label or instruction on mockups **06, 11, 14, 15, 27, 28, and both 29 images**. Keep the current bindings, activation conditions, navigation, and native actions. Other controller hints keep their current placement. In these prompts, `(A)`, `(Y)`, and `(X)` stand for Xbox button images.
@@ -118,3 +142,37 @@ Use an instruction template with a named button placeholder. Render that placeho
 ### Prompt 14 · Verify Phase 2 and deploy the signed build
 
 Run the acceptance checks for **06, 11, 14, 15, 27, 28, and both 29 states** at 1080p and 4K. Verify spacing and centering against the live font, check the enabled and disabled seed chooser states, and confirm the existing shortcuts still reach their native actions. Sample a Phase 1 pulsing button and a control with an external glyph to catch shared renderer regressions. Use the silent replay, scratch cleanup, signed build deployment, and Xbox version verification steps from Prompt 8.
+
+The Phase 2 change was reviewed against the pinned guest instructions and the alpha bounds of the packaged A, X, and Y artwork. Review, narration, and both Let’s Rock label paths use four draw call sites verified against the original guest. The next guest build needs to bake those sites before it can exercise the inline rendering. Building, replays at 1080p and 4K, signing, and Xbox deployment remain pending under the no-build instruction.
+
+## Phase 3 · Targeted UI changes
+
+Keep one implementation prompt per requested change. Verify each prompt on its own screens and follow Prompt 8 for any signed build and Xbox deployment.
+
+### Prompt 15 · Fix the Settings row background and inset the B hints
+
+**07 · Settings row background.** Compare the selected **News and Updates** and **Music** rows in the two captures with the Settings mockup. Draw the selected row’s white background at the bottom of the list’s content layers, behind the rows’ text and controls, the panel trim, and the scrollbar track and thumb. Extend the fill across the full interior width of the selected row, including underneath the scrollbar gutter. Clip it to the live panel and scroll viewport so the fill stays inside the left edge and rounded corners as the list scrolls. Review the existing row draw hook and its scrollbar cutoff when choosing the draw point. [07 Settings mockup](../../reference/layout-mockups/07-settings.jpg) · [News row capture](D:/Gabriel/OneDrive/Recomps/pvz2/Unknown-2026_12_16-03_41_04.png) · [Music row capture](D:/Gabriel/OneDrive/Recomps/pvz2/Unknown-2026_12_16-03_41_13.png) · [Settings capture and row drawing](../../../xbox/host/guest_main_menu.h)
+
+**05, 07, 08, 09 · Close and Back hints.** Inset the **B** glyph on the red **X** in Settings and Select a Player, and on the round Back arrows in News and Updates and Edit Profile. Use a shared placement anchored to each circular control’s live bounds. Shift the glyph inward toward the control center from its upper-left position, following the mockup treatment and keeping the native X or arrow legible. Keep the existing **B** bindings and pointer hit targets. [05 News and Updates](../../reference/layout-mockups/05-news-and-updates.jpg) · [07 Settings](../../reference/layout-mockups/07-settings.jpg) · [08 Select a Player](../../reference/layout-mockups/08-select-a-player.jpg) · [09 Edit Profile](../../reference/layout-mockups/09-edit-profile.jpg) · [Glyph renderer](../../../xbox/host/game_mouse_cursor.h)
+
+**Acceptance.** At 1080p and 4K, compare the two selected Settings rows from the captures and scroll through the list. Check coverage behind the scrollbar, clean clipping at the left and rounded edges, and legibility of arrows, sliders, toggles, and separators. Verify that all four glyphs sit farther inward and that **B** and pointer activation still take their usual close or back paths.
+
+### Prompt 16 · Use Y to focus the plant details panel
+
+**29A · Plant details.** Use the **Y** hint at the right end of the plant panel header shown in `new-Y.png`. **Y** enters a focused view of the current plant’s details. In that view, replace the header **Y** glyph with **B** in the same position. **B** returns to the prior chooser view and restores its plant selection and scroll position. Retire the direct favorite **Y** binding and direct Boost **RS** binding for this panel. [29A Plant selector](../../reference/layout-mockups/29-plant-selector-empty.jpg) · [Focused plant panel reference](D:/Gabriel/OneDrive/Recomps/pvz2/new-Y.png) · [Seed chooser adapter](../../../xbox/host/guest_seed_chooser.h)
+
+On entry, select **Buy** if it is actionable. If a different offer is the available action, such as the green **Boost** in the reference, select that offer. Use the first available offer in visual order if there are several and Buy is unavailable. If there are no actionable offer buttons, select the favorite heart if it is actionable. When the panel has neither actionable offers nor a heart action, hide the **Y** hint and give **Y** no panel action. Base eligibility on the live visible and enabled controls, including already purchased and unavailable offers.
+
+Use the Phase 1 pulsing white layer and `#FFF3B5` label treatment on focused offer buttons, including green ones. Use green corners on the favorite heart. Use the D-pad and left stick to move between the heart and the offer row, and left/right to move among available offers in that row. **A** invokes the focused native action once. Route navigation, **A**, and **B** to the detail view while it is active so they do not move the grid, select a seed, or remove a seed. Give child dialogs priority and recheck the live targets on return. If the focused action disappears, fall back to another actionable target or return to the chooser when the panel has none.
+
+**Acceptance.** Check a plant with Buy, a plant with green Boost, a heart-only plant, and a plant with no panel actions. Navigate and activate with **A**, return with **B**, and verify the restored plant and scroll position. Confirm that the former **Y** and **RS** shortcuts no longer trigger the favorite or Boost action directly, and that the header hint is absent when the panel has no action.
+
+### Prompt 17 · Navigate the Bonus Seed Slot offers
+
+**29B · Bonus Seed Slot.** When the Bonus Seed Slot details open, default to the right-hand **Rent** button. Left selects the permanent **Buy** button and Right returns to **Rent**. Support both the D-pad and left stick and use the Phase 1 pulsing white layer and selected label color. Remove the **LS** and **RS** glyphs and their direct Buy and Rent actions for the slot. **A** invokes the focused native offer action. [29B Full plant selector](../../reference/layout-mockups/29-plant-selector-full.jpg) · [Bonus Seed Slot reference](D:/Gabriel/OneDrive/Recomps/pvz2/bonus-seed.png) · [Seed chooser adapter](../../../xbox/host/guest_seed_chooser.h)
+
+While the offer is active, left/right moves between its buttons without moving the plant grid. Preserve the existing slot entry and return paths, including navigation back to a plant. If an offer is absent or disabled, focus the remaining actionable button. If neither is actionable, clear offer focus and let the player return through the existing chooser controls. Recheck availability after a purchase, rental, or dismissed confirmation. Keep the Phase 2 **Let’s Rock!** treatment.
+
+**Acceptance.** Open the slot and confirm **Rent** is selected when both offers are available. Move left and right and use **A** on each offer with a disposable profile. Verify **LS** and **RS** no longer trigger either offer, the focus follows availability, and the player can return to normal plant selection.
+
+Phase 3 uses the native Settings list backing for the selected row and the live chooser controls for Details and Bonus Seed Slot focus. Static review checked the pinned guest draw targets, native touch bounds, and B/Y glyph artwork. The screen audit routes record the live checks for Settings, profiles, and the chooser. The build, 1080p and 4K checks, and Xbox deployment remain pending under the no-build instruction.

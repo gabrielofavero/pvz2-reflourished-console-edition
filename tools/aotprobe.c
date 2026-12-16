@@ -40,6 +40,9 @@
 #include <errno.h>
 #include <locale.h>
 #include <time.h>
+#ifdef __cplusplus
+#include <string_view>
+#endif
 #ifdef PVZ2_GUEST_ZLIB
 #include <zlib.h>
 #endif
@@ -740,7 +743,7 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
     guest_startup_video video = {0};
     screen_audit audit = {0};
     if (route && !audit_parse(&audit, route)) {
-        fprintf(stderr, "aotprobe: invalid audit route, expected screen:button:screen steps\n");
+        fprintf(stderr, "aotprobe: invalid audit route, expected screen[/focus]:action:screen[/focus] steps\n");
         return 0;
     }
     if (check_startup == 4) {
@@ -761,6 +764,7 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
             video.menu_present = audit_menu;
             video.input = audit_input;
             video.present = audit_present;
+            video.web_link = audit_web_link;
         }
     }
     g_guest = &stops;

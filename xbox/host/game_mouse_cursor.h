@@ -246,6 +246,9 @@ class GameSurfaceOverlay {
     void prompt(const game_menu_view &view, const game_menu_target &target, int width, int height) const
     {
         if (!target.enabled || target.hide_prompt || target.button >= GAME_MENU_BUTTONS) return;
+        const auto &line = view.inline_label;
+        if (line.kind && line.kind == target.inline_glyph && line.widget == target.widget &&
+            line.button == target.button) return;
         const auto &image = buttons_[target.button];
         if (!image.texture) return;
         // Each supplied PNG has two transparent pixels above and below its glyph.
@@ -266,6 +269,10 @@ class GameSurfaceOverlay {
         if (target.anchor == GAME_MENU_CENTER) {
             x = bounds.x + (bounds.w - w) / 2;
             y = bounds.y + (bounds.h - h) / 2;
+        } else if (target.anchor == GAME_MENU_CIRCULAR_INSET) {
+            // Keep the hint over the upper-left rim and clear of the X or arrow in the center.
+            x += (bounds.x + (bounds.w - w) * 0.5f - x) * 0.11f;
+            y += (bounds.y + (bounds.h - h) * 0.5f - y) * 0.20f;
         } else if (target.anchor == GAME_MENU_TAB_LEFT || target.anchor == GAME_MENU_TAB_RIGHT) {
             x = target.anchor == GAME_MENU_TAB_LEFT ? bounds.x - w : bounds.x + bounds.w;
             y = bounds.y + (bounds.h - h) / 2;
@@ -274,6 +281,20 @@ class GameSurfaceOverlay {
         y = std::clamp(y, view.surface.y, std::max(view.surface.y, view.surface.y + view.surface.h - h));
         glBindTexture(texture_2d, image.texture);
         quad({x, y, w, h}, width, height);
+    }
+
+    void draw_glyph_ink(unsigned button, game_menu_rect bounds, game_menu_rect clip, int width, int height) const
+    {
+        if (button >= GAME_MENU_BUTTONS || bounds.w <= 0 || bounds.h <= 0 || clip.w <= 0 || clip.h <= 0) return;
+        const auto &art = buttons_[button];
+        if (!art.texture || art.width <= 4 || art.height <= 4) return;
+        // Restore the two pixels of PNG padding on each edge around the visible ink.
+        const float sx = bounds.w / (art.width - 4), sy = bounds.h / (art.height - 4);
+        clip_rect(clip_, clip, height);
+        glUniform1i(mode_, clipped_sprite);
+        glBindTexture(texture_2d, art.texture);
+        quad({bounds.x - 2 * sx, bounds.y - 2 * sy, art.width * sx, art.height * sy}, width, height);
+        glUniform1i(mode_, sprite);
     }
 
     void draw_map_legend(const game_menu_view &view, int width, int height) const
@@ -611,6 +632,16 @@ public:
 
     bool cursor_ready() const { return ready_ && mouse_.texture; }
 
+    unsigned inline_glyphs() const
+    {
+        unsigned available = 0;
+        if (!ready_) return available;
+        for (const unsigned button : {GAME_MENU_A, GAME_MENU_X, GAME_MENU_Y})
+            if (buttons_[button].texture && buttons_[button].width == 143 && buttons_[button].height == 151)
+                available |= 1u << button;
+        return available;
+    }
+
     std::wstring update_announcements(const game_menu_view &view, double now)
     {
         if (!ready_ || !view.announcements) {
@@ -652,7 +683,7 @@ public:
     {
         if (!view.map_events.open) event_art_open_ = false;
         if (!ready_ || (!cursor && !view.target_count && !selected && !view.announcements && !view.map &&
-                        !view.gameplay.show_cursor && !view.zen.show_cursor)) return;
+                        !view.gameplay.show_cursor && !view.zen.show_cursor && !view.chooser_header_hint.enabled)) return;
         int previous_framebuffer, previous_viewport[4], previous_program, previous_vertices;
         int previous_active_texture, previous_texture, factors[4], equations[2];
         unsigned char mask[4];
@@ -699,6 +730,11 @@ public:
             focus.bounds = view.zen.cell;
             draw_corner_focus(view, focus, view.surface, time, width, height);
         }
+        if (view.focus.corners.w > 0 && view.focus.corners.h > 0) {
+            game_menu_row focus{};
+            focus.bounds = view.focus.corners;
+            draw_corner_focus(view, focus, view.surface, time, width, height);
+        }
         const unsigned row = game_menu_row_index(&view, selected);
         if (row < view.row_count) {
             if (view.corner_focus) draw_corner_focus(view, view.rows[row], view.viewport, time, width, height);
@@ -707,6 +743,12 @@ public:
                 prompt(view, action, width, height);
         }
         for (unsigned i = 0; i < view.target_count; ++i) prompt(view, view.targets[i], width, height);
+        const auto &inline_label = view.inline_label;
+        if (inline_label.kind)
+            draw_glyph_ink(inline_label.button, inline_label.bounds, inline_label.clip, width, height);
+        const auto &header_hint = view.chooser_header_hint;
+        if (header_hint.enabled)
+            draw_glyph_ink(header_hint.button, header_hint.bounds, header_hint.hit_bounds, width, height);
         if (cursor) {
             const float size = 40.0f * height / 1080.0f;
             // The visible tip of the supplied 128x128 artwork is at (5, 6).

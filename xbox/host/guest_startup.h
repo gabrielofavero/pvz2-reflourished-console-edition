@@ -182,6 +182,7 @@ typedef struct {
     int (*web_link)(void *context, const char *url, int launch);
     game_menu_present menu_present;
     unsigned long long (*clock_us)(void);
+    unsigned inline_glyphs;
 } guest_startup_video;
 
 typedef struct startup_exit_callback {
@@ -513,6 +514,7 @@ typedef struct {
     game_input_queue input;
     game_menu_edges menu_edges;
     game_menu_selection menu_selections[GAME_MENU_LISTS];
+    game_menu_focus_state menu_focus[GAME_MENU_FOCUS_GROUPS];
     game_gameplay_controller gameplay_controller;
     game_grid_cursor zen_cursor, zen_shop_cursor;
     uint64_t zen_scene, zen_shop;
@@ -524,6 +526,10 @@ typedef struct {
     bool gameplay_power_touch;
     int gameplay_touch_x, gameplay_touch_y;
     uint64_t chooser_pending_remove;
+    struct {
+        uint64_t owner, plant, selection;
+        int scroll;
+    } chooser_details;
     uint64_t level_map_owner, level_map_selected;
     double level_map_camera_time;
     float level_map_target[2];
@@ -533,6 +539,7 @@ typedef struct {
     int menu_announcements, menu_announcement_step, menu_announcement_select;
     int menu_announcement_pointer_down, menu_announcement_pointer_x;
     void *menu_native_title_release, *menu_native_settings_release;
+    void *menu_native_editor_keyboard_done;
     uint64_t menu_tap_owner, menu_tap_widget;
     struct {
         uint64_t owner, widget, device;
@@ -544,12 +551,21 @@ typedef struct {
     void *arcade_native_hub_update;
     int32_t menu_highlight_width;
     void *menu_native_row_draw[2];
+    void *menu_native_button_draw, *menu_native_button_icon, *menu_native_button_text;
+    void *menu_native_review_draw;
+    uint64_t menu_review_drawing, menu_inline_button, menu_inline_button_drawing;
+    game_menu_target menu_inline_target;
+    game_menu_inline_glyph menu_inline_drawn;
+    game_menu_rect menu_inline_transform, menu_inline_clip;
+    uint64_t menu_face_widget, menu_button_drawing;
+    game_menu_rect menu_face_icon;
+    float menu_face_left_fraction;
     void *menu_native_profile_border;
     void *gameplay_native_aim_cross, *gameplay_native_plant_effects, *gameplay_native_post_sound;
     void *gameplay_native_packet_draw[2];
     uint64_t gameplay_sounded_plant;
     unsigned menu_tap_button;
-    int menu_activity, menu_layout_supported, menu_welcome_keyboard_deferred;
+    int menu_activity, menu_layout_supported;
     uint64_t tutorial_direct_board;
     int keyboard;
     startup_config_entry *config;
@@ -2016,10 +2032,13 @@ static void startup_qsort(void *cpu, const unsigned long long *x)
         }, &compare);
 }
 
+static bool startup_inline_draw_svc(void *cpu, uint32_t imm);
+
 static void startup_svc_locked(void *cpu, uint32_t imm)
 {
     /* Existing AOT images may still call the retired controller sound observer. */
     if (imm == STARTUP_LEGACY_GAME_SOUND) return;
+    if (startup_inline_draw_svc(cpu, imm)) return;
     unsigned long long *x = cpu_x(cpu);
     const char *name = imm < SNX_GUEST_STUB_COUNT ? kStubSymbols[imm] : NULL;
     if (imm == STARTUP_VM_GET_ENV && x[0] == startup.vm && x[1]) {
@@ -3131,6 +3150,8 @@ static int startup_main_menu_visible(void *cpu, int require_modal)
 #include "game_tutorial.h"
 #include "guest_edit_field.h"
 #include "guest_main_menu.h"
+#include "guest_inline_text.h"
+#include "guest_button_focus.h"
 
 static int startup_prepare_initial_surface(void *cpu, startup_call call, int width, int height)
 {
@@ -3210,6 +3231,8 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup.code_lo = lo;
     startup.code_hi = *(const unsigned long long *)((char *)cpu + SNX_CPU_CODE_HI);
     startup_set_menu_row_drawing(true);
+    startup_set_button_focus_drawing(true);
+    startup_set_map_inline_drawing(true);
     startup_set_gameplay_hooks(true);
     gameplay_reset_board();
     startup_set_menu_navigation(true);
@@ -3341,8 +3364,8 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             game_frame_timing timing = {0};
             timing.started_us = startup_timing_now();
             if (video && video->input) {
-                startup_defer_welcome_keyboard(cpu);
                 startup_read_edit_field(cpu, &startup.input.edit_field);
+                startup_capture_editor_keyboard_focus(cpu);
                 video->input(video->context, &startup.input, &startup.keyboard);
             }
             if (video && video->menu_present && !startup_update_main_menu(cpu)) {
@@ -3359,7 +3382,13 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             }
             const uint8_t previous_draw_flag = draw_flag ? *draw_flag : 0;
             if (draw_flag) *draw_flag = 0;
-            startup_capture_menu_highlight(cpu);
+            game_menu_view view = {0};
+            if (video && video->menu_present && startup.input.menu_pad.device)
+                startup_capture_main_menu(cpu, &view);
+            const uint64_t draw_selected = startup_menu_frame_selection(view);
+            startup_capture_button_focus(cpu, view, draw_selected);
+            startup_capture_inline_text(cpu, view, draw_selected);
+            startup_capture_menu_highlight(cpu, view);
             const int drew = startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0);
             if (draw_flag) *draw_flag = previous_draw_flag;
             if (!drew) break;
@@ -3373,16 +3402,11 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             if (!video || !video->present) break;
             const unsigned long long capture_at = startup_timing_now();
             if (video->menu_present) {
-                game_menu_view view = {0};
+                view = {};
                 if (startup.input.menu_pad.device || startup.menu_announcements || startup.map_events_owner)
                     startup_capture_main_menu(cpu, &view);
-                const uint64_t selected = view.map == GAME_MENU_MAP_LEVELS ?
-                    (view.owner == startup.level_map_owner ? startup.level_map_selected : 0) :
-                    view.selection_group == GAME_MENU_LIST_CHOOSER || view.selection_group == GAME_MENU_LIST_STORE ||
-                    view.selection_group == GAME_MENU_LIST_ARCADE_LEVELS ||
-                    game_menu_event_track(view.selection_group) ||
-                    view.almanac.tab ? view.preferred_row :
-                    startup.menu_selections[view.selection_group].selected;
+                const uint64_t selected = startup_menu_frame_selection(view);
+                startup_present_inline_text(view, selected);
                 video->menu_present(video->context, &view, selected, startup.menu_activity);
             }
             const unsigned target_fps = startup.target_fps;
@@ -3423,6 +3447,8 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup_set_menu_navigation(false);
     gameplay_reset_board();
     startup_set_gameplay_hooks(false);
+    startup_set_button_focus_drawing(false);
+    startup_set_map_inline_drawing(false);
     startup_set_menu_row_drawing(false);
 #ifdef PVZ2_GUEST_AUDIO
     startup_sl_shutdown();
