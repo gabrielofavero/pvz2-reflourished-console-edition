@@ -3,6 +3,8 @@
 #ifndef GUEST_STARTUP_H
 #define GUEST_STARTUP_H
 
+#include "game_frame_timing.h"
+
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
 
 #include "game_input.h"
@@ -173,12 +175,13 @@ typedef struct {
 typedef struct {
     HMODULE gles;
     void *context;
-    int (*present)(void *context, unsigned frames_drawn, unsigned target_fps);
+    int (*present)(void *context, unsigned frames_drawn, unsigned target_fps, const game_frame_timing *timing);
     void (*progress)(void *context, const char *step, unsigned long long obb_bytes_read);
     void (*memory)(unsigned long long *usage, unsigned long long *limit);
     game_input_poll input;
     int (*web_link)(void *context, const char *url, int launch);
     game_menu_present menu_present;
+    unsigned long long (*clock_us)(void);
 } guest_startup_video;
 
 typedef struct startup_exit_callback {
@@ -505,6 +508,8 @@ typedef struct {
     uint64_t next_identity;
     int32_t width, height;
     const guest_startup_video *video;
+    unsigned long long obb_read_us, decompress_us;
+    int frame_telemetry;
     game_input_queue input;
     game_menu_edges menu_edges;
     game_menu_selection menu_selections[GAME_MENU_LISTS];
@@ -529,12 +534,20 @@ typedef struct {
     int menu_announcement_pointer_down, menu_announcement_pointer_x;
     void *menu_native_title_release, *menu_native_settings_release;
     uint64_t menu_tap_owner, menu_tap_widget;
+    struct {
+        uint64_t owner, widget, device;
+        unsigned button, action;
+        int x, y;
+    } menu_touch;
     uint64_t menu_highlight_widget;
     uint64_t arcade_focus_owner;
     void *arcade_native_hub_update;
     int32_t menu_highlight_width;
     void *menu_native_row_draw[2];
     void *menu_native_profile_border;
+    void *gameplay_native_aim_cross, *gameplay_native_plant_effects, *gameplay_native_post_sound;
+    void *gameplay_native_packet_draw[2];
+    uint64_t gameplay_sounded_plant;
     unsigned menu_tap_button;
     int menu_activity, menu_layout_supported, menu_welcome_keyboard_deferred;
     uint64_t tutorial_direct_board;
@@ -647,6 +660,11 @@ static uint64_t startup_unix_ticks(void)
     GetSystemTimePreciseAsFileTime(&time);
     return (((uint64_t)time.dwHighDateTime << 32) | time.dwLowDateTime)
            - UINT64_C(116444736000000000);
+}
+
+static unsigned long long startup_timing_now(void)
+{
+    return startup.video && startup.video->clock_us ? startup.video->clock_us() : 0;
 }
 
 #include "guest_startup_threads.h"
@@ -1927,12 +1945,18 @@ static int startup_storage_svc(void *cpu, const char *name, unsigned long long *
             DWORD bytes = 0;
             if (!file) error = 9; /* EBADF */
             else if ((!x[1] && x[2]) || (!strcmp(name, "__read_chk") && x[2] > x[3])) error = 14; /* EFAULT */
-            else error = startup_read_file(file, startup_host_ptr(cpu, x[1]), x[2], &bytes);
+            else {
+                const unsigned long long started = startup.storage_is_obb[slot] ? startup_timing_now() : 0;
+                error = startup_read_file(file, startup_host_ptr(cpu, x[1]), x[2], &bytes);
+                if (started) startup.obb_read_us += startup_timing_now() - started;
+            }
             value = bytes;
             if (startup.storage_is_obb[slot] && bytes) {
                 const uint64_t before = startup.result->obb_bytes_read;
                 startup.result->obb_bytes_read += bytes;
-                if ((!before || (before >> 22) != (startup.result->obb_bytes_read >> 22)) &&
+                // During gameplay, the frame report carries these counters. Avoid writing
+                // the JSON report synchronously from a guest resource read on any thread.
+                if (!startup.frame_telemetry && (!before || (before >> 22) != (startup.result->obb_bytes_read >> 22)) &&
                     startup.video && startup.video->progress)
                     startup.video->progress(startup.video->context, "read main expansion file",
                                             startup.result->obb_bytes_read);
@@ -3186,6 +3210,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup.code_lo = lo;
     startup.code_hi = *(const unsigned long long *)((char *)cpu + SNX_CPU_CODE_HI);
     startup_set_menu_row_drawing(true);
+    startup_set_gameplay_hooks(true);
     gameplay_reset_board();
     startup_set_menu_navigation(true);
     startup.maps_handle = scratch + 0x130;
@@ -3311,7 +3336,10 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
         startup_launch_native(cpu, call, NATIVE_SURFACE_CREATED, 0, 0, 0) &&
         startup_prepare_initial_surface(cpu, call, width, height)) {
         if (video && video->progress) video->progress(video->context, "first guest draw", result.obb_bytes_read);
+        startup.frame_telemetry = video && video->present && video->clock_us;
         for (;;) {
+            game_frame_timing timing = {0};
+            timing.started_us = startup_timing_now();
             if (video && video->input) {
                 startup_defer_welcome_keyboard(cpu);
                 startup_read_edit_field(cpu, &startup.input.edit_field);
@@ -3321,7 +3349,9 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
                 result.fault = 1;
                 break;
             }
+            const unsigned long long queued_at = startup_timing_now();
             if (!startup_pump_http(cpu) || !startup_launch_native(cpu, call, NATIVE_PUMP_QUEUE, 0, 0, 0)) break;
+            const unsigned long long draw_at = startup_timing_now();
             uint8_t *draw_flag = NULL;
             if (!startup_tutorial_draw_flag(cpu, &draw_flag)) {
                 result.fault = 1;
@@ -3341,6 +3371,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
 #endif
             ++result.frames_drawn;
             if (!video || !video->present) break;
+            const unsigned long long capture_at = startup_timing_now();
             if (video->menu_present) {
                 game_menu_view view = {0};
                 if (startup.input.menu_pad.device || startup.menu_announcements || startup.map_events_owner)
@@ -3355,8 +3386,15 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
                 video->menu_present(video->context, &view, selected, startup.menu_activity);
             }
             const unsigned target_fps = startup.target_fps;
+            timing.input_us = queued_at - timing.started_us;
+            timing.queue_us = draw_at - queued_at;
+            timing.draw_us = capture_at - draw_at;
+            timing.capture_us = startup_timing_now() - capture_at;
+            timing.obb_bytes_read = result.obb_bytes_read;
+            timing.obb_read_us = startup.obb_read_us;
+            timing.decompress_us = startup.decompress_us;
             LeaveCriticalSection(&startup.execution);
-            const int next = video->present(video->context, result.frames_drawn, target_fps);
+            const int next = video->present(video->context, result.frames_drawn, target_fps, &timing);
             EnterCriticalSection(&startup.execution);
             if (startup.worker_fault) {
                 result.fault = 1;
@@ -3384,6 +3422,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup_stop_workers();
     startup_set_menu_navigation(false);
     gameplay_reset_board();
+    startup_set_gameplay_hooks(false);
     startup_set_menu_row_drawing(false);
 #ifdef PVZ2_GUEST_AUDIO
     startup_sl_shutdown();

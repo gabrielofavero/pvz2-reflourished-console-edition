@@ -142,7 +142,7 @@ class GameSurfaceOverlay {
     }
 
     void draw_corner_focus(const game_menu_view &view, const game_menu_row &row, game_menu_rect clip,
-                           int width, int height) const
+                           double time, int width, int height) const
     {
         const auto &bounds = row.bounds;
         const auto visible = game_menu_clip(bounds, clip);
@@ -155,8 +155,9 @@ class GameSurfaceOverlay {
         const float h = std::min({bounds.h * corner_fraction, bounds.w * 0.5f / aspect, view.surface.h * 0.08f});
         const float w = h * aspect;
         const float outset = h * 0.06f;
+        const float bob = game_menu_focus_bob(bounds.w, bounds.h, time);
         const float left = bounds.x - outset, right = bounds.x + bounds.w + outset;
-        const float top = bounds.y - outset, bottom = bounds.y + bounds.h + outset;
+        const float top = bounds.y - outset + bob, bottom = bounds.y + bounds.h + outset + bob;
 
         clip_rect(clip_, clip, height);
         foreground_mask(cutouts_[0], {view.scrollbar, 0}, height);
@@ -438,24 +439,19 @@ class GameSurfaceOverlay {
         label(almanac_scroll_label_, x + glyph * 1.14f, y + glyph * 0.14f, glyph * 0.72f, width, height);
     }
 
-    void draw_grid_cursor(const game_menu_view &view, game_menu_rect cell, float aim_x, float aim_y,
-                          double time, bool arrow, int width, int height) const
+    void draw_lawn_arrow(const game_gameplay_view &board, int width, int height) const
     {
-        game_menu_row focus{};
-        focus.bounds = cell;
-        constexpr double tau = 6.283185307179586;
-        focus.bounds.y += cell.w * 0.018f * (float)std::sin(time * tau * 0.5);
-        draw_corner_focus(view, focus, view.surface, width, height);
-
-        if (!arrow || !lawn_arrow_.texture) return;
+        if (!lawn_arrow_.texture) return;
+        const auto &cell = board.cell;
         const float w = cell.w * 0.36f;
         const float h = w * lawn_arrow_.height / lawn_arrow_.width;
-        const float bob = cell.w * 0.023f * (float)std::sin(time * tau);
+        constexpr double tau = 6.283185307179586;
+        const float bob = cell.w * 0.023f * (float)std::sin(board.animation_time * tau);
         glBindTexture(texture_2d, lawn_arrow_.texture);
-        quad({aim_x - w * 0.5f, aim_y - h - cell.h * 0.02f + bob, w, h}, width, height);
+        quad({board.aim_x - w * 0.5f, board.aim_y - h - cell.h * 0.02f + bob, w, h}, width, height);
     }
 
-    void draw_gameplay(const game_menu_view &view, int width, int height) const
+    void draw_gameplay(const game_menu_view &view, double time, int width, int height) const
     {
         const auto &board = view.gameplay;
         if (!board.show_cursor) return;
@@ -472,8 +468,10 @@ class GameSurfaceOverlay {
 
         game_menu_row focus{};
         focus.bounds = board.seed_focus;
-        draw_corner_focus(view, focus, view.surface, width, height);
-        draw_grid_cursor(view, board.cell, board.aim_x, board.aim_y, board.animation_time, true, width, height);
+        draw_corner_focus(view, focus, view.surface, time, width, height);
+        focus.bounds = board.cell;
+        draw_corner_focus(view, focus, view.surface, time, width, height);
+        draw_lawn_arrow(board, width, height);
 
         if (board.seed_count) {
             const auto &surface = view.surface;
@@ -650,7 +648,7 @@ public:
     }
 
     void draw(const game_menu_view &view, uint64_t selected, bool cursor, int x, int y,
-              int width, int height) const
+              double time, int width, int height) const
     {
         if (!view.map_events.open) event_art_open_ = false;
         if (!ready_ || (!cursor && !view.target_count && !selected && !view.announcements && !view.map &&
@@ -695,28 +693,18 @@ public:
         if (view.map_events.open) draw_map_events(view, width, height);
         else if (view.map) draw_map_legend(view, width, height);
         if (view.almanac.scroll_details) draw_almanac_legend(view.surface, width, height);
-        if (view.gameplay.board) draw_gameplay(view, width, height);
+        if (view.gameplay.board) draw_gameplay(view, time, width, height);
         if (view.zen.show_cursor) {
-            const auto &zen = view.zen;
-            if (zen.shop) {
-                game_menu_row focus{};
-                focus.bounds = zen.cell;
-                draw_corner_focus(view, focus, view.surface, width, height);
-            } else {
-                draw_grid_cursor(view, zen.cell, zen.aim_x, zen.aim_y, zen.animation_time, !zen.tool, width, height);
-            }
+            game_menu_row focus{};
+            focus.bounds = view.zen.cell;
+            draw_corner_focus(view, focus, view.surface, time, width, height);
         }
         const unsigned row = game_menu_row_index(&view, selected);
         if (row < view.row_count) {
-            if (view.corner_focus) draw_corner_focus(view, view.rows[row], view.viewport, width, height);
+            if (view.corner_focus) draw_corner_focus(view, view.rows[row], view.viewport, time, width, height);
             const auto &action = view.rows[row].action;
             if (!view.map && view.selection_group != GAME_MENU_LIST_SETTINGS && game_menu_contains(view.viewport, action.bounds))
                 prompt(view, action, width, height);
-        }
-        if (view.extra_focus.w > 0) {
-            game_menu_row focus = {};
-            focus.bounds = view.extra_focus;
-            draw_corner_focus(view, focus, view.surface, width, height);
         }
         for (unsigned i = 0; i < view.target_count; ++i) prompt(view, view.targets[i], width, height);
         if (cursor) {

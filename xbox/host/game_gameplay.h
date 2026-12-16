@@ -10,6 +10,7 @@ typedef struct {
     game_menu_rect lawn, seeds[GAME_PLAY_SEEDS], mowers[GAME_PLAY_LANES];
     uint64_t seed_ids[GAME_PLAY_SEEDS];
     unsigned columns, rows, seed_count, seed_ready, mower_lanes, power_index, power_mask;
+    unsigned seed_native_focus;
     bool conveyor, mower_enabled, tool_active, power_active;
 
     bool show_cursor;

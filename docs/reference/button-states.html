@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Purple button states</title>
+  <style>
+    body { margin: 0; color: #241b30; background: #f7f5fa; font: 1rem/1.5 system-ui, sans-serif; }
+    main { max-width: 38rem; margin-inline: auto; padding: 2rem 1rem; }
+    h1 { margin: 0 0 1.5rem; font-size: 1.5rem; }
+    figure { margin: 0 0 1rem; padding: 1rem; border: 1px solid #e3dcea; border-radius: .75rem; background: #fff; }
+    figcaption { font-weight: 600; }
+    svg { display: block; max-width: 100%; height: auto; margin-inline: auto; }
+
+    .hover-glow {
+      opacity: .05;
+      animation: hover-pulse 0.5s ease-in-out infinite alternate;
+    }
+
+    @keyframes hover-pulse {
+      from { opacity: .10; }
+      to { opacity: .12; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .hover-glow { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Purple button states</h1>
+
+    <figure>
+      <figcaption>Normal</figcaption>
+      <svg xmlns="http://www.w3.org/2000/svg" width="277" height="111" viewBox="0 0 277 111" role="img" aria-label="PLAY">
+        <defs>
+          <linearGradient id="normal-face" x2="0%" y2="100%">
+            <stop stop-color="#6827db"/>
+            <stop offset=".5" stop-color="#8744eb"/>
+            <stop offset="1" stop-color="#a765f5"/>
+          </linearGradient>
+          <linearGradient id="normal-rim" x2="0%" y2="100%">
+            <stop stop-color="#fff"/>
+            <stop offset=".55" stop-color="#faf8fb"/>
+            <stop offset=".9" stop-color="#e3dfe5"/>
+            <stop offset="1" stop-color="#fff"/>
+          </linearGradient>
+          <linearGradient id="normal-glint" x1="215" y1="82" x2="252" y2="54" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#fff" stop-opacity="0"/>
+            <stop offset=".55" stop-color="#fff" stop-opacity="0.68"/>
+            <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+          </linearGradient>
+          <filter id="normal-soft"><feGaussianBlur stdDeviation="1.7"/></filter>
+          <filter id="normal-letters"><feDropShadow dx="1" dy="1.6" stdDeviation="1.15" flood-color="#190d27" flood-opacity=".9"/></filter>
+          <clipPath id="normal-clip"><rect x="15" y="13.5" width="243" height="74" rx="8"/></clipPath>
+        </defs>
+        <rect x="10" y="6" width="255" height="88" rx="13" fill="url(#normal-rim)" stroke="#9b909e" stroke-width=".7"/>
+        <rect x="13" y="11.5" width="247" height="78" rx="10" fill="#b9aebf"/>
+        <rect x="15" y="13.5" width="243" height="74" rx="8" fill="url(#normal-face)"/>
+        <g clip-path="url(#normal-clip)">
+          <rect x="15" y="13.5" width="243" height="74" rx="8" fill="none" stroke="#21102e" stroke-width="5" opacity=".9" filter="url(#normal-soft)"/>
+          <path d="M215 81 251 80Q252 80 252 78V53" fill="none" stroke="url(#normal-glint)" stroke-width="1.7" stroke-linecap="round"/>
+        </g>
+        <g fill="#fff" filter="url(#normal-letters)">
+          <path fill-rule="evenodd" d="M101 39Q106 38 110 38 117 39 117 47 117 55 108 56L108 65 102 67Q103 51 101 39ZM107 43 108 51Q112 51 112 47 112 43 107 43Z M119 39 125 38 125 61 133 61 132 66 119 66Z M139 40 146 38 154 66 148 67 146 60 140 60 138 67 133 65ZM143 47 141 56 145 56Z M154 40 160 38 164 49 168 38 174 40 167 55 168 66 162 67 161 55Z"/>
+        </g>
+      </svg>
+    </figure>
+
+    <figure>
+      <figcaption>Hovered</figcaption>
+      <svg xmlns="http://www.w3.org/2000/svg" width="567" height="294" viewBox="0 0 567 294" role="img" aria-label="YES">
+        <defs>
+          <linearGradient id="hovered-face" x2="0%" y2="100%">
+            <stop stop-color="#7b48dd"/>
+            <stop offset=".5" stop-color="#59388f"/>
+            <stop offset="1" stop-color="#3c2b5a"/>
+          </linearGradient>
+          <linearGradient id="hovered-rim" x2="0%" y2="100%">
+            <stop stop-color="#fff"/>
+            <stop offset=".55" stop-color="#faf8fb"/>
+            <stop offset=".9" stop-color="#e3dfe5"/>
+            <stop offset="1" stop-color="#fff"/>
+          </linearGradient>
+          <linearGradient id="hovered-glint" x1="67" y1="60" x2="100" y2="93" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#fff" stop-opacity="0.54"/>
+            <stop offset=".55" stop-color="#fff" stop-opacity="0.2"/>
+            <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+          </linearGradient>
+          <filter id="hovered-soft"><feGaussianBlur stdDeviation="3.4"/></filter>
+          <filter id="hovered-letters"><feDropShadow dx="2" dy="3" stdDeviation="2.2" flood-color="#190d27" flood-opacity=".9"/></filter>
+          <clipPath id="hovered-clip"><rect x="53" y="45" width="460" height="194" rx="20"/></clipPath>
+        </defs>
+        <rect x="39.5" y="31.5" width="487" height="221" rx="34" fill="url(#hovered-rim)" stroke="#9b909e" stroke-width=".7"/>
+        <rect x="50" y="42" width="466" height="200" rx="23" fill="#b9aebf"/>
+        <rect x="53" y="45" width="460" height="194" rx="20" fill="url(#hovered-face)"/>
+        <g clip-path="url(#hovered-clip)">
+          <rect x="53" y="45" width="460" height="194" rx="20" fill="none" stroke="#21102e" stroke-width="10" opacity=".9" filter="url(#hovered-soft)"/>
+          <path d="M70 106V71Q70 62 78 62H131" fill="none" stroke="url(#hovered-glint)" stroke-width="5" stroke-linecap="round"/>
+        </g>
+        <rect class="hover-glow" x="53" y="45" width="460" height="194" rx="20" fill="#fff"/>
+        <g fill="#fff4b5" filter="url(#hovered-letters)">
+          <path d="M206 110 226 105 236 136 246 105 265 110 247 153 247 189 226 189 228 154Z"/>
+          <path d="M270 105 313 104 311 121 289 120 288 137 309 137 309 152 288 150 287 173 314 173 311 189 269 188Z"/>
+          <path d="M357 104 357 119Q337 119 337 128 337 134 348 147 358 159 358 171 357 191 322 193L321 176Q341 177 341 168 341 163 331 151 320 138 320 126 320 105 357 104Z"/>
+        </g>
+      </svg>
+    </figure>
+
+    <figure>
+      <figcaption>Pressed</figcaption>
+      <svg xmlns="http://www.w3.org/2000/svg" width="567" height="294" viewBox="0 0 567 294" role="img" aria-label="YES">
+        <defs>
+          <linearGradient id="pressed-face" x2="0%" y2="100%">
+            <stop stop-color="#7b48dd"/>
+            <stop offset=".5" stop-color="#59388f"/>
+            <stop offset="1" stop-color="#3c2b5a"/>
+          </linearGradient>
+          <linearGradient id="pressed-rim" x2="0%" y2="100%">
+            <stop stop-color="#fff"/>
+            <stop offset=".55" stop-color="#faf8fb"/>
+            <stop offset=".9" stop-color="#e3dfe5"/>
+            <stop offset="1" stop-color="#fff"/>
+          </linearGradient>
+          <linearGradient id="pressed-glint" x1="67" y1="60" x2="100" y2="93" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#fff" stop-opacity="0.54"/>
+            <stop offset=".55" stop-color="#fff" stop-opacity="0.2"/>
+            <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+          </linearGradient>
+          <filter id="pressed-soft"><feGaussianBlur stdDeviation="3.4"/></filter>
+          <filter id="pressed-letters"><feDropShadow dx="2" dy="3" stdDeviation="2.2" flood-color="#190d27" flood-opacity=".9"/></filter>
+          <clipPath id="pressed-clip"><rect x="53" y="45" width="460" height="194" rx="20"/></clipPath>
+        </defs>
+        <rect x="39.5" y="31.5" width="487" height="221" rx="34" fill="url(#pressed-rim)" stroke="#9b909e" stroke-width=".7"/>
+        <rect x="50" y="42" width="466" height="200" rx="23" fill="#b9aebf"/>
+        <rect x="53" y="45" width="460" height="194" rx="20" fill="url(#pressed-face)"/>
+        <g clip-path="url(#pressed-clip)">
+          <rect x="53" y="45" width="460" height="194" rx="20" fill="none" stroke="#21102e" stroke-width="10" opacity=".9" filter="url(#pressed-soft)"/>
+          <path d="M70 106V71Q70 62 78 62H131" fill="none" stroke="url(#pressed-glint)" stroke-width="5" stroke-linecap="round"/>
+        </g>
+        <g fill="#fff" filter="url(#pressed-letters)">
+          <path d="M206 110 226 105 236 136 246 105 265 110 247 153 247 189 226 189 228 154Z"/>
+          <path d="M270 105 313 104 311 121 289 120 288 137 309 137 309 152 288 150 287 173 314 173 311 189 269 188Z"/>
+          <path d="M357 104 357 119Q337 119 337 128 337 134 348 147 358 159 358 171 357 191 322 193L321 176Q341 177 341 168 341 163 331 151 320 138 320 126 320 105 357 104Z"/>
+        </g>
+      </svg>
+    </figure>
+  </main>
+</body>
+</html>

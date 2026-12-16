@@ -35,11 +35,6 @@ static void zen_capture_cursor(game_menu_view *view, const game_grid_cursor &cur
     if (!row.id) return;
     zen.show_cursor = true;
     zen.cell = row.bounds;
-    const float dx = current ? cursor.aim_x - cursor.column - 0.5f : 0;
-    const float dy = current ? cursor.aim_y - cursor.row - 0.5f : 0;
-    zen.aim_x = row.bounds.x + row.bounds.w * (0.5f + dx / 0.70f);
-    zen.aim_y = row.bounds.y + row.bounds.h * dy;
-    zen.animation_time = startup.input.menu_pad.time;
     menu_register_control(view, row.action, view->surface);
 }
 

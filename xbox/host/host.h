@@ -5,6 +5,7 @@
 
 #include <windows.h>
 #include <stdint.h>
+#include "game_frame_timing.h"
 #include "game_input.h"
 
 #ifdef __cplusplus
@@ -216,7 +217,8 @@ void xbox_aot_probe(xbox_metrics* m);
 void xbox_exec_probe(xbox_metrics* m);
 /* The real guest: its translated image, its memory image, and calls through host stubs. */
 void xbox_guest_image_probe(xbox_metrics* m, HMODULE gles, void* context,
-                              int (*present)(void*, unsigned, unsigned), void (*progress)(void*, const char*, unsigned long long),
+                              int (*present)(void*, unsigned, unsigned, const game_frame_timing*),
+                              void (*progress)(void*, const char*, unsigned long long),
                               game_input_poll input, int (*web_link)(void*, const char*, int) = nullptr,
                               game_menu_present menu_present = nullptr);
 

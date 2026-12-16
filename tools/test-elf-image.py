@@ -45,6 +45,19 @@ class JumpTableTests(unittest.TestCase):
         tables = relative_jump_tables(self.switch_image(True, (0, 2, 0xFFFF)), 0, [(0, 0x900)])
         self.assertEqual(tables, {})
 
+    def test_relative_word_table_with_64_bit_selector(self):
+        image = bytearray(0x1000)
+        struct.pack_into("<7I", image, 0x40,
+                         0xF100091F,  # cmp x8, #2
+                         0x54000268,  # b.hi default (0x90)
+                         0x90000009,  # adrp x9, table page
+                         0x91280129,  # add x9, x9, #0xa00
+                         0xB8A87928,  # ldrsw x8, [x9, x8, lsl #2]
+                         0x8B090108,  # add x8, x8, x9
+                         0xD61F0100)  # br x8
+        struct.pack_into("<3i", image, 0xA00, 0x60 - 0xA00, 0x68 - 0xA00, 0x90 - 0xA00)
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {0x58: [0x60, 0x68, 0x90]})
+
 
 if __name__ == "__main__":
     unittest.main()

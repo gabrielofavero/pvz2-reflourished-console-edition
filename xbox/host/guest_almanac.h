@@ -36,7 +36,7 @@ static void almanac_capture_controls(void *cpu, game_menu_view *view, unsigned t
     if (menu_has_type(cpu, close, MENU_BUTTON_TYPE) &&
         menu_read_pointer(cpu, close + MENU_WIDGET_PARENT) == root)
         menu_capture_button(cpu, view, close, GAME_MENU_B, root, ALMANAC_BUTTON_LISTENER,
-                            ALMANAC_BUTTON_RELEASE, (uint32_t)-1, view->surface, source, dest);
+                            ALMANAC_BUTTON_RELEASE, view->surface, source, dest);
 
     uint64_t tabs[3];
     for (unsigned i = 0; i < 3; ++i) tabs[i] = menu_find_child(cpu, root, MENU_BUTTON_TYPE, i);
@@ -49,7 +49,7 @@ static void almanac_capture_controls(void *cpu, game_menu_view *view, unsigned t
     for (unsigned side = 0; side < 2; ++side) {
         const unsigned next = (active + (side ? 1 : 2)) % 3;
         auto target = menu_native_button(cpu, view, tabs[next], side ? GAME_MENU_RB : GAME_MENU_LB,
-                                         root + ALMANAC_BUTTON_LISTENER, ALMANAC_BUTTON_RELEASE, next,
+                                         root + ALMANAC_BUTTON_LISTENER, ALMANAC_BUTTON_RELEASE,
                                          source, dest);
         if (strip.w > 0) {
             target.anchor_bounds = strip;

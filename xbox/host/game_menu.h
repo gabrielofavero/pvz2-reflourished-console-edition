@@ -2,6 +2,7 @@
 #ifndef PVZ2_GAME_MENU_H
 #define PVZ2_GAME_MENU_H
 
+#include <math.h>
 #include <stdint.h>
 
 enum {
@@ -17,6 +18,13 @@ enum { GAME_MENU_ALMANAC_NONE, GAME_MENU_ALMANAC_PLANTS, GAME_MENU_ALMANAC_ZOMBI
 enum { GAME_MENU_OVERLAP, GAME_MENU_CENTER, GAME_MENU_TAB_LEFT, GAME_MENU_TAB_RIGHT };
 
 typedef struct { float x, y, w, h; } game_menu_rect;
+
+static inline float game_menu_focus_bob(float width, float height, double time)
+{
+    constexpr double pi = 3.141592653589793;
+    return fminf(width, height) * 0.018f * (float)sin(time * pi);
+}
+
 #include "game_gameplay.h"
 #include "game_map_events.h"
 
@@ -39,8 +47,6 @@ struct game_zen_view {
     unsigned columns, rows;
     bool shop, tool, show_cursor;
     game_menu_rect cell;
-    float aim_x, aim_y;
-    double animation_time;
 };
 
 struct game_almanac_view {
@@ -82,7 +88,7 @@ typedef struct {
     game_menu_row rows[GAME_MENU_ROWS];
     unsigned target_count, row_count;
     game_menu_rect viewport, scrollbar;
-    game_menu_rect extra_focus;
+    bool chooser_slot_offer;
     float scroll, scroll_min, scroll_max;
     int modal, settings, settings_subpage, free_scroll, scroll_with_dpad;
     /* Draw the shared selection corners around the active row, clipped to viewport. */

@@ -536,7 +536,8 @@ def relative_jump_tables(image, image_base, code_ranges):
                 if bound_index < 0:
                     continue
                 bound = instructions[bound_index]
-                if (bound & 0xffc003ff) != (0x7100001f | source_register << 5):
+                # The selector can be a 64-bit size_t, guarded by CMP Xn rather than CMP Wn.
+                if (bound & 0x7fc003ff) != (0x7100001f | source_register << 5):
                     continue
             else:
                 # An out-of-line switch can be entered by a distant B.LS.

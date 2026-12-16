@@ -22,6 +22,20 @@ using winrt::Windows::UI::Core::SystemNavigationManager;
 using winrt::Windows::UI::Input::PointerPoint;
 using winrt::Windows::UI::Input::PointerUpdateKind;
 
+struct GameFrameSample {
+    game_frame_timing guest;
+    unsigned long long frame_us, interframe_us, overlay_us, swap_us, report_us, window_us;
+    unsigned frame;
+    const char *screen;
+};
+
+struct GameFrameStats {
+    unsigned long long started_us;
+    unsigned frames, late;
+    game_frame_timing assets_at_start;
+    GameFrameSample worst;
+};
+
 struct GameSurface {
     angle_surface egl = {};
     xbox_metrics *metrics;
@@ -29,6 +43,9 @@ struct GameSurface {
     void *window_context;
     ABI::Windows::UI::Core::ICoreWindow *window;
     unsigned target_fps = 60;
+    unsigned long long last_frame_end = 0;
+    game_frame_timing last_guest_timing{};
+    GameFrameStats performance{};
     CoreWindow core_window{nullptr};
     CoreCursor system_cursor{nullptr};
     GameSurfaceOverlay overlay;

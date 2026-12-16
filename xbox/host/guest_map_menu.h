@@ -298,6 +298,10 @@ static int menu_capture_world_preview(void *cpu, game_menu_view *view, uint64_t 
     view->modal = 1;
     const uint64_t close = menu_hot_widget(cpu, prefab, "CloseButton");
     game_menu_target back = menu_control(cpu, view, close, GAME_MENU_B, source, dest);
+    if (back.enabled) {
+        menu_register_control(view, back, view->surface);
+        if (view->target_count) return 1;
+    }
     back.widget = preview;
     back.listener = app;
     back.action_pc = map_call_entry(MAP_CLOSE_PREVIEW);

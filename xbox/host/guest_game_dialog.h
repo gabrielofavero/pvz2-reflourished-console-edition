@@ -174,6 +174,31 @@ static bool menu_capture_game_confirmation(void *cpu, game_menu_view *view, uint
     return true;
 }
 
+static bool menu_capture_price_confirmation(void *cpu, game_menu_view *view, uint64_t modal,
+                                            const int32_t *source, const int32_t *dest)
+{
+    if (!menu_has_type(cpu, modal, MENU_CONFIRM_TYPE) || menu_flag(cpu, modal, DIALOG_LAYOUT_DIRTY))
+        return false;
+    const uint64_t buttons = menu_read_pointer(cpu, modal + 0xe8);
+    if (!menu_has_type(cpu, buttons, MENU_BUTTON_LIST_TYPE) ||
+        menu_read_pointer(cpu, buttons + MENU_WIDGET_PARENT) != modal) return false;
+
+    // A price confirmation has one button in its list and a separate X above the panel.
+    const uint64_t close = menu_find_child(cpu, modal, MENU_BUTTON_TYPE, -1);
+    if (!close || menu_read_int(cpu, close + MENU_BUTTON_ID) != -1) return false;
+    unsigned count = 0;
+    uint64_t price = 0;
+    menu_count_dialog_buttons(cpu, buttons, view->manager, 12, &count, &price);
+    if (count != 1) return false;
+
+    auto accept = menu_control(cpu, view, price, GAME_MENU_A, source, dest);
+    auto cancel = menu_control(cpu, view, close, GAME_MENU_B, source, dest);
+    accept.compact_prompt = cancel.compact_prompt = 1;
+    menu_register_control(view, accept, view->surface);
+    menu_register_control(view, cancel, view->surface);
+    return true;
+}
+
 static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app,
                                    const int32_t *source, const int32_t *dest)
 {
@@ -229,6 +254,10 @@ static void menu_capture_game_dialog(void *cpu, game_menu_view *view, uint64_t a
             return;
         }
         if (menu_capture_game_confirmation(cpu, view, modal, source, dest)) return;
+        if (menu_capture_price_confirmation(cpu, view, modal, source, dest)) {
+            view->screen = "purchase-confirmation";
+            return;
+        }
         auto button = menu_game_dialog_button(cpu, view, modal, source, dest);
         if (menu_has_type(cpu, modal, DIALOG_AWARD_TYPE)) {
             view->screen = "level-award";

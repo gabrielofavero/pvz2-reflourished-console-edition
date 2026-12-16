@@ -14,11 +14,19 @@ enum {
     PLAY_PACKET_SEED = 0x24b2940, PLAY_PACKET_TOOL = 0x23af1f0, PLAY_PACKET_BOOST = 0x24bbfd0,
     PLAY_PACKET_FLAGS = 0x1c0, PLAY_PACKET_LOCKED = 0x1d1, PLAY_PACKET_EVENT = 0x90,
     PLAY_PACKET_AVAILABLE = 0x170, PLAY_UI_SHOWN = 0x90,
+    PLAY_PACKET_DRAW_STATE = 0xe0, PLAY_PACKET_FOCUSED = 0x80, PLAY_PACKET_NATIVE_FOCUS = 4,
+    PLAY_PACKET_DRAW = 0x1227300, PLAY_PACKET_DRAW_THUNK = 0x12275b4,
+    PLAY_PACKET_LAYOUT_CACHE = 0x256dd20, PLAY_PACKET_FIND_LAYOUT = 0x137e3c4,
+    PLAY_PACKET_LAYOUT_KEY = 0x1a8, PLAY_PACKET_LAYOUT_FOCUS_Y = 0xf4,
     PLAY_CURSOR_EVENT = 0x760a98, PLAY_CURSOR_CANCEL = 0x760f6c, PLAY_BOARD_CLEANUP = 0xab6bb0,
     PLAY_CURSOR_PLANT = 0x2491a60, PLAY_CURSOR_POSITION = 0x08, PLAY_CURSOR_PICKUP = 0x10,
     PLAY_CURSOR_FINISHED = 0x20, PLAY_CURSOR_TOKEN = 0x30, PLAY_CURSOR_PLANT_IMAGE = 0x40,
     PLAY_CURSOR_PLACEMENT_ALLOWED = 0x10c6600,
     PLAY_PLANT_IMAGE_PARENT = 0x68, PLAY_PLANT_ROW_OFFSET = 0xd4,
+    PLAY_BOARD_DRAW_AIM_CROSS = 0xaba7f4,
+    PLAY_PLANT_EFFECTS = 0x9bb5d8, PLAY_SOUND_EVENT = 0xa38d18, PLAY_SOUND_MANAGER = 0x256a180,
+    PLAY_WWISE_POST_SOUND = 0x167855c, PLAY_PLANT_SOUND_RETURN = 0x9bb6a0,
+    PLAY_PLANT_SOUND_NAME = 0x1bc14fa,
     PLAY_GRID_LEFT = 200, PLAY_GRID_TOP = 160, PLAY_GRID_CELL_W = 64, PLAY_GRID_CELL_H = 76,
 };
 
@@ -95,6 +103,80 @@ static bool gameplay_packet_ready(void *cpu, uint64_t packet)
     const unsigned long long args[] = {packet};
     unsigned long long result = 0;
     return startup_has_code(entry) && !startup_guest_callback_result(cpu, entry, args, 1, &result) && (result & 1);
+}
+
+static bool gameplay_packet_has_focus(void *cpu, uint64_t packet)
+{
+    // The native packet renderer draws its own corners for either selection state.
+    return (menu_read_int(cpu, packet + PLAY_PACKET_FLAGS) & PLAY_PACKET_FOCUSED) ||
+           menu_read_int(cpu, packet + PLAY_PACKET_DRAW_STATE) == PLAY_PACKET_NATIVE_FOCUS;
+}
+
+static void gameplay_draw_packet(void *cpu, unsigned long long pc)
+{
+    const uint64_t base = kGuestModules[2].base;
+    const bool thunk = pc == base + PLAY_PACKET_DRAW_THUNK;
+    const auto draw = (void (*)(void *, unsigned long long))startup.gameplay_native_packet_draw[thunk];
+    if (startup_current_thread(cpu) == &startup.main_thread) {
+        // The secondary draw entry adjusts its object pointer before calling the renderer.
+        const uint64_t packet = cpu_x(cpu)[0] - (thunk ? 0x10 : 0);
+        if (gameplay_packet_has_focus(cpu, packet)) {
+            const float width = (float)menu_read_int(cpu, packet + MENU_WIDGET_BOUNDS + 8);
+            const float height = (float)menu_read_int(cpu, packet + MENU_WIDGET_BOUNDS + 12);
+            const int bob = (int)lroundf(game_menu_focus_bob(width, height, startup.input.menu_pad.time));
+            const uint64_t cache = menu_read_pointer(cpu, base + PLAY_PACKET_LAYOUT_CACHE);
+            const unsigned long long args[] = {cache, packet + PLAY_PACKET_LAYOUT_KEY};
+            unsigned long long layout = 0;
+            if (bob && cache &&
+                !startup_guest_callback_result(cpu, base + PLAY_PACKET_FIND_LAYOUT, args, 2, &layout)) {
+                const uint64_t sprites = menu_read_pointer(cpu, layout);
+                if (sprites) {
+                    // Offset the focus sprite for this draw. The packet and its hit area stay still.
+                    auto *y = (int32_t *)startup_host_ptr(cpu, sprites + PLAY_PACKET_LAYOUT_FOCUS_Y);
+                    const int32_t original = *y;
+                    *y += bob;
+                    draw(cpu, pc);
+                    *y = original;
+                    return;
+                }
+            }
+        }
+    }
+    draw(cpu, pc);
+}
+
+static void gameplay_skip_aim_cross(void *cpu, unsigned long long)
+{
+    cpu_u64(cpu, SNX_CPU_PC, cpu_x(cpu)[30]);
+}
+
+static void gameplay_planting_effects(void *cpu, unsigned long long pc)
+{
+    const uint64_t base = kGuestModules[2].base;
+    const uint64_t manager = menu_read_pointer(cpu, base + PLAY_SOUND_MANAGER);
+    startup.gameplay_sounded_plant = 0;
+    if (manager) {
+        // The plant emitter can still be initializing. Post the cue on the global emitter.
+        const unsigned long long args[] = {manager, base + PLAY_PLANT_SOUND_NAME, 0};
+        unsigned long long playing = 0;
+        if (!startup_guest_callback_result(cpu, base + PLAY_SOUND_EVENT, args, 3, &playing) && playing)
+            startup.gameplay_sounded_plant = cpu_x(cpu)[3];
+    }
+    ((void (*)(void *, unsigned long long))startup.gameplay_native_plant_effects)(cpu, pc);
+}
+
+static void gameplay_placement_post_sound(void *cpu, unsigned long long pc)
+{
+    auto *x = cpu_x(cpu);
+    // The placement routine also posts a positional copy during the native visual effects.
+    if (x[2] && x[2] == startup.gameplay_sounded_plant &&
+        x[30] == kGuestModules[2].base + PLAY_PLANT_SOUND_RETURN) {
+        startup.gameplay_sounded_plant = 0;
+        x[0] = 0;
+        cpu_u64(cpu, SNX_CPU_PC, x[30]);
+        return;
+    }
+    ((void (*)(void *, unsigned long long))startup.gameplay_native_post_sound)(cpu, pc);
 }
 
 static void gameplay_update_plant_shadow(void *cpu, uint64_t board);
@@ -180,6 +262,7 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
         play->seed_ids[i] = gameplay_native.seeds[i] = slot.packet;
         gameplay_native.bounds[i] = slot.bounds;
         if (slot.ready) play->seed_ready |= 1u << i;
+        if (gameplay_packet_has_focus(cpu, slot.packet)) play->seed_native_focus |= 1u << i;
     }
     gameplay_native.seed_count = play->seed_count;
     gameplay_native.seed_ready = play->seed_ready;

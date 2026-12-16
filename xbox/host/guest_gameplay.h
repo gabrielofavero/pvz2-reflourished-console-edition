@@ -93,7 +93,6 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
             action.button == GAME_MENU_LT || action.button == GAME_MENU_RT) continue;
         gameplay_cancel_touch(pad.time);
         if (!gameplay_cancel_preview(cpu, state)) return 0;
-        if (action.action_pc) return gameplay_run_hud_action(cpu, action);
         startup.menu_tap_owner = view.input_owner;
         startup.menu_tap_widget = action.widget;
         startup.menu_tap_button = action.button;

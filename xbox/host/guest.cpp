@@ -678,7 +678,8 @@ bool xbox_game_packaged()
 }
 
 void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
-                              int (*present)(void *, unsigned, unsigned), void (*progress)(void *, const char *, unsigned long long),
+                              int (*present)(void *, unsigned, unsigned, const game_frame_timing *),
+                              void (*progress)(void *, const char *, unsigned long long),
                               game_input_poll input, int (*web_link)(void *, const char *, int),
                               game_menu_present menu_present)
 {
@@ -859,7 +860,7 @@ void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
             wcsrchr(packaged_storage_root, L'\\') : nullptr;
         if (separator) *separator = L'\0';
         const guest_startup_video video = {gles, context, present, progress, xbox_memory_numbers,
-                                           input, web_link, menu_present};
+                                           input, web_link, menu_present, xbox_now_us};
         const auto result = startup_run(disp, lo, cpu, scratch, run_function,
                                         xbox_local_folder(), separator ? packaged_storage_root : nullptr,
                                         gles ? STARTUP_DRAW_GAME : STARTUP_BOOT_GAME,
@@ -893,6 +894,9 @@ void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
         m->boot_brk_pc = g_guest_state.brk_pc;
         m->boot_stop_pc = g_guest_state.miss_pc ? g_guest_state.miss_pc :
                           g_guest_state.undef_pc ? g_guest_state.undef_pc : g_guest_state.brk_pc;
+        if (m->boot_miss_pc)
+            xbox_log("guest dispatch miss: pc=0x%llx frames_drawn=%u screen=%s", m->boot_miss_pc,
+                     result.frames_drawn, m->boot_screen ? m->boot_screen : "unknown");
         const char *name = startup_service_name(result.unhandled_svc);
         m->boot_service = name;
         xbox_log("guest threads: started=%u exited=%u worker stop entry=0x%llx",

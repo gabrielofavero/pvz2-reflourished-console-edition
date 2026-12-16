@@ -439,6 +439,13 @@ hooks, the constructor count, and the number of guest workers started and exited
 `service` names the first unsupported host call. If translation stops first, use
 `stop_pc` with the coverage loop.
 
+Run `.\scripts\read-report.ps1` before relaunching to retrieve the Xbox log and report
+from `LocalState`. `game performance` lines summarize five seconds of frames and
+include the slowest frame's timing by stage. A frame counts as late above 1.4 times
+the target interval. `swap_ms` includes the refresh wait. `interframe_ms` includes
+the gap before the next guest frame starts, including guest lock reacquisition.
+OBB read and decompression times include guest workers and can overlap frame stages.
+
 `game_launch` records which lifecycle call was attempted, whether native game
 initialization and the will-finish callback completed, and any service arguments
 recorded at the stop.

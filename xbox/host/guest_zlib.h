@@ -265,6 +265,7 @@ static int startup_zlib_svc(void *cpu, const char *name, unsigned long long *x)
         native->next_out = guest->next_out ? (Bytef *)startup_host_ptr(cpu, guest->next_out) : NULL;
         native->avail_in = guest->avail_in;
         native->avail_out = guest->avail_out;
+        const unsigned long long started = compress ? 0 : startup_timing_now();
 #ifdef PVZ2_GUEST_ZSTD
         /* Live Reflourished OBBs can put a Zstandard frame in a resource entry
          * the engine opens through the zlib stream interface. */
@@ -278,6 +279,7 @@ static int startup_zlib_svc(void *cpu, const char *name, unsigned long long *x)
         else
 #endif
             status = compress ? deflate(native, (int)x[1]) : inflate(native, (int)x[1]);
+        if (started) startup.decompress_us += startup_timing_now() - started;
         guest->total_in += guest->avail_in - native->avail_in;
         guest->total_out += guest->avail_out - native->avail_out;
         guest->next_in = native->next_in ? startup_guest_ptr(cpu, native->next_in) : 0;

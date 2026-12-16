@@ -15,8 +15,7 @@ enum {
     CHOOSER_BUTTON_FAVORITE = 0x278, CHOOSER_BUTTON_FAVORITES_FILTER = 0x280,
     CHOOSER_BUTTON_BUY_PLANT = 0x288, CHOOSER_BUTTON_RENT_PLANT = 0x290, CHOOSER_BUTTON_BOOST = 0x2a0,
     CHOOSER_GET_ORIGIN = 0xce6d84, CHOOSER_BANK_POSITION = 0x975598, CHOOSER_SHOW_PLANT = 0x97c844,
-    CHOOSER_CHOOSE_PLANT = 0x977468, CHOOSER_TOUCH_DOWN = 0x978570, CHOOSER_TOUCH_UP = 0x9796f0,
-    CHOOSER_TOGGLE_FAVORITE = 0x97b238, CHOOSER_FILTER_FAVORITES = 0x97b5c0,
+    CHOOSER_CHOOSE_PLANT = 0x977468,
     CHOOSER_SHOW_BONUS_SLOT = 0x97e80c, CHOOSER_REFRESH_AFTER_REMOVE = 0x97ee8c,
 };
 
@@ -54,7 +53,7 @@ static game_menu_target chooser_tap(const game_menu_view *view, unsigned button,
     return action;
 }
 
-static game_menu_target chooser_button(void *cpu, const game_menu_view *view, uint64_t chooser, uint64_t widget,
+static game_menu_target chooser_button(void *cpu, const game_menu_view *view, uint64_t widget,
                                        unsigned button, game_menu_rect origin, const int32_t *source,
                                        const int32_t *dest)
 {
@@ -65,13 +64,7 @@ static game_menu_target chooser_button(void *cpu, const game_menu_view *view, ui
         origin.x + menu_read_int(cpu, rect), origin.y + menu_read_int(cpu, rect + 4),
         (float)menu_read_int(cpu, rect + 8), (float)menu_read_int(cpu, rect + 12),
     };
-    auto action = chooser_tap(view, button, widget, native_bounds, source, dest);
-    const auto x = (uint32_t)(int32_t)(native_bounds.x + native_bounds.w * 0.5f);
-    const auto y = (uint32_t)(int32_t)(native_bounds.y + native_bounds.h * 0.5f);
-    action.listener = chooser;
-    action.action_pc = map_call_entry(CHOOSER_TOUCH_DOWN);
-    action.action_argument = (uint64_t)y << 32 | x;
-    return action;
+    return chooser_tap(view, button, widget, native_bounds, source, dest);
 }
 
 static void chooser_capture_buttons(void *cpu, game_menu_view *view, uint64_t chooser,
@@ -84,6 +77,7 @@ static void chooser_capture_buttons(void *cpu, game_menu_view *view, uint64_t ch
         {CHOOSER_BUTTON_FAVORITE, GAME_MENU_Y}, {CHOOSER_BUTTON_FAVORITES_FILTER, GAME_MENU_Y},
         {CHOOSER_BUTTON_BOOST, GAME_MENU_RS},
         {slot_offer ? CHOOSER_BUTTON_BUY : CHOOSER_BUTTON_BUY_PLANT, GAME_MENU_LS},
+        {slot_offer ? CHOOSER_BUTTON_BUY_PLANT : CHOOSER_BUTTON_BUY, GAME_MENU_LS},
         {slot_offer ? CHOOSER_BUTTON_RENT_SLOT : CHOOSER_BUTTON_RENT_PLANT, GAME_MENU_RS},
     };
     unsigned registered = 0;
@@ -91,13 +85,11 @@ static void chooser_capture_buttons(void *cpu, game_menu_view *view, uint64_t ch
         const unsigned bit = 1u << control.button;
         if (registered & bit) continue;
         const uint64_t widget = menu_read_pointer(cpu, chooser + control.offset);
-        auto action = chooser_button(cpu, view, chooser, widget, control.button, origin, source, dest);
+        const auto action = chooser_button(cpu, view, widget, control.button, origin, source, dest);
         if (action.enabled) {
-            if (control.button == GAME_MENU_Y)
-                action.action_pc = map_call_entry(control.offset == CHOOSER_BUTTON_FAVORITE ?
-                    CHOOSER_TOGGLE_FAVORITE : CHOOSER_FILTER_FAVORITES);
+            const unsigned previous_count = view->target_count;
             menu_register_control(view, action, view->surface);
-            registered |= bit;
+            if (view->target_count != previous_count) registered |= bit;
         }
     }
     static const struct { const char *name; unsigned button; } hud[] = {
@@ -163,11 +155,10 @@ static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int
             row.action.hide_prompt = 1;
             row.bounds = row.action.bounds;
             row.action.hit_bounds = game_menu_clip(row.bounds, view->viewport);
-            view->corner_focus = 1;
+            view->corner_focus = !gameplay_packet_has_focus(cpu, packet);
         }
     }
 
-    bool slot_offer = false;
     bool found_last = false;
     uint64_t bank;
     const unsigned slots = map_vector_size(cpu, chooser + CHOOSER_BANK, CHOOSER_CARD_SIZE, 32, &bank);
@@ -200,13 +191,12 @@ static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int
         action.action_argument = slot;
         menu_register_control(view, action, view->surface);
         if (state == CHOOSER_SLOT_LOCK && (flags & CHOOSER_PACKET_HIGHLIGHT)) {
-            slot_offer = true;
-            view->extra_focus = action.bounds;
+            view->chooser_slot_offer = true;
             view->corner_focus = 0;
         }
     }
-    if (slot_offer && view->row_count) view->rows[0].action.enabled = 0;
-    chooser_capture_buttons(cpu, view, chooser, origin, slot_offer, source, dest);
+    if (view->chooser_slot_offer && view->row_count) view->rows[0].action.enabled = 0;
+    chooser_capture_buttons(cpu, view, chooser, origin, view->chooser_slot_offer, source, dest);
     return true;
 }
 
@@ -219,16 +209,6 @@ static int chooser_preview_card(void *cpu, uint64_t chooser, uint64_t card)
 
 static int chooser_run_action(void *cpu, const game_menu_target &action, uint64_t selected)
 {
-    if (action.button == GAME_MENU_Y) {
-        const unsigned long long args[] = {action.listener};
-        return !startup_guest_callback_parallel(cpu, action.action_pc, args, 1);
-    }
-    if (action.action_pc == map_call_entry(CHOOSER_TOUCH_DOWN)) {
-        const uint64_t release = map_call_entry(CHOOSER_TOUCH_UP);
-        const unsigned long long args[] = {action.listener, (uint32_t)action.action_argument, action.action_argument >> 32};
-        return release && !startup_guest_callback_parallel(cpu, action.action_pc, args, 3) &&
-                          !startup_guest_callback_parallel(cpu, release, args, 3);
-    }
     if (action.button == GAME_MENU_B) {
         if (menu_read_int(cpu, action.action_argument + CHOOSER_CARD_STATE) == CHOOSER_SLOT_ARRIVING) {
             startup.chooser_pending_remove = action.widget;
@@ -279,7 +259,7 @@ static int menu_update_seed_chooser(void *cpu, const game_menu_view *view, game_
     const bool initial = selection->widget != chooser;
     selection->widget = chooser;
     selection->selected = menu_read_pointer(cpu, next + CHOOSER_CARD_PACKET);
-    if (!initial && next == row.widget && !(view->extra_focus.w > 0 && (intent.adjust || intent.step))) return 1;
+    if (!initial && next == row.widget && !(view->chooser_slot_offer && (intent.adjust || intent.step))) return 1;
     if (next != row.widget) startup.menu_activity = 1;
     game_menu_rect bounds = row.bounds;
     bounds.y += (menu_read_float(cpu, next + 4) - menu_read_float(cpu, row.widget + 4)) * view->scale;

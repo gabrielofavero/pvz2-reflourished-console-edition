@@ -104,19 +104,73 @@ void capture_menu_frame(void *context, const game_menu_view *view, uint64_t sele
     if (controller_active) state.mouse_in_window = false;
 }
 
-int present_game_frame(void *context, unsigned frames_drawn, unsigned target_fps)
+void log_frame_performance(GameSurface &state)
+{
+    auto &stats = state.performance;
+    if (!stats.frames) return;
+    const auto &worst = stats.worst;
+    const auto &guest = worst.guest;
+    const auto &assets = state.last_guest_timing;
+    const auto duration = state.last_frame_end - stats.started_us;
+    xbox_log("game performance: target=%u fps actual=%.1f frames=%u late=%u window_ms=%.1f "
+             "surface=%dx%d memory_mb=%llu/%llu obb_kib=%.1f obb_read_ms=%.1f decompress_ms=%.1f "
+             "worst_frame=%u screen=%s frame_ms=%.2f interframe_ms=%.2f input_ms=%.2f queue_ms=%.2f draw_ms=%.2f "
+             "capture_ms=%.2f overlay_ms=%.2f swap_ms=%.2f report_ms=%.2f window_pump_ms=%.2f "
+             "worst_obb_kib=%.1f worst_obb_read_ms=%.2f worst_decompress_ms=%.2f",
+             state.target_fps, stats.frames * 1000000.0 / duration, stats.frames, stats.late, duration / 1000.0,
+             state.egl.width, state.egl.height, state.metrics->mem_usage / (1024 * 1024),
+             state.metrics->mem_limit / (1024 * 1024),
+             (assets.obb_bytes_read - stats.assets_at_start.obb_bytes_read) / 1024.0,
+             (assets.obb_read_us - stats.assets_at_start.obb_read_us) / 1000.0,
+             (assets.decompress_us - stats.assets_at_start.decompress_us) / 1000.0,
+             worst.frame, worst.screen, worst.frame_us / 1000.0, worst.interframe_us / 1000.0, guest.input_us / 1000.0,
+             guest.queue_us / 1000.0, guest.draw_us / 1000.0, guest.capture_us / 1000.0,
+             worst.overlay_us / 1000.0, worst.swap_us / 1000.0, worst.report_us / 1000.0, worst.window_us / 1000.0,
+             guest.obb_bytes_read / 1024.0, guest.obb_read_us / 1000.0, guest.decompress_us / 1000.0);
+    stats = {};
+}
+
+void sample_frame_performance(GameSurface &state, GameFrameSample sample, unsigned long long finished)
+{
+    auto &stats = state.performance;
+    if (!stats.frames) {
+        stats.started_us = state.last_frame_end;
+        stats.assets_at_start = state.last_guest_timing;
+    }
+    sample.frame_us = finished - state.last_frame_end;
+    sample.interframe_us = sample.guest.started_us - state.last_frame_end;
+    ++stats.frames;
+    // Allow for refresh-rate and scheduler jitter while counting missed refreshes.
+    if (sample.frame_us * state.target_fps > 1400000) ++stats.late;
+    if (sample.frame_us >= stats.worst.frame_us) {
+        stats.worst = sample;
+        stats.worst.guest.obb_bytes_read -= state.last_guest_timing.obb_bytes_read;
+        stats.worst.guest.obb_read_us -= state.last_guest_timing.obb_read_us;
+        stats.worst.guest.decompress_us -= state.last_guest_timing.decompress_us;
+    }
+    state.last_frame_end = finished;
+    state.last_guest_timing = sample.guest;
+    if (finished - stats.started_us >= 5000000) log_frame_performance(state);
+}
+
+int present_game_frame(void *context, unsigned frames_drawn, unsigned target_fps, const game_frame_timing *timing)
 {
     auto &state = *static_cast<GameSurface *>(context);
     auto &m = *state.metrics;
     m.boot_frames_drawn = frames_drawn;
+    m.boot_obb_bytes_read = timing->obb_bytes_read;
+    const auto overlay_start = xbox_now_us();
     if (state.target_fps != target_fps) {
+        log_frame_performance(state);
+        state.last_frame_end = 0;
         state.target_fps = target_fps;
         // Present every other refresh for the 30 FPS mode on the Xbox's 60 Hz surface.
         if (state.egl.swap_interval && !state.egl.swap_interval(state.egl.display, target_fps == 30 ? 2 : 1))
             xbox_log("game frame rate: swap interval rejected for %u FPS (EGL 0x%x)",
                      target_fps, state.egl.get_error());
     }
-    const auto action = state.overlay.update_announcements(state.menu_view, xbox_now_us() / 1000000.0);
+    const double overlay_time = overlay_start / 1000000.0;
+    const auto action = state.overlay.update_announcements(state.menu_view, overlay_time);
     if (!action.empty() && accepts_pointer_input(state)) {
         const auto url = winrt::to_string(action);
         game_web_link(context, url.c_str(), 1);
@@ -125,19 +179,34 @@ int present_game_frame(void *context, unsigned frames_drawn, unsigned target_fps
     state.overlay.draw(state.menu_view, state.menu_selected, cursor,
                        pointer_pixel(state.mouse_position.X, state.egl.width),
                        pointer_pixel(state.mouse_position.Y, state.egl.height),
-                       state.egl.width, state.egl.height);
+                       overlay_time, state.egl.width, state.egl.height);
+    const auto swap_start = xbox_now_us();
     if (!state.egl.swap(state.egl.display, state.egl.surface)) {
         m.angle_egl_error = state.egl.get_error();
         m.angle_step = "present game frame";
+        xbox_log("game present failed: frame=%u screen=%s EGL=0x%x", frames_drawn,
+                 m.boot_screen ? m.boot_screen : "unknown", static_cast<unsigned>(m.angle_egl_error));
         return -1;
     }
+    const auto report_start = xbox_now_us();
     m.angle_presented = 1;
     ++m.boot_frames_presented;
     if (m.boot_frames_presented == 1 || m.boot_frames_presented % 120 == 0) {
         xbox_memory_numbers(&m.mem_usage, &m.mem_limit);
         xbox_report(&m);
     }
-    return state.pump_window(state.window_context);
+    const auto window_start = xbox_now_us();
+    const int next = state.pump_window(state.window_context);
+    const auto finished = xbox_now_us();
+    if (state.last_frame_end) {
+        sample_frame_performance(state, {*timing, 0, 0, swap_start - overlay_start, report_start - swap_start,
+                                         window_start - report_start, finished - window_start, frames_drawn,
+                                         m.boot_screen ? m.boot_screen : "unknown"}, finished);
+    } else {
+        state.last_frame_end = finished;
+        state.last_guest_timing = *timing;
+    }
+    return next;
 }
 
 void check_clear(GameSurface &state, HMODULE gles)
@@ -260,6 +329,7 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
     else if (diagnostics)
         xbox_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr, nullptr);
 
+    log_frame_performance(state);
     xbox_report(m);
     set_system_cursor_hidden(state, false);
     angle_surface_close(&state.egl);

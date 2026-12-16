@@ -7,7 +7,7 @@
 enum {
     GAME_HUD_UI_ANCHORED_BOUNDS = 0x5c1788, GAME_HUD_VISIBLE_VFUNC = 0xa8,
     GAME_HUD_CHILDREN = 0x78,
-    GAME_HUD_TURBO_TYPE = 0x24b2dc0, GAME_HUD_TURBO_TOGGLE = 0x12300ec,
+    GAME_HUD_TURBO_TYPE = 0x24b2dc0,
     GAME_HUD_FOOD_TYPE = 0x24c21b0, GAME_HUD_FOOD_BUY_ENABLED = 0x1a5,
     GAME_HUD_FOOD_OFFER_OPEN = 0x1b1, GAME_HUD_FOOD_OFFER_IMAGE = 0x2590ee0,
     GAME_HUD_FOOD_BUY_BOUNDS = 0x1311ba4, GAME_HUD_FOOD_HIT_TEST = 0x13126ec,
@@ -139,12 +139,10 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
         game_menu_rect bounds;
         if (!gameplay_hud_bounds(cpu, widget, GAME_HUD_UI_ANCHORED_BOUNDS, &bounds) ||
             !gameplay_hud_hit(cpu, widget, bounds)) continue;
-        auto target = gameplay_hud_target(widget, control.button, menu_surface_bounds(bounds, source, dest));
-        if (control.button == GAME_MENU_VIEW) {
-            if (!menu_has_type(cpu, widget, GAME_HUD_TURBO_TYPE)) continue;
-            target.action_pc = map_call_entry(GAME_HUD_TURBO_TOGGLE);
-        }
-        menu_register_control(view, target, view->surface);
+        if (control.button == GAME_MENU_VIEW &&
+            (!menu_has_type(cpu, widget, GAME_HUD_TURBO_TYPE) || !gameplay_hud_visible(cpu, widget))) continue;
+        menu_register_control(view, gameplay_hud_target(widget, control.button, menu_surface_bounds(bounds, source, dest)),
+                              view->surface);
     }
     gameplay_capture_food(cpu, view, source, dest);
     gameplay_capture_powers(cpu, view, source, dest, power_index);
@@ -160,15 +158,6 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
             view->gameplay.power_active = (menu_query(cpu, GAME_HUD_IS_POWER_ACTIVE, power_args, 1) & 1) != 0;
         }
     }
-}
-
-static bool gameplay_run_hud_action(void *cpu, const game_menu_target &action)
-{
-    if (!action.action_pc || action.action_pc != map_call_entry(GAME_HUD_TURBO_TOGGLE) ||
-        !menu_has_type(cpu, action.widget, GAME_HUD_TURBO_TYPE) || !gameplay_hud_visible(cpu, action.widget))
-        return true;
-    const unsigned long long args[] = {action.widget};
-    return !startup_guest_callback(cpu, action.action_pc, args, 1);
 }
 
 #endif

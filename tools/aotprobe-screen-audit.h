@@ -133,8 +133,9 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
     fflush(stdout);
 }
 
-static int audit_present(void *context, unsigned frames, unsigned target_fps)
+static int audit_present(void *context, unsigned frames, unsigned target_fps, const game_frame_timing *timing)
 {
+    (void)timing;
     (void)frames;
     screen_audit *audit = (screen_audit *)context;
     audit->target_fps = target_fps;

@@ -105,7 +105,10 @@ static inline void gameplay_present_cursor(game_gameplay_view &view, const game_
     view.cell = {view.lawn.x + w * column, view.lawn.y + h * row, w, h};
     view.aim_x = view.lawn.x + w * state.aim_x;
     view.aim_y = view.lawn.y + h * (state.aim_y - 0.5f);
-    if (view.seed_count) view.seed_focus = view.seeds[gameplay_seed_index(state, view)];
+    if (view.seed_count) {
+        const unsigned seed = gameplay_seed_index(state, view);
+        if (!(view.seed_native_focus & (1u << seed))) view.seed_focus = view.seeds[seed];
+    }
     if (column < 0 && state.hold_progress > 0 && (view.mower_lanes & (1u << row))) {
         view.mower_hold = view.mowers[row].w > 0 ? view.mowers[row] : view.cell;
         view.hold_progress = state.hold_progress;
