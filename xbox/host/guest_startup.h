@@ -525,6 +525,7 @@ typedef struct {
     bool map_events_down;
     bool gameplay_power_touch;
     int gameplay_touch_x, gameplay_touch_y;
+    unsigned gameplay_touch_button;
     uint64_t chooser_pending_remove;
     struct {
         uint64_t owner, plant, selection;
@@ -547,12 +548,15 @@ typedef struct {
         int x, y;
     } menu_touch;
     uint64_t menu_highlight_widget;
+    uint64_t menu_hidden_title_quest;
     uint64_t arcade_focus_owner;
     void *arcade_native_hub_update;
+    void *menu_native_quest_shortcut_draw;
     void *menu_native_list_draw[2];
     void *menu_native_button_draw, *menu_native_button_icon, *menu_native_button_text;
-    void *menu_native_review_draw, *menu_native_narration_font;
-    uint64_t menu_review_drawing, menu_inline_button, menu_inline_button_drawing;
+    void *menu_native_world_draw, *menu_native_narration_font;
+    void *menu_native_text_draw;
+    uint64_t menu_world_drawing, menu_inline_button, menu_inline_button_drawing;
     game_menu_target menu_inline_target;
     game_menu_inline_glyph menu_inline_drawn;
     game_menu_rect menu_inline_transform, menu_inline_clip;
@@ -3228,10 +3232,11 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup.dispatch = disp;
     startup.code_lo = lo;
     startup.code_hi = *(const unsigned long long *)((char *)cpu + SNX_CPU_CODE_HI);
-    startup_set_menu_list_drawing(true);
+    startup_set_menu_drawing(true);
     startup_set_button_focus_drawing(true);
     startup_set_map_inline_drawing(true);
     startup_set_narration_inline_drawing(true);
+    startup_set_tutorial_advice_drawing(true);
     startup_set_gameplay_hooks(true);
     gameplay_reset_board();
     startup_set_menu_navigation(true);
@@ -3395,6 +3400,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             for (unsigned i = 0; i < view.hidden_info_count; ++i)
                 hidden_widgets.hide((uint8_t *)startup_host_ptr(cpu, view.hidden_info[i] + MENU_WIDGET_VISIBLE), 1);
             const int drew = startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0);
+            startup.menu_hidden_title_quest = 0;
             hidden_widgets.restore();
             if (draw_flag) *draw_flag = previous_draw_flag;
             if (!drew) break;
@@ -3456,7 +3462,8 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup_set_button_focus_drawing(false);
     startup_set_map_inline_drawing(false);
     startup_set_narration_inline_drawing(false);
-    startup_set_menu_list_drawing(false);
+    startup_set_tutorial_advice_drawing(false);
+    startup_set_menu_drawing(false);
 #ifdef PVZ2_GUEST_AUDIO
     startup_sl_shutdown();
 #endif

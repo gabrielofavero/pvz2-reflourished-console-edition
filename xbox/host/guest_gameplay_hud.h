@@ -16,6 +16,8 @@ enum {
     GAME_HUD_BOARD_POWER_MODULE = 0xaa1348, GAME_HUD_ACTIVE_POWER = 0x28,
     GAME_HUD_IS_POWER_ACTIVE = 0x8e2e60, GAME_HUD_BOARD_CURSOR = 0x408,
     GAME_HUD_SHOVEL_CURSOR = 0x24d8b60, GAME_HUD_FOOD_CURSOR = 0x241d3a0,
+    GAME_HUD_BANANA_CURSOR = 0x23aa320, GAME_HUD_MISSILETOE_CURSOR = 0x2437470,
+    GAME_HUD_LAUNCHER_CURSOR = 0x24c6430,
 };
 
 static bool gameplay_hud_bounds(void *cpu, uint64_t widget, unsigned offset, game_menu_rect *bounds)
@@ -141,14 +143,19 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
             !gameplay_hud_hit(cpu, widget, bounds)) continue;
         if (control.button == GAME_MENU_VIEW &&
             (!menu_has_type(cpu, widget, GAME_HUD_TURBO_TYPE) || !gameplay_hud_visible(cpu, widget))) continue;
-        menu_register_control(view, gameplay_hud_target(widget, control.button, menu_surface_bounds(bounds, source, dest)),
-                              view->surface);
+        auto target = gameplay_hud_target(widget, control.button, menu_surface_bounds(bounds, source, dest));
+        if (control.button == GAME_MENU_B) target.anchor = GAME_MENU_SHOVEL_PROMPT;
+        menu_register_control(view, target, view->surface);
+        if (control.button == GAME_MENU_B) view->gameplay.shovel_enabled = target.enabled;
     }
     gameplay_capture_food(cpu, view, source, dest);
     gameplay_capture_powers(cpu, view, source, dest, power_index);
     const uint64_t board = view->gameplay.board;
     const uint64_t cursor = menu_read_pointer(cpu, board ? board + GAME_HUD_BOARD_CURSOR : 0);
-    view->gameplay.tool_active = menu_has_type(cpu, cursor, GAME_HUD_SHOVEL_CURSOR) ||
+    view->gameplay.aiming_plant = menu_has_type(cpu, cursor, GAME_HUD_BANANA_CURSOR) ||
+        menu_has_type(cpu, cursor, GAME_HUD_MISSILETOE_CURSOR) ||
+        menu_has_type(cpu, cursor, GAME_HUD_LAUNCHER_CURSOR);
+    view->gameplay.tool_active = view->gameplay.aiming_plant || menu_has_type(cpu, cursor, GAME_HUD_SHOVEL_CURSOR) ||
                                  menu_has_type(cpu, cursor, GAME_HUD_FOOD_CURSOR);
     if (board) {
         const unsigned long long board_args[] = {board};

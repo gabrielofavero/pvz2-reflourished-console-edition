@@ -239,6 +239,21 @@ the countdown advances to **Drag a seed packet to the grass!**.
 
 ## What to run
 
+To play the Xbox port locally on Windows 11, dot-source the dev script and run
+`play-pc`. It uses the newest verified build retained in `out/dev-xbox`. Use
+`-Package` to play a specific signed Xbox APPX.
+
+```powershell
+. .\dev.ps1
+play-pc
+# play-pc -Package 'D:\path\to\PvZ2Reflourished.Phase0_0.16.69.0_x64.appx'
+```
+
+First install and version changes use an elevated PowerShell and the Windows SDK
+packaging tools. The Windows app uses the Xbox package's game binaries and
+controller UI, with a separate Windows save profile. `run-pc` launches the
+portable Reflourished runtime built by `build-pc`.
+
 The toolchain is **outside the repository** and is not committed: MSYS2 at `D:\msys64`
 (CLANG64 with the pinned `clang`/`llvm` 23.1.5) and working files at `D:\snx`. Both are
 machine-specific; the scripts take them as parameters.

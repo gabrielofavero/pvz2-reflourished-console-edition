@@ -12,7 +12,10 @@ enum {
     MAP_UNIVERSE_SNAPPER = 0x260, MAP_SNAP_NODES = 8, MAP_SNAP_SELECTED = 0x20,
     MAP_WORLD_TYPE = 0x23c1450, MAP_CLUSTER_TYPE = 0x249e380, MAP_WORLD_FLAGS = 0x190,
     MAP_SELECT_WORLD = 0x797c34, MAP_SNAP_WORLD = 0x12b2b7c,
-    MAP_WORLD_DRAW = 0xa1ff3c, MAP_REVIEW_LABEL_RETURN = 0xa21068,
+    MAP_WORLD_DRAW = 0xa1ff3c, MAP_WORLD_DETAILS_LABEL_RETURN = 0xa21068,
+    MAP_WORLD_UNLOCKED = 1u << 1, MAP_WORLD_NO_DETAILS = 1u << 2,
+    MAP_HUD_TOUCH_BOUNDS = 0x5c1788, MAP_HUD_TOUCH_STYLE = 0x50,
+    MAP_HUD_FLAGS = 0x90, MAP_HUD_ACCEPTS_TOUCH = 1u << 2,
     MAP_CLOSE_PREVIEW = 0x941800,
     MAP_LEVEL_DATA_SLOT = 0x25947e8, MAP_LEVEL_DATA_TYPE = 0x24312c0,
     MAP_LEVEL_STATE = 0xc0, MAP_LEVEL_READY = 4, MAP_LEVEL_CAMERA = 0x1f8,
@@ -59,9 +62,9 @@ static uint64_t map_hud_widget(void *cpu, const char *name)
     return menu_query(cpu, 0x5beb44, args, 1);
 }
 
-static int map_hud_bounds(void *cpu, uint64_t widget, game_menu_rect *bounds)
+static int map_hud_bounds(void *cpu, uint64_t widget, game_menu_rect *bounds, unsigned bounds_pc = MENU_UI_BOUNDS)
 {
-    const uint64_t entry = map_call_entry(MENU_UI_BOUNDS);
+    const uint64_t entry = map_call_entry(bounds_pc);
     if (!entry) return 0;
     int32_t rect[4] = {0};
     const unsigned long long args[] = {widget};
@@ -73,17 +76,29 @@ static int map_hud_bounds(void *cpu, uint64_t widget, game_menu_rect *bounds)
 
 static void map_register_hud(game_menu_view *view, uint64_t widget, unsigned button,
                              game_menu_rect bounds, const int32_t *source, const int32_t *dest,
-                             unsigned inline_glyph = GAME_MENU_INLINE_NONE, unsigned anchor = GAME_MENU_OVERLAP)
+                             unsigned inline_glyph)
 {
     if (bounds.w > source[2] || bounds.h > source[3]) return;
     game_menu_target target = {0};
     target.widget = widget;
     target.bounds = menu_surface_bounds(bounds, source, dest);
     target.button = button;
-    target.anchor = anchor;
     target.enabled = 1;
     target.inline_glyph = inline_glyph;
     menu_register_control(view, target, view->surface);
+}
+
+static game_menu_rect map_hud_hit_bounds(void *cpu, uint64_t widget, game_menu_rect bounds,
+                                        game_menu_rect surface, const int32_t *source, const int32_t *dest)
+{
+    const auto hit = game_menu_clip(menu_surface_bounds(bounds, source, dest), surface);
+    if (hit.w < 1 || hit.h < 1) return {};
+    // Check the same point the controller will tap, including any clipped edges.
+    const int x = (int)(hit.x + hit.w * 0.5f), y = (int)(hit.y + hit.h * 0.5f);
+    const unsigned long long args[] = {widget,
+        (uint32_t)((x - dest[0]) * source[2] / dest[2] + source[0]),
+        (uint32_t)((y - dest[1]) * source[3] / dest[3] + source[1])};
+    return (menu_query(cpu, MENU_UI_HIT_TEST, args, 3) & 1) ? hit : game_menu_rect{};
 }
 
 static void map_capture_hud(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest,
@@ -102,13 +117,27 @@ static void map_capture_hud(void *cpu, game_menu_view *view, const int32_t *sour
         const auto &control = controls[i];
         if (!(mask & (1u << control.button))) continue;
         const uint64_t widget = map_hud_widget(cpu, control.name);
-        if (!menu_has_type(cpu, widget, control.type)) continue;
-        game_menu_rect bounds;
-        if (!map_hud_bounds(cpu, widget, &bounds) || bounds.x < 0 || bounds.y < 0) continue;
-        const unsigned long long hit_args[] = {widget, (uint32_t)(bounds.x + bounds.w / 2),
-                                                       (uint32_t)(bounds.y + bounds.h / 2)};
-        if (!(menu_query(cpu, MENU_UI_HIT_TEST, hit_args, 3) & 1)) continue;
-        map_register_hud(view, widget, control.button, bounds, source, dest, GAME_MENU_INLINE_NONE, anchor);
+        if (!menu_has_type(cpu, widget, control.type) ||
+            !(menu_read_int(cpu, widget + MAP_HUD_FLAGS) & MAP_HUD_ACCEPTS_TOUCH)) continue;
+        game_menu_rect art;
+        if (!map_hud_bounds(cpu, widget, &art)) continue;
+        auto hit = map_hud_hit_bounds(cpu, widget, art, view->surface, source, dest);
+        if (!hit.w) {
+            game_menu_rect touch;
+            // The native touch bounds routine expects its style handle to resolve.
+            if (!menu_reflected_object(cpu, widget + MAP_HUD_TOUCH_STYLE) ||
+                !map_hud_bounds(cpu, widget, &touch, MAP_HUD_TOUCH_BOUNDS)) continue;
+            hit = map_hud_hit_bounds(cpu, widget, touch, view->surface, source, dest);
+            if (!hit.w) continue;
+        }
+        game_menu_target target = {};
+        target.widget = widget;
+        target.bounds = hit;
+        target.anchor_bounds = menu_surface_bounds(art, source, dest);
+        target.button = control.button;
+        target.anchor = anchor;
+        target.enabled = 1;
+        menu_register_control(view, target, view->surface);
     }
 }
 
@@ -119,7 +148,7 @@ static struct {
     bool play_now;
 } map_event_label_cache;
 
-static std::u32string_view map_event_text(void *cpu, uint64_t address)
+static std::u32string_view map_label_text(void *cpu, uint64_t address)
 {
     const auto *object = (const uint8_t *)startup_host_ptr(cpu, address);
     const bool heap = (object[0] & 1) != 0;
@@ -135,7 +164,7 @@ static bool map_event_is_play_now(void *cpu, uint64_t bar, uint64_t button)
 {
     // Resume, event replay and Retry reuse the banner's native button slot.
     if (menu_read_int(cpu, bar + MAP_EVENT_REPLAY_COST) != 0) return false;
-    const auto label = map_event_text(cpu, button + MAP_EVENT_BUTTON_TEXT);
+    const auto label = map_label_text(cpu, button + MAP_EVENT_BUTTON_TEXT);
     if (label.empty()) return false;
     const uint64_t base = kGuestModules[2].base;
     const uint64_t manager = menu_read_pointer(cpu, menu_read_pointer(cpu, base + MAP_LOCALE_MANAGER_SLOT));
@@ -152,7 +181,7 @@ static bool map_event_is_play_now(void *cpu, uint64_t bar, uint64_t button)
     const unsigned long long args[] = {base + MAP_PLAY_NOW_KEY};
     const uint64_t result = startup_guest_ptr(cpu, translated);
     const bool translated_ok = !startup_guest_callback_args(cpu, translate, args, 1, nullptr, result, nullptr);
-    const bool play_now = translated_ok && label == map_event_text(cpu, result);
+    const bool play_now = translated_ok && label == map_label_text(cpu, result);
     if (translated[0] & 1) {
         const unsigned long long free_args[] = {translated[2]};
         startup_guest_callback(cpu, free_text, free_args, 1);
@@ -248,9 +277,10 @@ static void map_capture_worlds(void *cpu, game_menu_view *view, uint64_t univers
     select.enabled = select.action_pc != 0;
     view->targets[view->target_count++] = select;
 
-    /* Review is part of the selected world's artwork. Its native hit test uses
-     * the scrolling area's origin and a scaled offset below the world. */
-    if (!menu_has_type(cpu, selected, MAP_WORLD_TYPE) || !(menu_read_int(cpu, selected + MAP_WORLD_FLAGS) & 2)) return;
+    // Unlocked worlds draw Review below their progress counter. Locked worlds draw Preview higher up.
+    if (!menu_has_type(cpu, selected, MAP_WORLD_TYPE)) return;
+    const unsigned flags = menu_read_int(cpu, selected + MAP_WORLD_FLAGS);
+    if (flags & MAP_WORLD_NO_DETAILS) return;
     const uint64_t area = menu_read_pointer(cpu, universe + MAP_UNIVERSE_AREA);
     const uint64_t scale_source = menu_read_pointer(cpu, menu_read_pointer(cpu,
         kGuestModules[2].base + MENU_UI_SCALE_SLOT));
@@ -264,9 +294,10 @@ static void map_capture_worlds(void *cpu, game_menu_view *view, uint64_t univers
     const float width = 130 * scale;
     const game_menu_rect bounds = {
         (float)(node[0] + scroll[0] + content[0]) + (node[2] - width) * 0.5f,
-        (float)(node[1] + scroll[1] + content[1]) + 400 * scale, width, 48 * scale,
+        (float)(node[1] + scroll[1] + content[1]) + ((flags & MAP_WORLD_UNLOCKED) ? 400 : 352) * scale,
+        width, 48 * scale,
     };
-    map_register_hud(view, selected, GAME_MENU_Y, bounds, source, dest, GAME_MENU_INLINE_REVIEW);
+    map_register_hud(view, selected, GAME_MENU_Y, bounds, source, dest, GAME_MENU_INLINE_WORLD_DETAILS);
 }
 
 static void map_capture_level_nodes(void *cpu, game_menu_view *view, uint64_t nodes, unsigned count,
@@ -386,16 +417,16 @@ static void menu_capture_map(void *cpu, game_menu_view *view, const int32_t *sou
         view->owner = view->input_owner = universe - MAP_UNIVERSE_WIDGET;
         map_capture_hud(cpu, view, source, dest, GAME_MENU_HEADER);
         map_capture_worlds(cpu, view, view->owner, source, dest);
-    } else if (level_map && !universe &&
-               menu_read_int(cpu, level_map + MAP_LEVEL_STATE) == MAP_LEVEL_READY &&
-               menu_flag(cpu, level_map, MAP_LEVEL_INPUT_READY) &&
-               menu_read_float(cpu, level_map + MAP_LEVEL_TRANSITION) ==
-                   menu_read_float(cpu, kGuestModules[2].base + MAP_NO_TRANSITION_VALUE)) {
+    } else if (level_map && !universe && menu_read_int(cpu, level_map + MAP_LEVEL_STATE) == MAP_LEVEL_READY) {
         view->screen = "level-select";
         view->owner = view->input_owner = level_map;
         map_capture_hud(cpu, view, source, dest, GAME_MENU_HEADER);
-        map_capture_play_event(cpu, view, source, dest);
-        map_capture_levels(cpu, view, level_map, source, dest);
+        if (menu_flag(cpu, level_map, MAP_LEVEL_INPUT_READY) &&
+            menu_read_float(cpu, level_map + MAP_LEVEL_TRANSITION) ==
+                menu_read_float(cpu, kGuestModules[2].base + MAP_NO_TRANSITION_VALUE)) {
+            map_capture_play_event(cpu, view, source, dest);
+            map_capture_levels(cpu, view, level_map, source, dest);
+        }
     }
     if (view->map) map_capture_events(cpu, view, source, dest);
 }
@@ -533,24 +564,28 @@ static int menu_update_levels(void *cpu, const game_menu_view *view, game_menu_i
 
 static void menu_set_guest_hook(uint64_t entry, void *hook, void **native, bool install);
 static bool menu_inline_matches(void *cpu, unsigned kind, uint64_t widget);
-static bool menu_inline_font_rect(void *cpu);
+static bool menu_inline_font_rect(void *cpu, uint64_t label);
 
 static void menu_draw_map_world(void *cpu, unsigned long long pc)
 {
     const bool main = startup_current_thread(cpu) == &startup.main_thread;
-    const uint64_t previous = main ? startup.menu_review_drawing : 0;
-    if (main) startup.menu_review_drawing = cpu_x(cpu)[0];
-    ((void (*)(void *, unsigned long long))startup.menu_native_review_draw)(cpu, pc);
-    if (main) startup.menu_review_drawing = previous;
+    const uint64_t previous = main ? startup.menu_world_drawing : 0;
+    if (main) startup.menu_world_drawing = cpu_x(cpu)[0];
+    ((void (*)(void *, unsigned long long))startup.menu_native_world_draw)(cpu, pc);
+    if (main) startup.menu_world_drawing = previous;
 }
 
-static bool menu_draw_map_review_inline(void *cpu)
+static bool menu_draw_map_world_details_inline(void *cpu)
 {
-    // The world draws its own localized Review label after the native button art.
-    return startup_current_thread(cpu) == &startup.main_thread && startup.menu_review_drawing &&
-           cpu_x(cpu)[30] == kGuestModules[2].base + MAP_REVIEW_LABEL_RETURN &&
-           menu_inline_matches(cpu, GAME_MENU_INLINE_REVIEW, startup.menu_review_drawing) &&
-           menu_inline_font_rect(cpu);
+    const auto *x = cpu_x(cpu);
+    if (x[30] != kGuestModules[2].base + MAP_WORLD_DETAILS_LABEL_RETURN ||
+        !menu_inline_matches(cpu, GAME_MENU_INLINE_WORLD_DETAILS, startup.menu_world_drawing)) return false;
+    uint64_t label = x[2];
+    constexpr char32_t preview[] = U"Preview";
+    const uint64_t title_case[] = {_countof(preview) | 1u, _countof(preview) - 1, startup_guest_ptr(cpu, preview)};
+    // Keep the guest's localized label. The English Preview string uses all caps.
+    if (map_label_text(cpu, label) == U"PREVIEW") label = startup_guest_ptr(cpu, title_case);
+    return menu_inline_font_rect(cpu, label);
 }
 
 static void startup_set_map_inline_drawing(bool install)
@@ -558,7 +593,7 @@ static void startup_set_map_inline_drawing(bool install)
     map_event_label_cache = {};
     if (!startup.menu_layout_supported) return;
     menu_set_guest_hook(kGuestModules[2].base + MAP_WORLD_DRAW, (void *)menu_draw_map_world,
-                        &startup.menu_native_review_draw, install);
+                        &startup.menu_native_world_draw, install);
 }
 
 #endif

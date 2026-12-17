@@ -6,6 +6,7 @@
 #include "guest_gameplay_collect.h"
 #include "guest_gameplay_mowers.h"
 #include "guest_gameplay_hud.h"
+#include "guest_tutorial_advice.h"
 
 static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t board,
                                   const int32_t *source, const int32_t *dest)
@@ -16,6 +17,7 @@ static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t boar
     auto &state = startup.gameplay_controller;
     gameplay_capture_mowers(cpu, view, source, dest);
     gameplay_capture_hud(cpu, view, source, dest, state.board == board ? state.power : 0);
+    gameplay_capture_tutorial_advice(cpu, view);
     gameplay_present_cursor(view->gameplay, state);
     gameplay_align_seed_focus(cpu, view->gameplay.seed_focus, gameplay_seed_index(state, view->gameplay), source, dest);
 }
@@ -58,21 +60,57 @@ static int gameplay_cancel_preview(void *cpu, game_gameplay_controller &state)
     return gameplay_apply_plant(cpu, state.board, state.seed, state.column, state.row, GAME_PLAY_CANCEL);
 }
 
-static void gameplay_update_power(const game_gameplay_view &view, const game_menu_pad &pad, bool confirm)
+static void gameplay_update_board_touch(const game_gameplay_view &view, const game_menu_pad &pad,
+                                        unsigned button, bool pressed)
 {
-    const bool down = (pad.buttons & (1u << GAME_MENU_A)) != 0;
+    const bool down = (pad.buttons & (1u << button)) != 0;
     const auto &state = startup.gameplay_controller;
-    const float col = game_grid_clamp(state.aim_x, 0.05f, view.columns - 0.05f);
-    const float row = game_grid_clamp(state.aim_y, 0.05f, view.rows - 0.05f);
+    const float col = game_grid_clamp(button == GAME_MENU_A ? state.aim_x : state.column + 0.5f,
+                                    0.05f, view.columns - 0.05f);
+    const float row = game_grid_clamp(button == GAME_MENU_A ? state.aim_y : state.row + 0.5f,
+                                    0.05f, view.rows - 0.05f);
     const int x = (int)(view.lawn.x + col * view.lawn.w / view.columns);
     const int y = (int)(view.lawn.y + row * view.lawn.h / view.rows);
     if (startup.gameplay_power_touch) {
         if (!down) gameplay_touch(GAME_TOUCH_UP, x, y, pad.time);
         else if (x != startup.gameplay_touch_x || y != startup.gameplay_touch_y)
             gameplay_touch(GAME_TOUCH_MOVE, x, y, pad.time);
-    } else if (confirm) {
-        gameplay_touch(GAME_TOUCH_DOWN, x, y, pad.time);
+    } else if (pressed && gameplay_touch(GAME_TOUCH_DOWN, x, y, pad.time)) {
+        startup.gameplay_touch_button = button;
     }
+}
+
+static int gameplay_update_level_reward(void *cpu, const game_menu_view &view, const game_menu_pad &pad,
+                                        unsigned pressed)
+{
+    auto &state = startup.gameplay_controller;
+    const auto &play = view.gameplay;
+    gameplay_cancel_touch(pad.time);
+    if (!gameplay_cancel_preview(cpu, state)) return 0;
+    if (state.board != play.board) {
+        state = {};
+        state.board = play.board;
+        state.aim_x = state.aim_y = 0.5f;
+    }
+    if (startup.input.count) state.pointer_active = true;
+    if (!play.reward || !pad.enabled || startup.input.count) {
+        gameplay_suspend(state);
+        return 1;
+    }
+    // Carry the visible arrow tip over from gameplay as the cursor becomes free.
+    if (!state.reward) state.aim_y -= 0.5f;
+    state.reward = play.reward;
+    const float x = state.aim_x, y = state.aim_y;
+    const bool moved = gameplay_move_reward_cursor(state, play, view.surface, pad);
+    const bool confirm = (pressed & (1u << GAME_MENU_A)) != 0;
+    if (moved || confirm) {
+        state.pointer_active = false;
+        startup.menu_activity = 1;
+    }
+    if (!confirm && !gameplay_cursor_reached_reward(play, x, y, state.aim_x - x, state.aim_y - y)) return 1;
+    const uint64_t entry = map_call_entry(GAME_COLLECT_POINTER);
+    return !entry || gameplay_pointer_event(cpu, entry, play.reward, GAME_TOUCH_DOWN,
+                                           play.reward_touch_x, play.reward_touch_y);
 }
 
 static int menu_update_gameplay(void *cpu, const game_menu_view &view, const game_menu_pad &pad,
@@ -80,6 +118,7 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
 {
     auto &state = startup.gameplay_controller;
     const auto &board = view.gameplay;
+    if (board.level_won) return gameplay_update_level_reward(cpu, view, pad, intent.pressed);
     const bool pointer_active = startup.input.count != 0;
     const auto input = gameplay_read_input(state, board, pad, intent.pressed, pointer_active);
     if (input.activity) startup.menu_activity = 1;
@@ -87,13 +126,24 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         gameplay_cancel_touch(pad.time);
         return gameplay_cancel_preview(cpu, state);
     }
+    if (startup.gameplay_power_touch && startup.gameplay_touch_button == GAME_MENU_RS) {
+        gameplay_update_board_touch(board, pad, GAME_MENU_RS, false);
+        return 1;
+    }
 
     for (unsigned i = 0; i < view.target_count; ++i) {
         const auto &action = view.targets[i];
         if (!action.enabled || !(intent.pressed & (1u << action.button)) ||
+            action.anchor == GAME_MENU_SHOVEL_PROMPT ||
             action.button == GAME_MENU_LT || action.button == GAME_MENU_RT) continue;
+        if (action.button == GAME_MENU_Y &&
+            (board.power_active || board.tool_active ||
+             !gameplay_can_feed_cell(cpu, board.board, state.column, state.row))) return 1;
+        gameplay_cancel_shovel(state);
         gameplay_cancel_touch(pad.time);
         if (!gameplay_cancel_preview(cpu, state)) return 0;
+        if (action.button == GAME_MENU_Y)
+            return gameplay_feed_cell(cpu, (unsigned)state.column, (unsigned)state.row);
         startup.menu_tap_owner = view.input_owner;
         startup.menu_tap_widget = action.widget;
         startup.menu_tap_button = action.button;
@@ -101,7 +151,7 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     }
 
     if (board.power_active && state.column >= 0) {
-        gameplay_update_power(board, pad, input.confirm);
+        gameplay_update_board_touch(board, pad, GAME_MENU_A, input.confirm);
         return 1;
     }
     gameplay_cancel_touch(pad.time);
@@ -110,8 +160,40 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         if (!gameplay_cancel_preview(cpu, state)) return 0;
         return !input.launch_mower || gameplay_activate_mower(cpu, board.board, (unsigned)state.row);
     }
+    if (board.aiming_plant && (intent.pressed & (1u << GAME_MENU_B))) {
+        const auto cursor = menu_read_pointer(cpu, board.board + PLAY_BOARD_PENDING_CURSOR);
+        const auto cancel = map_call_entry(PLAY_CURSOR_CANCEL);
+        const unsigned long long args[] = {cursor};
+        return !cancel || !cursor || !startup_guest_callback_parallel(cpu, cancel, args, 1);
+    }
     if (board.tool_active)
         return !input.confirm || gameplay_apply_plant(cpu, board.board, state.seed, state.column, state.row, GAME_PLAY_USE_TOOL);
+
+    // The board handles taps on usable plants and props, and keeps its own railcart drag state.
+    if (intent.pressed & (1u << GAME_MENU_RS)) {
+        gameplay_cancel_shovel(state);
+        if (!gameplay_cancel_preview(cpu, state)) return 0;
+        gameplay_update_board_touch(board, pad, GAME_MENU_RS, true);
+        return 1;
+    }
+
+    if (board.shovel_enabled && (intent.pressed & (1u << GAME_MENU_B))) {
+        state.holding_shovel = true;
+        state.shovel_start = pad.time;
+        state.shovel_device = pad.device;
+    }
+    if (state.holding_shovel) {
+        if (!gameplay_cancel_preview(cpu, state)) return 0;
+        const double elapsed = pad.time - state.shovel_start;
+        constexpr double shovel_hold_seconds = 1.0;
+        if (elapsed < shovel_hold_seconds) {
+            state.shovel_progress = game_grid_clamp((float)(elapsed / shovel_hold_seconds), 0, 1);
+            return 1;
+        }
+        gameplay_cancel_shovel(state);
+        return gameplay_shovel_cell(cpu, board.board, state.column, state.row);
+    }
+
     if (pad.time >= state.collect_at) {
         state.collect_at = pad.time + 0.06;
         if (!gameplay_hover_collect(cpu, state.aim_x, state.aim_y)) return 0;

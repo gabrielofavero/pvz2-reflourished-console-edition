@@ -8,8 +8,10 @@ enum {
     GAME_COLLECT_NEXT = 0x14ea3b0, GAME_COLLECT_DESTROY = 0x14ea1fc,
     GAME_COLLECT_SUN_TYPE = 0x2395208, GAME_COLLECT_COIN_TYPE = 0x23bb9b8,
     GAME_COLLECT_FOOD_TYPE = 0x24250b8,
+    GAME_COLLECT_POSITION = 0x18,
     GAME_COLLECT_FLAGS = 0x88, GAME_COLLECT_UNAVAILABLE = 0xd0, GAME_COLLECT_LEVEL_REWARD = 0x100,
     GAME_COLLECT_STATE = 0x90, GAME_COLLECT_IN_FLIGHT = 1,
+    GAME_COLLECT_CACHED_BOUNDS = 0x58, GAME_COLLECT_BOUNDS_FLAGS = 0x68, GAME_COLLECT_BOUNDS_VALID = 4,
     GAME_COLLECT_BOUNDS = 0xa0, GAME_COLLECT_POINTER = 0x64f804, GAME_COLLECT_HIT = 0x64f86c,
 };
 
@@ -56,25 +58,63 @@ static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
     const uint64_t move = map_call_entry(GAME_COLLECT_POINTER);
     if (!move) return true;
     const gameplay_grid &grid = gameplay_native.grid;
-    const int x = (int)((PLAY_GRID_LEFT + aim_x * PLAY_GRID_CELL_W) * grid.app_scale);
-    const int y = (int)((PLAY_GRID_TOP + aim_y * PLAY_GRID_CELL_H) * grid.app_scale);
+    const float board_x = PLAY_GRID_LEFT + aim_x * PLAY_GRID_CELL_W;
+    const float board_y = PLAY_GRID_TOP + aim_y * PLAY_GRID_CELL_H;
+    const int x = (int)(board_x * grid.app_scale);
+    const int y = (int)(board_y * grid.app_scale);
     const gameplay_pointer pointer = {gameplay_drag_token, 0, x, y, x, y, {}, GAME_TOUCH_MOVE};
     const uint64_t event = startup_guest_ptr(cpu, &pointer);
+
+    // Replanted pads its controller pickup rectangle by 100 units on an 80-unit tile.
+    constexpr float pickup_padding = 1.25f * PLAY_GRID_CELL_W;
+    uint64_t nearby = 0;
+    float nearest_distance = 0, nearby_x = 0, nearby_y = 0;
     uint64_t hovered;
     if (!gameplay_find_pickup(cpu, [&](uint64_t object) {
-            if (!menu_has_type(cpu, object, GAME_COLLECT_SUN_TYPE) &&
-                !menu_has_type(cpu, object, GAME_COLLECT_COIN_TYPE) &&
-                !menu_has_type(cpu, object, GAME_COLLECT_FOOD_TYPE)) return false;
+            const bool can_assist = menu_has_type(cpu, object, GAME_COLLECT_SUN_TYPE) ||
+                                    menu_has_type(cpu, object, GAME_COLLECT_COIN_TYPE);
+            if (!can_assist && !menu_has_type(cpu, object, GAME_COLLECT_FOOD_TYPE)) return false;
             const unsigned long long hit_args[] = {object, event};
-            return (menu_query(cpu, GAME_COLLECT_HIT, hit_args, 2) & 1) != 0;
+            if (menu_query(cpu, GAME_COLLECT_HIT, hit_args, 2) & 1) return true;
+            if (!can_assist || (menu_read_int(cpu, object + GAME_COLLECT_FLAGS) & GAME_COLLECT_LEVEL_REWARD) ||
+                !(menu_read_int(cpu, object + GAME_COLLECT_BOUNDS_FLAGS) & GAME_COLLECT_BOUNDS_VALID))
+                return false;
+
+            // The native hit test refreshes this rectangle when the pickup moves.
+            const uint64_t bounds = object + GAME_COLLECT_CACHED_BOUNDS;
+            const float left = (float)menu_read_int(cpu, bounds);
+            const float top = (float)menu_read_int(cpu, bounds + 4);
+            const int width = menu_read_int(cpu, bounds + 8);
+            const int height = menu_read_int(cpu, bounds + 12);
+            if (width <= 0 || height <= 0 ||
+                board_x < left - pickup_padding || board_x >= left + width + pickup_padding ||
+                board_y < top - pickup_padding || board_y >= top + height + pickup_padding) return false;
+
+            const float dx = board_x - game_grid_clamp(board_x, left, left + width);
+            const float dy = board_y - game_grid_clamp(board_y, top, top + height);
+            const float distance = dx * dx + dy * dy;
+            if (!nearby || distance < nearest_distance) {
+                nearby = object;
+                nearest_distance = distance;
+                nearby_x = left + width * 0.5f;
+                nearby_y = top + height * 0.5f;
+            }
+            return false;
         }, &hovered)) return false;
-    return !hovered || gameplay_pointer_event(cpu, move, hovered, GAME_TOUCH_MOVE, x, y);
+    if (hovered) return gameplay_pointer_event(cpu, move, hovered, GAME_TOUCH_MOVE, x, y);
+    // The native pointer handler checks the hit again, so send the pickup's center.
+    return !nearby || gameplay_pointer_event(cpu, move, nearby, GAME_TOUCH_MOVE,
+        (int)(nearby_x * grid.app_scale), (int)(nearby_y * grid.app_scale));
 }
 
 static void gameplay_capture_level_reward(void *cpu, game_menu_view *view, uint64_t app, uint64_t board,
                                           const int32_t *source, const int32_t *dest)
 {
     if (menu_read_int(cpu, board + PLAY_BOARD_PHASE) != PLAY_LEVEL_WON) return;
+    auto &play = view->gameplay;
+    play.board = board;
+    play.level_won = true;
+    view->owner = view->input_owner = board;
     gameplay_grid grid;
     if (!gameplay_read_grid(cpu, board, app, &grid)) return;
 
@@ -90,17 +130,24 @@ static void gameplay_capture_level_reward(void *cpu, game_menu_view *view, uint6
     if (startup_guest_callback_args(cpu, bounds_entry, args, 1, nullptr, startup_guest_ptr(cpu, bounds), nullptr) ||
         bounds[2] <= 0 || bounds[3] <= 0) return;
 
-    const game_menu_rect rect = {(float)bounds[0], (float)bounds[1], (float)bounds[2], (float)bounds[3]};
-    game_menu_target target = {};
-    target.widget = reward;
-    target.button = GAME_MENU_A;
-    target.bounds = menu_surface_bounds(gameplay_board_bounds(grid, rect), source, dest);
-    target.enabled = target.compact_prompt = 1;
-    menu_register_control(view, target, view->surface);
-    if (view->target_count) {
-        view->screen = "level-reward";
-        view->owner = view->input_owner = board;
-    }
+    gameplay_capture_lawn(play, grid, source, dest);
+    const float x = menu_read_float(cpu, reward + GAME_COLLECT_POSITION);
+    const float y = menu_read_float(cpu, reward + GAME_COLLECT_POSITION + 4) -
+                    menu_read_float(cpu, reward + GAME_COLLECT_POSITION + 8);
+    play.reward = reward;
+    play.reward_x = (x - PLAY_GRID_LEFT) / PLAY_GRID_CELL_W;
+    play.reward_y = (y - PLAY_GRID_TOP) / PLAY_GRID_CELL_H;
+    // The native pointer callback still expects a point inside the pickup's hit rectangle.
+    play.reward_touch_x = (int)((bounds[0] + bounds[2] * 0.5f) * grid.app_scale);
+    play.reward_touch_y = (int)((bounds[1] + bounds[3] * 0.5f) * grid.app_scale);
+    view->screen = "level-reward";
+
+    const auto &state = startup.gameplay_controller;
+    if (state.board != board || state.reward != reward || !state.input_active || state.pointer_active) return;
+    play.show_cursor = true;
+    play.cell.w = play.lawn.w / play.columns;
+    play.aim_x = play.lawn.x + state.aim_x * play.cell.w;
+    play.aim_y = play.lawn.y + state.aim_y * play.lawn.h / play.rows;
 }
 
 #endif

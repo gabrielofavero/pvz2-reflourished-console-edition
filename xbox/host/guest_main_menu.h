@@ -29,9 +29,8 @@ enum {
     MENU_HOT_SCROLL_TYPE = 0x249aa40, MENU_HOT_LIST_TYPE = 0x2393c40,
     MENU_HOT_FILE_TYPE = 0x2428228,
     MENU_HOT_FIND_WIDGET = 0x125bf1c, MENU_HOT_ROOT_WIDGET = 0x125c314,
-    MENU_QUEST_SHORTCUT_TYPE = 0x24b5780,
+    MENU_QUEST_SHORTCUT_TYPE = 0x24b5780, MENU_QUEST_SHORTCUT_DRAW = 0x126b708,
     MENU_UI_BOUNDS = 0x5bd458, MENU_UI_HIT_TEST = 0x5c16c4,
-    MENU_UI_FLAGS = 0x90, MENU_UI_VISIBLE = 1,
     MENU_PROFILE_MANAGER_SLOT = 0x2569fa8, MENU_PROFILE_MANAGER_TYPE = 0x23bdad0,
     MENU_PROFILE_CURRENT = 0x9eec48, MENU_REFLECTION_SLOT = 0x2599a18,
     MENU_RESOLVE_HANDLE = 0x14f39cc, MENU_RELEASE_HANDLE = 0x14d9154,
@@ -493,8 +492,7 @@ static void menu_capture_title(void *cpu, game_menu_view *view, const int32_t *s
         const int id = shortcuts[i].id;
         const uint64_t widget = menu_find_child(cpu, view->owner, MENU_BUTTON_TYPE, id);
         menu_capture_button(cpu, view, widget, shortcuts[i].button, view->owner, 0xb8, MENU_TITLE_RELEASE,
-                            view->surface, source, dest,
-                            shortcuts[i].button == GAME_MENU_VIEW ? GAME_MENU_HEADER : GAME_MENU_OVERLAP);
+                            view->surface, source, dest);
     }
     menu_capture_focus(view, view->surface);
     const uint64_t base = kGuestModules[2].base;
@@ -522,7 +520,6 @@ static void menu_capture_title(void *cpu, game_menu_view *view, const int32_t *s
         } else if (menu_has_type(cpu, widget, MENU_BUTTON_TYPE) || menu_has_type(cpu, widget, MENU_HOT_BUTTON_TYPE)) {
             target = menu_control(cpu, view, widget, GAME_MENU_X, source, dest);
         }
-        target.anchor = GAME_MENU_HEADER;
         menu_register_control(view, target, view->surface);
     }
 }
@@ -779,8 +776,7 @@ static void menu_hide_title_buttons(void *cpu, menu_draw_flags *draw)
                 draw->hide((uint8_t *)startup_host_ptr(cpu, widget + MENU_WIDGET_VISIBLE), 1);
         }
         const uint64_t quest = menu_title_quest_widget(cpu);
-        if (menu_has_type(cpu, quest, MENU_QUEST_SHORTCUT_TYPE))
-            draw->hide((uint8_t *)startup_host_ptr(cpu, quest + MENU_UI_FLAGS), MENU_UI_VISIBLE);
+        if (menu_has_type(cpu, quest, MENU_QUEST_SHORTCUT_TYPE)) startup.menu_hidden_title_quest = quest;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
@@ -1043,6 +1039,8 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, bool coll
                     menu_capture_profiles(cpu, view, active, source, dest);
                 }
             }
+            if (view->target_count == 0 && view->screen == std::string_view("unknown-modal"))
+                menu_register_control(view, menu_game_dialog_button(cpu, view, modal, source, dest), view->surface);
         } else {
             const uint64_t quests = menu_find_child(cpu, manager, MENU_QUEST_DIALOG_TYPE, -1);
             if (quests) {
@@ -1191,10 +1189,24 @@ static void menu_set_guest_hook(uint64_t entry, void *hook, void **native, bool 
     }
 }
 
-static void startup_set_menu_list_drawing(bool install)
+static void menu_draw_quest_shortcut(void *cpu, unsigned long long pc)
+{
+    const auto *x = cpu_x(cpu);
+    // Skip only the covered title artwork. The guest still owns visibility and quest state.
+    if (startup_current_thread(cpu) == &startup.main_thread && startup.menu_hidden_title_quest &&
+        startup.menu_hidden_title_quest == x[0]) {
+        cpu_u64(cpu, SNX_CPU_PC, x[30]);
+        return;
+    }
+    ((void (*)(void *, unsigned long long))startup.menu_native_quest_shortcut_draw)(cpu, pc);
+}
+
+static void startup_set_menu_drawing(bool install)
 {
     const uint64_t base = kGuestModules[2].base;
     if (!startup.menu_layout_supported) return;
+    menu_set_guest_hook(base + MENU_QUEST_SHORTCUT_DRAW, (void *)menu_draw_quest_shortcut,
+                        &startup.menu_native_quest_shortcut_draw, install);
     menu_set_guest_hook(base + MENU_SETTINGS_LIST_DRAW, (void *)menu_draw_list_backing,
                         &startup.menu_native_list_draw[0], install);
     menu_set_guest_hook(base + MENU_PROFILE_LIST_DRAW, (void *)menu_draw_list_backing,

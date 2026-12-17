@@ -8,7 +8,7 @@ enum {
     DIALOG_NPC_TYPE = 0x24a7810,
     DIALOG_NPC_ACTORS = 0xb8,
     DIALOG_NPC_BLACKOUT = 0x1d7, DIALOG_NPC_STATE = 0x1e0,
-    DIALOG_NPC_IDLE = 7, DIALOG_NPC_CLICK = 0x11f9230,
+    DIALOG_NPC_IDLE = 7, DIALOG_NPC_CLICK = 0x11f9230, DIALOG_NPC_CAN_ADVANCE = 0x11f9800,
     DIALOG_ACTOR_TEXT = 0x10, DIALOG_ACTOR_DATA_HANDLE = 0x38, DIALOG_ACTOR_STATE = 0x78,
     DIALOG_ACTOR_STYLE = 0x58, DIALOG_ACTOR_RIGHT_SIDE = 0x98,
     DIALOG_BUBBLE = 0, DIALOG_BOTTOM_BANNER = 1, DIALOG_TOP_BANNER = 2,
@@ -45,7 +45,8 @@ static std::u32string_view menu_narration_guest_text(void *cpu, uint64_t text)
     return {static_cast<const char32_t *>(startup_host_ptr(cpu, data)), static_cast<size_t>(length)};
 }
 
-static game_menu_rect menu_narration_bounds(void *cpu, uint64_t app, uint64_t npc, uint64_t &instruction_actor)
+static game_menu_rect menu_narration_bounds(void *cpu, uint64_t app, uint64_t npc,
+                                           uint64_t &instruction_actor, bool &awaits_gameplay)
 {
     const uint64_t base = kGuestModules[2].base;
     uint64_t actors;
@@ -69,6 +70,8 @@ static game_menu_rect menu_narration_bounds(void *cpu, uint64_t app, uint64_t np
         const uint64_t data = menu_reflected_object(cpu, actor + DIALOG_ACTOR_DATA_HANDLE);
         if (!data) continue;
         const int style = menu_read_int(cpu, data + DIALOG_ACTOR_STYLE);
+        if (style != DIALOG_BUBBLE && style != DIALOG_BOTTOM_BANNER && style != DIALOG_TOP_BANNER) continue;
+        awaits_gameplay = text.find(U"{NO_CLICK}") != std::u32string_view::npos;
         // Match the native draws, including the guest's integer rounding and mirrored speaker art.
         if (style == DIALOG_BUBBLE) {
             const uint64_t image = menu_reflected_object(cpu, base + DIALOG_BUBBLE_IMAGE_HANDLE);
@@ -77,7 +80,7 @@ static game_menu_rect menu_narration_bounds(void *cpu, uint64_t app, uint64_t np
             const float h = (float)menu_read_int(cpu, image + DIALOG_IMAGE_HEIGHT);
             const float inset = (float)(int)(185 * image_scale);
             const float x = menu_flag(cpu, data, DIALOG_ACTOR_RIGHT_SIDE) ? width - w - inset : inset;
-            if (text.find(U"{NO_CLICK}") == std::u32string_view::npos) instruction_actor = actor;
+            instruction_actor = actor;
             return {x, height + (int)(-460 * image_scale), w, h};
         }
         if (style == DIALOG_BOTTOM_BANNER)
@@ -208,7 +211,12 @@ static game_menu_target menu_game_dialog_button(void *cpu, const game_menu_view 
     uint64_t button = 0;
     // Only infer A from a single visible action. A choice may have disabled options as well.
     menu_count_dialog_buttons(cpu, modal, view->manager, 12, &count, &button);
-    return count == 1 ? menu_control(cpu, view, button, GAME_MENU_A, source, dest) : game_menu_target{};
+    if (count != 1) return {};
+    auto target = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
+    target.inline_glyph = GAME_MENU_INLINE_BUTTON;
+    // The label draw owns this prompt, including while the button animates in.
+    target.hide_prompt = 1;
+    return target;
 }
 
 static uint64_t menu_game_dialog_primary_list(void *cpu, uint64_t modal, const game_menu_target &button)
@@ -288,6 +296,7 @@ static void menu_capture_defeat(void *cpu, game_menu_view *view, uint64_t modal,
     uint64_t records;
     const unsigned count = map_vector_size(cpu, buttons + 0xc0, 0x40, 3, &records);
     if (!count) return;
+    const auto sole_action = menu_game_dialog_button(cpu, view, modal, source, dest);
     auto &focus = view->focus;
     focus.group = GAME_MENU_FOCUS_GAME_DIALOG;
     focus.default_slot = count;
@@ -297,8 +306,9 @@ static void menu_capture_defeat(void *cpu, game_menu_view *view, uint64_t modal,
         if (!menu_is_dialog_button(cpu, widget) || menu_read_pointer(cpu, widget + MENU_WIDGET_PARENT) != buttons)
             continue;
         const char *name = count == 1 ? "continue" : i == 0 ? "exit" : i == count - 1 ? "retry" : "garden";
-        menu_focus_node(view, i + 1, menu_control(cpu, view, widget, GAME_MENU_A, source, dest),
-                        0, 0, 0, 0, false, 0, name);
+        const auto target = sole_action.widget == widget ? sole_action :
+            menu_control(cpu, view, widget, GAME_MENU_A, source, dest);
+        menu_focus_node(view, i + 1, target, 0, 0, 0, 0, false, 0, name);
     }
     menu_capture_focus(view, view->surface);
     unsigned previous = 0;
@@ -389,20 +399,26 @@ static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app
     if (!npc || !menu_widget_rect(cpu, npc, view->manager, &bounds, 1) ||
         menu_read_int(cpu, npc + DIALOG_NPC_STATE) == DIALOG_NPC_IDLE) return false;
 
+    uint64_t instruction_actor = 0;
+    bool awaits_gameplay = false;
+    const bool blackout = menu_flag(cpu, npc, DIALOG_NPC_BLACKOUT);
+    const game_menu_rect bubble = menu_narration_bounds(cpu, app, npc, instruction_actor, awaits_gameplay);
+    // These lines stay up until the player performs a lawn action.
+    if (awaits_gameplay) return false;
+
     view->screen = "narration";
     view->owner = view->input_owner = npc;
     view->modal = 1;
-    if (menu_flag(cpu, npc, DIALOG_NPC_BLACKOUT)) return true;
-    uint64_t instruction_actor = 0;
-    const game_menu_rect bubble = menu_narration_bounds(cpu, app, npc, instruction_actor);
-    if (!(bubble.w > 0 && bubble.h > 0)) return true;
+    const unsigned long long args[] = {npc};
+    if (!(menu_query(cpu, DIALOG_NPC_CAN_ADVANCE, args, 1) & 1)) return true;
     game_menu_target advance = {};
     advance.widget = advance.listener = npc;
     advance.action_pc = map_call_entry(DIALOG_NPC_CLICK);
     advance.button = GAME_MENU_A;
     advance.enabled = advance.action_pc != 0;
-    advance.bounds = menu_surface_bounds(bubble, source, dest);
-    if (instruction_actor) {
+    advance.hide_prompt = blackout || bubble.w <= 0 || bubble.h <= 0;
+    advance.bounds = advance.hide_prompt ? view->surface : menu_surface_bounds(bubble, source, dest);
+    if (instruction_actor && !advance.hide_prompt) {
         advance.inline_glyph = GAME_MENU_INLINE_NARRATION;
         advance.inline_widget = instruction_actor;
     }
@@ -452,12 +468,10 @@ static void menu_capture_game_dialog(void *cpu, game_menu_view *view, uint64_t a
         if (primary_list && menu_has_type(cpu, menu_confirm_callback(cpu, primary_list, button.widget, 1),
                                           DIALOG_PLANT_PURCHASE_RECEIPT_CALLBACK)) {
             view->screen = "purchase-receipt";
-            button.selected_face = button.hide_prompt = button.enabled;
+            button.selected_face = button.enabled;
         }
-        if (menu_has_type(cpu, modal, DIALOG_AWARD_TYPE)) {
+        if (menu_has_type(cpu, modal, DIALOG_AWARD_TYPE))
             view->screen = "level-award";
-            button.compact_prompt = 1;
-        }
         menu_register_control(view, button, view->surface);
         return;
     }

@@ -75,7 +75,8 @@ class GameSurfaceOverlay {
 
     struct Image { unsigned texture, width, height; };
     struct Banner { Image image; std::wstring action; };
-    enum { sprite, fill, dot, clipped_sprite, focus_sprite, mower_progress, rounded, copied_art, back_arrow };
+    enum { sprite, fill, dot, clipped_sprite, focus_sprite, mower_progress, rounded, copied_art, back_arrow,
+           shovel_progress };
     Image mouse_{}, corner_{}, lawn_arrow_{}, buttons_[GAME_MENU_BUTTONS]{};
     Image footer_[3]{}, events_label_{}, events_stick_{}, loading_{}, unavailable_{};
     Image event_title_{};
@@ -321,6 +322,9 @@ class GameSurfaceOverlay {
         } else if (target.anchor == GAME_MENU_CENTER) {
             x = bounds.x + (bounds.w - w) / 2;
             y = bounds.y + (bounds.h - h) / 2;
+        } else if (target.anchor == GAME_MENU_SHOVEL_PROMPT) {
+            x = bounds.x + bounds.w * 0.14f - w * 0.5f;
+            y = bounds.y + bounds.h * 0.21f - h * 0.5f;
         } else if (target.anchor == GAME_MENU_CIRCULAR_INSET) {
             // Keep the hint over the upper-left rim and clear of the X or arrow in the center.
             x += (bounds.x + (bounds.w - w) * 0.5f - x) * 0.11f;
@@ -521,14 +525,19 @@ class GameSurfaceOverlay {
         const float h = w * lawn_arrow_.height / lawn_arrow_.width;
         constexpr double tau = 6.283185307179586;
         const float bob = cell.w * 0.023f * (float)std::sin(board.animation_time * tau);
+        const float tip_y = board.level_won ? board.aim_y : board.aim_y - cell.h * 0.02f + bob;
         glBindTexture(texture_2d, lawn_arrow_.texture);
-        quad({board.aim_x - w * 0.5f, board.aim_y - h - cell.h * 0.02f + bob, w, h}, width, height);
+        quad({board.aim_x - w * 0.5f, tip_y - h, w, h}, width, height);
     }
 
     void draw_gameplay(const game_menu_view &view, double time, int width, int height) const
     {
         const auto &board = view.gameplay;
         if (!board.show_cursor) return;
+        if (board.level_won) {
+            draw_lawn_arrow(board, width, height);
+            return;
+        }
         if (board.hold_progress > 0) {
             const auto &mower = board.mower_hold;
             const float diameter = std::min(mower.w, mower.h) * 0.92f;
@@ -545,7 +554,22 @@ class GameSurfaceOverlay {
         draw_corner_focus(view, focus, view.surface, width, height);
         focus.bounds = board.cell;
         draw_corner_focus(view, focus, view.surface, width, height, corner_focus_wave(focus.bounds, time));
-        draw_lawn_arrow(board, width, height);
+        if (board.shovel_holding) {
+            const auto &cell = board.cell;
+            const float d = std::min(cell.w, cell.h) * 0.54f;
+            const float x = cell.x + cell.w * 0.92f - d * 0.5f;
+            const float y = cell.y + cell.h * 0.83f - d * 0.5f;
+            glUniform1i(mode_, shovel_progress);
+            glUniform4f(tint_, 0.78f, 0.95f, 0.34f, board.shovel_progress);
+            quad({x, y, d, d}, width, height);
+            const float glyph = d * 0.57f;
+            glUniform4f(tint_, 1, 1, 1, 1);
+            draw_glyph_ink(GAME_MENU_B, {x + (d - glyph) * 0.5f, y + (d - glyph) * 0.5f, glyph, glyph},
+                           view.surface, width, height);
+            glUniform1i(mode_, sprite);
+        } else {
+            draw_lawn_arrow(board, width, height);
+        }
 
         if (board.seed_count) {
             const auto &surface = view.surface;
@@ -609,6 +633,14 @@ public:
             "  float a = 1.-smoothstep(0.,.035,min(max(y+.16-uv.x,uv.x-.52),"
             "                                      max(y-.14,.015-arrow)));"
             "  gl_FragColor = vec4(tint.rgb,a);"
+            " }"
+            " else if (mode == 9) {"
+            "  vec2 d = uv - .5;"
+            "  float r = length(d);"
+            "  float angle = fract(atan(d.x, -d.y) / 6.2831853 + 1.);"
+            "  float track = smoothstep(.31,.34,r) * (1.-smoothstep(.44,.46,r));"
+            "  vec3 ring = mix(vec3(.30,.33,.22), tint.rgb, 1.-step(tint.a, angle));"
+            "  gl_FragColor = vec4(mix(vec3(.09,.12,.07),ring,track),1.-smoothstep(.47,.5,r));"
             " }"
             " else gl_FragColor = texture2D(image, uv) * tint;"
             "}";

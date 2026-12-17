@@ -742,6 +742,15 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
     angle_surface surface = {0};
     guest_startup_video video = {0};
     screen_audit audit = {0};
+    unsigned width = 1280, height = 720;
+    if (route) {
+        const auto *size = getenv("PVZ2_AUDIT_SURFACE");
+        if (size && (sscanf_s(size, "%ux%u", &width, &height) != 2 ||
+                     width < 640 || width > 3840 || height < 360 || height > 2160)) {
+            fprintf(stderr, "aotprobe: invalid audit surface size\n");
+            return 0;
+        }
+    }
     if (route && !audit_parse(&audit, route)) {
         fprintf(stderr, "aotprobe: invalid audit route, expected screen[/focus]:action:screen[/focus] steps\n");
         return 0;
@@ -749,7 +758,7 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
     if (check_startup == 4) {
         egl = LoadLibraryW(L"libEGL.dll");
         gles = LoadLibraryW(L"libGLESv2.dll");
-        if (!egl || !gles || !angle_surface_open(&surface, egl, NULL, 1280, 720)) {
+        if (!egl || !gles || !angle_surface_open(&surface, egl, NULL, width, height)) {
             fprintf(stderr, "aotprobe: ANGLE setup failed at %s (Win32 %lu, EGL 0x%x)\n",
                     surface.step ? surface.step : "load EGL and GLES DLLs", GetLastError(), surface.error);
             if (gles) FreeLibrary(gles);
@@ -760,16 +769,19 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
         video.progress = desktop_draw_progress;
         if (route) {
             audit.surface = &surface;
+            audit.cpu = cpu;
             video.context = &audit;
             video.menu_present = audit_menu;
             video.input = audit_input;
             video.present = audit_present;
             video.web_link = audit_web_link;
+            video.inline_glyphs = (1u << GAME_MENU_BUTTONS) - 1;
         }
     }
     g_guest = &stops;
-    const guest_startup_result result = startup_run(disp, lo, cpu, scratch,
-                                                    call_startup_entry, L".", NULL, check_startup - 1, 1280, 720,
+    const guest_startup_result result = startup_run(disp, lo, cpu, scratch, call_startup_entry, L".",
+                                                    route ? _wgetenv(L"PVZ2_AUDIT_PACKAGE_ROOT") : NULL,
+                                                    check_startup - 1, width, height,
                                                     gles ? &video : NULL);
     g_guest = NULL;
     angle_surface_close(&surface);

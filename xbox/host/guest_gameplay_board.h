@@ -2,8 +2,11 @@
 #ifndef PVZ2_GUEST_GAMEPLAY_BOARD_H
 #define PVZ2_GUEST_GAMEPLAY_BOARD_H
 
+#include <string_view>
+
 enum {
     PLAY_BOARD_DIMENSIONS = 0xd8, PLAY_BOARD_PHASE = 0xe0, PLAY_BOARD_LEVEL = 0xe8,
+    PLAY_BOARD_FOOD_COUNT = 0x140, PLAY_PLANT_AT_CELL = 0x8fcd6c, PLAY_APPLY_FOOD_AT_POSITION = 0xc34e8c,
     PLAY_BOARD_ACTIVE_CURSORS = 0x3f0, PLAY_BOARD_PENDING_CURSOR = 0x408,
     PLAY_BOARD_CAMERA = 0x460, PLAY_BOARD_PAUSE_REGISTRY = 0x6c8,
     PLAY_CAMPAIGN_INTRO = 4, PLAY_PLAYING_LEVEL = 5, PLAY_LEVEL_WON = 7,
@@ -26,6 +29,7 @@ enum {
     PLAY_PLANT_EFFECTS = 0x9bb5d8, PLAY_SOUND_EVENT = 0xa38d18, PLAY_SOUND_MANAGER = 0x256a180,
     PLAY_WWISE_POST_SOUND = 0x167855c, PLAY_PLANT_SOUND_RETURN = 0x9bb6a0,
     PLAY_PLANT_SOUND_NAME = 0x1bc14fa,
+    PLAY_SHOVEL_PLANT_AT_POSITION = 0x1460808, PLAY_SHOVEL_GRID_ITEM_AT_POSITION = 0x1460a74,
     PLAY_GRID_LEFT = 200, PLAY_GRID_TOP = 160, PLAY_GRID_CELL_W = 64, PLAY_GRID_CELL_H = 76,
     PLAY_PLANT_FIRST_ROW_Y = 212,
 };
@@ -84,6 +88,16 @@ static game_menu_rect gameplay_board_bounds(const gameplay_grid &grid, const gam
     return {grid.pivot_x + grid.camera_scale * (grid.board_x - grid.pivot_x) + bounds.x * scale,
             grid.pivot_y + grid.camera_scale * (grid.board_y - grid.pivot_y) + bounds.y * scale,
             bounds.w * scale, bounds.h * scale};
+}
+
+static void gameplay_capture_lawn(game_gameplay_view &view, const gameplay_grid &grid,
+                                  const int32_t *source, const int32_t *dest)
+{
+    view.columns = grid.columns;
+    view.rows = grid.rows;
+    const game_menu_rect lawn = {PLAY_GRID_LEFT, PLAY_GRID_TOP, (float)(PLAY_GRID_CELL_W * grid.columns),
+                                 (float)(PLAY_GRID_CELL_H * grid.rows)};
+    view.lawn = menu_surface_bounds(gameplay_board_bounds(grid, lawn), source, dest);
 }
 
 static bool gameplay_packet_visible(void *cpu, uint64_t packet)
@@ -180,15 +194,11 @@ static void gameplay_placement_post_sound(void *cpu, unsigned long long pc)
 
 static void gameplay_update_plant_shadow(void *cpu, uint64_t board);
 
-static bool gameplay_tutorial_board(void *cpu, uint64_t board)
+static std::string_view gameplay_board_level(void *cpu, uint64_t board)
 {
     const auto *level = (const uint8_t *)startup_host_ptr(cpu, board + PLAY_BOARD_LEVEL);
-    if (level[0] & 1) return false;
-    const unsigned length = level[0] >> 1;
-    constexpr char prefix[] = "tutorial";
-    constexpr char plant_food_lesson[] = "egypt2";
-    return (length >= sizeof prefix && !memcmp(level + 1, prefix, sizeof prefix - 1)) ||
-           (length == sizeof plant_food_lesson - 1 && !memcmp(level + 1, plant_food_lesson, length));
+    if (level[0] & 1) return {};
+    return {reinterpret_cast<const char *>(level + 1), size_t(level[0] >> 1)};
 }
 
 static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t board,
@@ -202,11 +212,20 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
     }
     const int phase = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
     if (phase != PLAY_PLAYING_LEVEL) {
-        if (phase != PLAY_CAMPAIGN_INTRO || !gameplay_tutorial_board(cpu, board)) return false;
-        // The tutorial remains in its intro phase during the first planting lesson.
-        // It exposes the sun counter when the countdown hands over to the player.
-        const uint64_t sun_bank = map_hud_widget(cpu, "UISunBank");
-        if (!sun_bank || !(menu_read_int(cpu, sun_bank + PLAY_UI_SHOWN) & 1)) return false;
+        if (phase != PLAY_CAMPAIGN_INTRO) return false;
+        const auto level = gameplay_board_level(cpu, board);
+        const char *ready_widget;
+        if (level == "egypt2" || level == "egypt3") ready_widget = "UIPlantfood";
+        else if (level == "egypt4" || level == "egypt5") ready_widget = "UIPowerupHolder";
+        else if (level.size() > 8 && level.substr(0, 8) == "tutorial") ready_widget = "UISunBank";
+        else if (level == "pirate3" || level == "pirate11" || level == "pirate20" ||
+                 level == "cowboy1" || level == "future17" || level == "beach23" ||
+                 level == "fairytale2" || level == "fairytale8" || level == "roman1")
+            ready_widget = "UIPauseButton";
+        else return false;
+        // The Plant Food lesson hides the sun counter while its own HUD is interactive.
+        const uint64_t widget = map_hud_widget(cpu, ready_widget);
+        if (!widget || !(menu_read_int(cpu, widget + PLAY_UI_SHOWN) & 1)) return false;
     }
     const uint64_t pause = menu_read_pointer(cpu, board + PLAY_BOARD_PAUSE_REGISTRY);
     const unsigned long long pause_args[] = {pause};
@@ -216,11 +235,7 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
     if (!gameplay_read_grid(cpu, board, app, grid)) return false;
     game_gameplay_view *play = &view->gameplay;
     play->board = board;
-    play->columns = grid->columns;
-    play->rows = grid->rows;
-    const game_menu_rect lawn = {PLAY_GRID_LEFT, PLAY_GRID_TOP, (float)(PLAY_GRID_CELL_W * grid->columns),
-                                 (float)(PLAY_GRID_CELL_H * grid->rows)};
-    play->lawn = menu_surface_bounds(gameplay_board_bounds(*grid, lawn), source, dest);
+    gameplay_capture_lawn(*play, *grid, source, dest);
     const unsigned long long args[] = {board};
     const uint64_t bank = menu_query(cpu, PLAY_GET_BANK, args, 1);
     play->conveyor = menu_has_type(cpu, bank, PLAY_CONVEYOR_BANK);
@@ -358,6 +373,53 @@ static bool gameplay_cancel_controller_cursor(void *cpu, uint64_t board)
     const uint64_t entry = map_call_entry(PLAY_CURSOR_CANCEL);
     const unsigned long long args[] = {cursor};
     return !cursor || !entry || !startup_guest_callback_parallel(cpu, entry, args, 1);
+}
+
+struct gameplay_cell_position {
+    uint64_t reserved;
+    int32_t x, y;
+};
+static_assert(offsetof(gameplay_cell_position, x) == PLAY_CURSOR_POSITION);
+
+static gameplay_cell_position gameplay_center_of_cell(unsigned column, unsigned row)
+{
+    return {0, PLAY_GRID_LEFT + (int)column * PLAY_GRID_CELL_W + PLAY_GRID_CELL_W / 2,
+               PLAY_GRID_TOP + (int)row * PLAY_GRID_CELL_H + PLAY_GRID_CELL_H / 2};
+}
+
+static bool gameplay_can_feed_cell(void *cpu, uint64_t board, int column, int row)
+{
+    if (gameplay_native.board != board || column < 0 || row < 0 ||
+        (unsigned)column >= gameplay_native.grid.columns || (unsigned)row >= gameplay_native.grid.rows ||
+        !*(const uint8_t *)startup_host_ptr(cpu, board + PLAY_BOARD_FOOD_COUNT)) return false;
+    const unsigned long long cell_args[] = {(unsigned)column, (unsigned)row};
+    return map_call_entry(PLAY_APPLY_FOOD_AT_POSITION) && menu_query(cpu, PLAY_PLANT_AT_CELL, cell_args, 2);
+}
+
+static bool gameplay_feed_cell(void *cpu, unsigned column, unsigned row)
+{
+    // The native release handler validates the plant and spends the food using only the position.
+    const uint64_t apply = map_call_entry(PLAY_APPLY_FOOD_AT_POSITION);
+    const auto position = gameplay_center_of_cell(column, row);
+    const unsigned long long args[] = {startup_guest_ptr(cpu, &position)};
+    return !startup_guest_callback_parallel(cpu, apply, args, 1);
+}
+
+static bool gameplay_shovel_cell(void *cpu, uint64_t board, unsigned column, unsigned row)
+{
+    const uint64_t app = gameplay_lawn_app(cpu);
+    if (gameplay_native.board != board || !app || menu_read_pointer(cpu, app + MENU_APP_BOARD) != board ||
+        column >= gameplay_native.grid.columns || row >= gameplay_native.grid.rows) return true;
+    const uint64_t plant = map_call_entry(PLAY_SHOVEL_PLANT_AT_POSITION);
+    const uint64_t grid_item = map_call_entry(PLAY_SHOVEL_GRID_ITEM_AT_POSITION);
+    if (!plant || !grid_item) return true;
+
+    // Both native shovel routines read the board position from the cursor's position fields.
+    const auto position = gameplay_center_of_cell(column, row);
+    const unsigned long long args[] = {startup_guest_ptr(cpu, &position)};
+    unsigned long long handled = 0;
+    if (startup_guest_callback_parallel(cpu, plant, args, 1, &handled)) return false;
+    return (handled & 1) || !startup_guest_callback_parallel(cpu, grid_item, args, 1);
 }
 
 static int gameplay_plant_y(void *cpu, uint64_t cursor, int row)

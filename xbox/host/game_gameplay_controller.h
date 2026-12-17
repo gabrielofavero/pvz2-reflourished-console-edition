@@ -5,12 +5,12 @@
 #include "game_grid_cursor.h"
 
 struct game_gameplay_controller : game_grid_cursor {
-    uint64_t board, preview_seed, conveyor_seed;
+    uint64_t board, preview_seed, conveyor_seed, shovel_device, reward;
     unsigned seed, power;
     int preview_column, preview_row;
-    double hold_start, collect_at;
-    bool holding_mower, preview_ready;
-    float hold_progress;
+    double hold_start, collect_at, shovel_start;
+    bool holding_mower, holding_shovel, preview_ready;
+    float hold_progress, shovel_progress;
 };
 
 typedef struct {
@@ -39,11 +39,18 @@ static inline unsigned gameplay_seed_index(const game_gameplay_controller &state
     return state.seed < board.seed_count ? state.seed : board.seed_count - 1;
 }
 
+static inline void gameplay_cancel_shovel(game_gameplay_controller &state)
+{
+    state.holding_shovel = false;
+    state.shovel_progress = 0;
+}
+
 static inline void gameplay_suspend(game_gameplay_controller &state)
 {
     state.input_active = false;
     state.holding_mower = false;
     state.hold_progress = 0;
+    gameplay_cancel_shovel(state);
 }
 
 static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &state, const game_gameplay_view &board,
@@ -64,6 +71,10 @@ static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &
     const int first = board.mower_enabled && (board.mower_lanes || state.column < 0) ? -1 : 0;
     const int previous_column = state.column, previous_row = state.row;
     const bool moved = game_grid_move(state, pad, first, board.columns, board.rows);
+    if (!(pad.buttons & (1u << GAME_MENU_B)) || !board.shovel_enabled || board.power_active ||
+        board.tool_active || state.column != previous_column || state.row != previous_row ||
+        state.shovel_device != pad.device)
+        gameplay_cancel_shovel(state);
 
     if (board.conveyor || board.seed_count) state.seed = gameplay_seed_index(state, board);
     if (board.seed_count) {
@@ -105,6 +116,8 @@ static inline void gameplay_present_cursor(game_gameplay_view &view, const game_
     view.cell = {view.lawn.x + w * column, view.lawn.y + h * row, w, h};
     view.aim_x = view.lawn.x + w * state.aim_x;
     view.aim_y = view.lawn.y + h * (state.aim_y - 0.5f);
+    view.shovel_holding = state.holding_shovel;
+    view.shovel_progress = state.shovel_progress;
     if (view.seed_count) {
         const unsigned seed = gameplay_seed_index(state, view);
         if (!(view.seed_native_focus & (1u << seed))) view.seed_focus = view.seeds[seed];
@@ -114,6 +127,52 @@ static inline void gameplay_present_cursor(game_gameplay_view &view, const game_
         view.hold_progress = state.hold_progress;
     }
     view.animation_time = state.last_time;
+}
+
+static inline bool gameplay_move_reward_cursor(game_gameplay_controller &state, const game_gameplay_view &view,
+                                               game_menu_rect surface, const game_menu_pad &pad)
+{
+    const bool entering = !state.input_active || state.device != pad.device;
+    const float dt = entering ? 0.0f : (float)fmin(0.05, fmax(0.0, pad.time - state.last_time));
+    state.device = pad.device;
+    state.input_active = true;
+    state.last_time = pad.time;
+    if (entering) state.stick_armed = false;
+
+    float x = (float)(((pad.buttons & GAME_MENU_RIGHT) != 0) - ((pad.buttons & GAME_MENU_LEFT) != 0));
+    float y = (float)(((pad.buttons & GAME_MENU_DOWN) != 0) - ((pad.buttons & GAME_MENU_UP) != 0));
+    float magnitude = sqrtf(pad.x * pad.x + pad.y * pad.y);
+    constexpr float deadzone = 0.22f;
+    if (magnitude <= deadzone) state.stick_armed = true;
+    float speed = 4.0f;
+    if (!x && !y) {
+        if (!state.stick_armed || magnitude <= deadzone) return false;
+        x = pad.x / magnitude;
+        y = -pad.y / magnitude;
+        speed = 6.5f * fminf(1, (magnitude - deadzone) / (1 - deadzone));
+    } else if (x && y) {
+        x *= 0.70710678f;
+        y *= 0.70710678f;
+    }
+
+    const float w = view.lawn.w / view.columns, h = view.lawn.h / view.rows;
+    state.aim_x = game_grid_clamp(state.aim_x + x * speed * dt, (surface.x - view.lawn.x) / w,
+                                (surface.x + surface.w - 1 - view.lawn.x) / w);
+    state.aim_y = game_grid_clamp(state.aim_y + y * speed * dt, (surface.y - view.lawn.y) / h,
+                                (surface.y + surface.h - 1 - view.lawn.y) / h);
+    return dt > 0;
+}
+
+static inline bool gameplay_cursor_reached_reward(const game_gameplay_view &view, float x, float y, float dx, float dy)
+{
+    // Check the cursor's path so a fast sweep can reach the drop between frames.
+    const float length_squared = dx * dx + dy * dy;
+    if (!length_squared) return false;
+    const float rx = view.reward_x - x, ry = view.reward_y - y;
+    const float t = game_grid_clamp((rx * dx + ry * dy) / length_squared, 0, 1);
+    const float miss_x = rx - dx * t, miss_y = ry - dy * t;
+    constexpr float radius = 0.14f;
+    return miss_x * miss_x + miss_y * miss_y <= radius * radius;
 }
 
 #endif

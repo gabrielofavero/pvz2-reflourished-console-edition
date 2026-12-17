@@ -26,6 +26,20 @@ function run-pc {
     Start-Process -FilePath $pvz2Dev.PcExe -WorkingDirectory (Split-Path -Parent $pvz2Dev.PcExe) -ErrorAction Stop
 }
 
+function play-pc {
+    [CmdletBinding()]
+    param([string]$Package)
+
+    $ErrorActionPreference = 'Stop'
+    if (-not $Package) {
+        $Package = Get-DevXboxPackages $pvz2Dev.XboxOut |
+            Sort-Object { [version]($_.Name -split '_')[1] } -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+        if (-not $Package) { throw 'Run build-xbox first or supply play-pc -Package <signed Xbox APPX>.' }
+    }
+    & (Join-Path $pvz2Dev.Root 'scripts\play-pc.ps1') -Package $Package -WorkRoot $pvz2Dev.WorkRoot
+}
+
 function build-pc {
     [CmdletBinding()]
     param([string]$Apk)

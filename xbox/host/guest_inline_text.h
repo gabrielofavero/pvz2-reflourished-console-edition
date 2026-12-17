@@ -3,13 +3,14 @@
 #define PVZ2_GUEST_INLINE_TEXT_H
 
 enum {
-    INLINE_REVIEW_SVC = 4101, INLINE_NARRATION_SVC = 4102, INLINE_ROCK_SVC = 4103,
+    INLINE_WORLD_DETAILS_SVC = 4101, INLINE_NARRATION_SVC = 4102, INLINE_ROCK_SVC = 4103,
     INLINE_ADD_PLAYER_SVC = 4104, INLINE_ADD_PLAYER_RETURN = 0x5f6ae8,
     INLINE_TEXT_MEASURE = 0x16b5150, INLINE_LAYOUT_POINT = 0x16b386c,
     INLINE_LAYOUT_LINE = 0x16b3b9c, INLINE_LAYOUT_RECT = 0x16b3f6c,
     INLINE_LAYOUT_DRAW = 0x16b6be0, INLINE_LAYOUT_DESTROY = 0x16b5c2c, INLINE_LAYOUT_FREE = 0x531570,
     INLINE_TEXT_ENSURE_LAYOUT = 0x16511dc, INLINE_TEXT_CACHE = 0xb8,
     INLINE_TEXT_DESCRIPTION = 0xc0, INLINE_TEXT_DESCRIPTION_FONT = 0x8,
+    INLINE_TEXT_DRAW = 0x165129c, INLINE_TEXT_RECT_WIDTH = 0x30, INLINE_TEXT_COLOR = 0x40,
     INLINE_HOT_BUTTON_DRAW = 0x8bda60, INLINE_HOT_BUTTON_CHILD = 0x248,
     INLINE_LAYOUT_VERTICES = 0x38, INLINE_LAYOUT_TRIANGLES = 0x44,
     INLINE_VERTEX_STRIDE = 0x20, INLINE_GRAPHICS_TRANSLATION = 0x10, INLINE_GRAPHICS_CLIP = 0x28,
@@ -28,6 +29,7 @@ static uint64_t startup_menu_frame_selection(const game_menu_view &view)
 
 static const game_menu_target *menu_inline_target(const game_menu_view &view, uint64_t selected)
 {
+    if (view.inline_notice.enabled) return &view.inline_notice;
     for (unsigned i = 0; i < view.target_count; ++i) {
         const auto &target = view.targets[i];
         if (target.enabled && target.inline_glyph) return &target;
@@ -46,8 +48,11 @@ static void startup_capture_inline_text(void *cpu, const game_menu_view &view, u
     if (!startup.menu_layout_supported || !startup.video || !startup.video->inline_glyphs ||
         !startup.input.menu_pad.enabled || startup.keyboard || !view.manager) return;
     const auto *target = menu_inline_target(view, selected);
-    if (!target || !target->widget || target->button >= GAME_MENU_BUTTONS ||
-        !(startup.video->inline_glyphs & (1u << target->button))) return;
+    if (!target || !target->widget) return;
+    const bool text_only = target->inline_glyph == GAME_MENU_INLINE_TUTORIAL_ADVICE &&
+                           target->button == GAME_MENU_BUTTONS;
+    if (!text_only && (target->button >= GAME_MENU_BUTTONS ||
+        !(startup.video->inline_glyphs & (1u << target->button)))) return;
     const uint64_t base = kGuestModules[2].base;
     if (!startup_has_code(base + INLINE_TEXT_MEASURE)) return;
     if (target->inline_glyph != GAME_MENU_INLINE_BUTTON &&
@@ -260,13 +265,13 @@ static bool menu_inline_draw_prefix(void *cpu, uint64_t layout, uint64_t graphic
     return drawn;
 }
 
-static bool menu_inline_font_rect(void *cpu)
+static bool menu_inline_font_rect(void *cpu, uint64_t label)
 {
     const auto *x = cpu_x(cpu);
-    if (x[6]) return false; // Review passes its untransformed font style.
+    if (x[6]) return false;
     const float rect[] = {menu_inline_scalar(cpu, 0), menu_inline_scalar(cpu, 1),
                           menu_inline_scalar(cpu, 2), menu_inline_scalar(cpu, 3)};
-    const unsigned long long args[] = {x[0], x[2], x[3], x[4], x[5]};
+    const unsigned long long args[] = {x[0], label, x[3], x[4], x[5]};
     unsigned long long layout = 0;
     return menu_inline_call(cpu, INLINE_LAYOUT_RECT, args, 5, &layout, rect, 4) &&
            menu_inline_draw_prefix(cpu, layout, x[1], x[0], rect[0] + rect[2] * 0.5f);
@@ -364,6 +369,64 @@ static bool menu_inline_font_line(void *cpu, uint64_t font, uint64_t graphics, u
     return !style && menu_inline_draw_line(cpu, font, graphics, color, line, baseline, text, false);
 }
 
+static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
+                                    game_menu_rect line, const gameplay_advice_instruction &instruction)
+{
+    const float baseline = line.y + line.h * 0.5f;
+    if (instruction.button < GAME_MENU_BUTTONS)
+        return menu_inline_draw_line(cpu, font, graphics, color, line, baseline, instruction.text, true);
+
+    const uint64_t layout = menu_inline_make_run(cpu, font, color, instruction.text, baseline, &line);
+    const auto run = menu_inline_measure_layout(cpu, layout);
+    bool drawn = false;
+    if (run.address && run.ink.w > 0) {
+        const float scale = fminf(1, line.w / run.ink.w);
+        if (scale >= 0.75f) {
+            const float left = line.x + (line.w - run.ink.w * scale) * 0.5f;
+            menu_inline_move_layout(run, scale, left - run.ink.x * scale, baseline);
+            drawn = menu_inline_draw_layout(cpu, layout, graphics);
+        }
+    }
+    menu_inline_free_layout(cpu, layout);
+    return drawn;
+}
+
+static void menu_draw_tutorial_advice(void *cpu, unsigned long long pc)
+{
+    const auto *x = cpu_x(cpu);
+    const uint64_t advice = startup.menu_inline_target.widget;
+    const uint64_t label = x[0];
+    if (x[30] == kGuestModules[2].base + PLAY_ADVICE_LABEL_RETURN &&
+        menu_inline_matches(cpu, GAME_MENU_INLINE_TUTORIAL_ADVICE, advice) &&
+        label == menu_read_pointer(cpu, advice + PLAY_ADVICE_LABEL)) {
+        const auto *instruction = gameplay_tutorial_instruction(cpu, advice);
+        const unsigned long long args[] = {label};
+        const uint64_t description = menu_read_pointer(cpu, label + INLINE_TEXT_DESCRIPTION);
+        if (instruction && description && menu_inline_call(cpu, INLINE_TEXT_ENSURE_LAYOUT, args, 1)) {
+            const auto layout = menu_inline_measure_layout(cpu, menu_read_pointer(cpu, label + INLINE_TEXT_CACHE));
+            if (layout.address) {
+                const float width = fmaxf(layout.ink.w, (float)menu_read_int(cpu, description + INLINE_TEXT_RECT_WIDTH));
+                const auto &ink = layout.ink;
+                const game_menu_rect line = {ink.x + (ink.w - width) * 0.5f, ink.y, width, ink.h};
+                const uint64_t font = menu_read_pointer(cpu, description + INLINE_TEXT_DESCRIPTION_FONT);
+                if (font && menu_inline_advice_text(cpu, font, x[1], description + INLINE_TEXT_COLOR,
+                                                   line, *instruction)) {
+                    cpu_u64(cpu, SNX_CPU_PC, x[30]);
+                    return;
+                }
+            }
+        }
+    }
+    ((void (*)(void *, unsigned long long))startup.menu_native_text_draw)(cpu, pc);
+}
+
+static void startup_set_tutorial_advice_drawing(bool install)
+{
+    if (!startup.menu_layout_supported) return;
+    menu_set_guest_hook(kGuestModules[2].base + INLINE_TEXT_DRAW, (void *)menu_draw_tutorial_advice,
+                        &startup.menu_native_text_draw, install);
+}
+
 static bool menu_inline_add_player(void *cpu)
 {
     const auto *x = cpu_x(cpu);
@@ -381,12 +444,12 @@ static void menu_draw_boost_focus(void *cpu);
 
 static bool startup_inline_draw_svc(void *cpu, uint32_t imm)
 {
-    if (imm < INLINE_REVIEW_SVC || imm > INLINE_ADD_PLAYER_SVC) return false;
+    if (imm < INLINE_WORLD_DETAILS_SVC || imm > INLINE_ADD_PLAYER_SVC) return false;
     bool drawn = false;
     if (startup_current_thread(cpu) == &startup.main_thread) {
         if (imm == INLINE_ROCK_SVC) menu_draw_boost_focus(cpu);
         if (startup.menu_inline_target.inline_glyph) {
-            if (imm == INLINE_REVIEW_SVC) drawn = menu_draw_map_review_inline(cpu);
+            if (imm == INLINE_WORLD_DETAILS_SVC) drawn = menu_draw_map_world_details_inline(cpu);
             else if (imm == INLINE_NARRATION_SVC)
                 drawn = menu_draw_narration_inline(cpu, kGuestModules[2].base + DIALOG_NARRATION_INSTRUCTION_RETURN);
             else if (imm == INLINE_ROCK_SVC) drawn = menu_inline_rock(cpu);

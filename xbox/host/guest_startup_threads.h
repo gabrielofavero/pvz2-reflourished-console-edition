@@ -174,12 +174,13 @@ static int startup_guest_callback(void *cpu, unsigned long long entry,
 }
 
 static int startup_guest_callback_parallel(void *cpu, unsigned long long entry,
-                                           const unsigned long long *args, unsigned count)
+                                           const unsigned long long *args, unsigned count,
+                                           unsigned long long *result = nullptr)
 {
     /* Like native surface callbacks, these actions can wait for a guest asset job. */
     startup.main_thread.running_unlocked = 1;
     LeaveCriticalSection(&startup.execution);
-    const int fault = startup_guest_callback(cpu, entry, args, count);
+    const int fault = startup_guest_callback_result(cpu, entry, args, count, result);
     EnterCriticalSection(&startup.execution);
     startup.main_thread.running_unlocked = 0;
     return fault || startup.worker_fault;

@@ -50,7 +50,7 @@ static void zen_capture_sprout_bank(void *cpu, game_menu_view *view,
                                  bounds.y + (bounds.h - size) * 0.5f, size, size};
     const unsigned long long args[] = {bank, (uint32_t)(plus.x + plus.w * 0.5f), (uint32_t)(plus.y + plus.h * 0.5f)};
     if (menu_query(cpu, MENU_UI_HIT_TEST, args, 3) & 1)
-        map_register_hud(view, bank, GAME_MENU_Y, plus, source, dest);
+        map_register_hud(view, bank, GAME_MENU_Y, plus, source, dest, GAME_MENU_INLINE_NONE);
 }
 
 static uint64_t zen_shovel(void *cpu, uint64_t hud)
@@ -206,7 +206,8 @@ static void menu_capture_shop_dialog(void *cpu, game_menu_view *view, uint64_t m
         }
         if (cancel || accept) {
             const uint64_t button = cancel ? cancel : accept;
-            auto primary = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
+            auto primary = menu_game_dialog_button(cpu, view, modal, source, dest);
+            if (primary.widget != button) primary = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
             const uint64_t first = menu_read_pointer(cpu, list + 0xc0);
             const uint64_t last = menu_read_pointer(cpu, list + 0xc8);
             // Store and Sprouts use the sole native list action for the price and receipt.

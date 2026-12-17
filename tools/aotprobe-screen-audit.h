@@ -3,19 +3,22 @@
 #define AOTPROBE_SCREEN_AUDIT_H
 
 typedef struct {
-    char from[48], to[48], text[25];
-    unsigned buttons, row_id;
+    char from[96], to[96], text[25];
+    unsigned buttons, row_id, hold_frames;
     float x, y;
-    bool keyboard, link, hold, unchanged;
+    bool keyboard, link, wait, advance, unchanged;
 } audit_step;
 
 typedef struct {
     angle_surface *surface;
-    audit_step steps[16];
+    void *cpu;
+    audit_step steps[32];
     unsigned count, next, stable;
-    unsigned row_direction, row_cooldown, target_fps;
+    unsigned row_direction, row_cooldown, target_fps, advance_cooldown;
     unsigned web_requests, expected_link, suspended_frames;
     unsigned held_buttons, hold_frames;
+    float held_x, held_y;
+    bool advance_ready;
     const char *screen;
     int settings_fps, sent, done;
     bool dismiss_keyboard, unexpected_transition;
@@ -49,6 +52,15 @@ static bool audit_parse_action(audit_step *step, const char *action)
         step->link = true;
         return true;
     }
+    if (!strcmp(action, "wait")) {
+        step->wait = true;
+        return true;
+    }
+    if (!strcmp(action, "advance")) {
+        step->buttons = 1u << GAME_MENU_A;
+        step->advance = true;
+        return true;
+    }
     if (!strncmp(action, "commit=", 7)) {
         const char *value = action + 7;
         const size_t length = strlen(value);
@@ -63,7 +75,7 @@ static bool audit_parse_action(audit_step *step, const char *action)
 
 static int audit_parse(screen_audit *audit, const char *spec)
 {
-    char copy[2048];
+    char copy[4096];
     if (!*spec || strlen(spec) >= sizeof copy) return 0;
     strcpy_s(copy, sizeof copy, spec);
     char *context = NULL;
@@ -89,13 +101,22 @@ static int audit_parse(screen_audit *audit, const char *spec)
                 return 0;
             step->row_id = (unsigned)id;
         }
-        step->hold = strncmp(button, "hold=", 5) == 0;
+        const bool hold = strncmp(button, "hold=", 5) == 0;
         step->unchanged = strncmp(button, "ignore=", 7) == 0;
-        if (step->hold) button += 5;
+        if (hold) {
+            button += 5;
+            step->hold_frames = 30;
+            if (char *duration = strchr(button, '*')) {
+                *duration++ = 0;
+                char *end;
+                const unsigned long frames = strtoul(duration, &end, 10);
+                if (*end || frames < 2 || frames > 600) return 0;
+                step->hold_frames = (unsigned)frames;
+            }
+        }
         if (step->unchanged) button += 7;
         if (!audit_parse_action(step, button) || (step->keyboard && strcmp(token, "keyboard"))) return 0;
-        if ((step->hold || step->unchanged) && (step->keyboard || step->link)) return 0;
-        if (step->hold && (!step->buttons || step->buttons >= GAME_MENU_UP)) return 0;
+        if ((hold || step->unchanged) && (step->keyboard || step->link || step->wait || step->advance)) return 0;
         const bool same = strcmp(token, to) == 0;
         if (same != (step->link || step->unchanged)) return 0;
         strcpy_s(step->from, sizeof step->from, token);
@@ -110,22 +131,60 @@ static int audit_parse(screen_audit *audit, const char *spec)
 
 static int audit_target_available(const game_menu_view *view, uint64_t selected, const audit_step *step)
 {
-    if (step->keyboard || step->unchanged) return true;
+    if (step->keyboard || step->unchanged || step->wait) return true;
     if (step->buttons >= GAME_MENU_UP || step->x || step->y) return view->input_owner != 0;
     const unsigned row = game_menu_row_index(view, selected);
     if (step->row_id)
         return row < view->row_count && view->rows[row].id == step->row_id && view->rows[row].action.enabled;
     for (unsigned i = 0; i < view->target_count; ++i)
         if (view->targets[i].enabled && (step->buttons & (1u << view->targets[i].button))) return 1;
+    if (view->gameplay.board && step->buttons == (1u << GAME_MENU_A))
+        return view->gameplay.reward || view->gameplay.seed_count || view->gameplay.tool_active ||
+               view->gameplay.power_active;
+    if (view->gameplay.seed_count && (step->buttons & ((1u << GAME_MENU_LB) | (1u << GAME_MENU_RB)))) return 1;
     return step->buttons == (1u << GAME_MENU_A) && row < view->row_count && view->rows[row].action.enabled;
 }
 
-static bool audit_screen_matches(const char *screen, const char *focus, const char *expected)
+static bool audit_screen_matches(void *cpu, const game_menu_view &view, const char *screen, const char *focus,
+                                 uint64_t board, const char *expected)
 {
-    const char *separator = strchr(expected, '/');
-    if (!separator) return strcmp(screen, expected) == 0;
-    return focus && strlen(screen) == static_cast<size_t>(separator - expected) &&
-           !strncmp(screen, expected, separator - expected) && !strcmp(focus, separator + 1);
+    const std::string_view spec = expected;
+    const auto predicate = spec.find('?');
+    const auto name = spec.substr(0, predicate);
+    const auto separator = name.find('/');
+    if (name.substr(0, separator) != screen) return false;
+    if (separator != std::string_view::npos) {
+        const auto label = name.substr(separator + 1);
+        if (focus ? label != focus : !board || label != gameplay_board_level(cpu, board)) return false;
+    }
+    if (predicate == std::string_view::npos) return true;
+    if (!board) return false;
+
+    const auto &cursor = startup.gameplay_controller;
+    for (auto remaining = spec.substr(predicate + 1); !remaining.empty();) {
+        const auto next = remaining.find('&');
+        const auto test = remaining.substr(0, next);
+        const auto equals = test.find('=');
+        if (equals == std::string_view::npos) return false;
+        auto key = test.substr(0, equals), value = test.substr(equals + 1);
+        int actual;
+        if (key == "food") actual = menu_read_int(cpu, board + PLAY_BOARD_FOOD_COUNT) & 255;
+        else if (key == "sun") actual = menu_read_int(cpu, board + 0x184);
+        else if (key == "phase") actual = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
+        else if (key == "column") actual = cursor.column;
+        else if (key == "row") actual = cursor.row;
+        else if (key == "seed") actual = (int)cursor.seed;
+        else if (key == "power") actual = view.gameplay.power_active;
+        else if (key == "reward") actual = view.gameplay.reward != 0;
+        else if (key == "advice") actual = view.inline_notice.enabled;
+        else return false;
+        char number[16];
+        snprintf(number, sizeof number, "%d", actual);
+        if (value != number) return false;
+        if (next == std::string_view::npos) return true;
+        remaining.remove_prefix(next + 1);
+    }
+    return false;
 }
 
 static void audit_menu(void *context, const game_menu_view *view, uint64_t selected, int active)
@@ -142,6 +201,8 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
     if (audit->settings_fps && !strcmp(screen, "settings") && audit->target_fps)
         screen = audit->target_fps == 30 ? "settings-30" : "settings-60";
     const char *focus = view->focus.nodes[view->focus.selected].name;
+    const uint64_t app = gameplay_lawn_app(audit->cpu);
+    const uint64_t board = app ? menu_read_pointer(audit->cpu, app + MENU_APP_BOARD) : 0;
     if (!audit->screen || strcmp(audit->screen, screen)) {
         audit->screen = screen;
         audit->stable = 0;
@@ -149,6 +210,8 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
         fflush(stdout);
     }
     const audit_step *step = &audit->steps[audit->next];
+    const bool source = audit_screen_matches(audit->cpu, *view, screen, focus, board, step->from);
+    audit->advance_ready = step->advance && source && audit_target_available(view, selected, step);
     audit->row_direction = 0;
     if (!audit->sent && step->row_id && !strcmp(screen, step->from)) {
         const unsigned row = game_menu_row_index(view, selected);
@@ -157,7 +220,7 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
                 audit->row_direction = i < row ? GAME_MENU_UP : GAME_MENU_DOWN;
         }
     }
-    const bool destination = audit_screen_matches(screen, focus, step->to);
+    const bool destination = audit_screen_matches(audit->cpu, *view, screen, focus, board, step->to);
     if (audit->sent && step->unchanged && !destination && !audit->unexpected_transition) {
         audit->unexpected_transition = true;
         printf("audit unexpected transition from %s to %s\n", step->from, screen);
@@ -165,7 +228,7 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
     }
     const int matches = audit->sent ? destination && !audit->unexpected_transition &&
                                      (!step->link || audit->web_requests == audit->expected_link) :
-        audit_screen_matches(screen, focus, step->from) && audit_target_available(view, selected, step);
+        source && audit_target_available(view, selected, step);
     audit->stable = matches ? audit->stable + 1 : 0;
 }
 
@@ -189,6 +252,8 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
     if (audit->hold_frames) {
         --audit->hold_frames;
         queue->menu_pad.buttons = audit->held_buttons;
+        queue->menu_pad.x = audit->held_x;
+        queue->menu_pad.y = audit->held_y;
         return;
     }
     if (audit->row_direction) {
@@ -200,8 +265,16 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
         return;
     }
     audit->row_cooldown = 0;
-    if (audit->stable < 24) return;
     const audit_step *step = &audit->steps[audit->next];
+    if (audit->advance_cooldown) --audit->advance_cooldown;
+    const bool native_route = strchr(step->from, '?') || strchr(step->to, '?');
+    if (audit->stable < (native_route && !step->unchanged ? 8u : 24u)) {
+        if (audit->sent && audit->advance_ready && !audit->advance_cooldown) {
+            queue->menu_pad.buttons = step->buttons;
+            audit->advance_cooldown = 12;
+        }
+        return;
+    }
     if (audit->sent) {
         printf("audit reached: %s\n", step->to);
         if (++audit->next == audit->count) audit->done = 1;
@@ -219,10 +292,13 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
         }
         printf("audit action: %s -> %s\n", step->from, step->to);
         if (step->link) audit->expected_link = audit->web_requests + 1;
-        if (step->hold) {
+        if (step->hold_frames) {
             audit->held_buttons = step->buttons;
-            audit->hold_frames = 30;
+            audit->held_x = step->x;
+            audit->held_y = step->y;
+            audit->hold_frames = step->hold_frames - 1;
         }
+        if (step->advance) audit->advance_cooldown = 12;
         queue->menu_pad.buttons = step->buttons;
         queue->menu_pad.x = step->x;
         queue->menu_pad.y = step->y;

@@ -18,6 +18,7 @@ param(
     [string]$WatchXbox,
     [ValidateRange(1, 3600)][int]$WatchSeconds = 30,
     [ValidateRange(1, 3600)][int]$RouteTimeoutSeconds = 240,
+    [ValidateSet('1280x720','1920x1080','3840x2160')][string]$Surface = '1280x720',
     [string]$OutDir
 )
 
@@ -135,29 +136,38 @@ function Watch-XboxReports([string]$Address) {
     Get-XboxEvidence $latest $path $state
 }
 
-function Invoke-Replay($Case, [string]$AuditObb) {
-    $caseDir = (New-Item -ItemType Directory -Path (Join-Path $OutDir $Case.id)).FullName
-    Copy-Item -LiteralPath (Join-Path $ProfileRoot 'No_Backup') -Destination $caseDir -Recurse
-    $guestData = Join-Path $ProfileRoot 'Android\data'
+function Invoke-ReplayCase($Case, [string]$CaseDir, [string]$Scratch, [string]$SavedProfile) {
+    Copy-Item -LiteralPath (Join-Path $SavedProfile 'No_Backup') -Destination $Scratch -Recurse
+    $guestData = Join-Path $SavedProfile 'Android\data'
     if (Test-Path -LiteralPath $guestData -PathType Container) {
-        $android = New-Item -ItemType Directory -Path (Join-Path $caseDir 'Android')
+        $android = New-Item -ItemType Directory -Path (Join-Path $Scratch 'Android')
         Copy-Item -LiteralPath $guestData -Destination $android.FullName -Recurse
     }
-    $localObb = Join-Path $caseDir 'Android\obb\com.ea.game.pvz2_rfl\main.675.com.ea.game.pvz2_rfl.obb'
-    New-Item -ItemType Directory -Path (Split-Path -Parent $localObb) -Force | Out-Null
-    New-Item -ItemType HardLink -Path $localObb -Target $AuditObb | Out-Null
+    if (-not $packageRoot) {
+        $localObb = Join-Path $Scratch $obbRelative
+        New-Item -ItemType Directory -Path (Split-Path -Parent $localObb) -Force | Out-Null
+        Copy-Item -LiteralPath $Obb -Destination $localObb
+    }
     $dll = Join-Path $GuestDir 'pvz2_native.dll'
     $img = Join-Path $GuestDir 'pvz2_guest.img'
     $stdout = Join-Path $caseDir 'replay.log'
     $stderr = Join-Path $caseDir 'errors.log'
     $arguments = 'audit "{0}" "{1}" "{2}"' -f $dll, $img, $Case.steps
-    $options = @{ FilePath = $Probe; ArgumentList = $arguments; WorkingDirectory = $caseDir
+    $options = @{ FilePath = $Probe; ArgumentList = $arguments; WorkingDirectory = $Scratch
         RedirectStandardOutput = $stdout; RedirectStandardError = $stderr; NoNewWindow = $true; PassThru = $true }
     $originalPath = $env:PATH
+    $originalPackageRoot = $env:PVZ2_AUDIT_PACKAGE_ROOT
+    $originalSurface = $env:PVZ2_AUDIT_SURFACE
     try {
         $env:PATH = "$AngleDir;$originalPath"
+        $env:PVZ2_AUDIT_PACKAGE_ROOT = $packageRoot
+        $env:PVZ2_AUDIT_SURFACE = $Surface
         $process = Start-Process @options
-    } finally { $env:PATH = $originalPath }
+    } finally {
+        $env:PATH = $originalPath
+        $env:PVZ2_AUDIT_PACKAGE_ROOT = $originalPackageRoot
+        $env:PVZ2_AUDIT_SURFACE = $originalSurface
+    }
     try {
         $finished = $process.WaitForExit(1000 * $RouteTimeoutSeconds)
         if (-not $finished) {
@@ -165,7 +175,13 @@ function Invoke-Replay($Case, [string]$AuditObb) {
             $process.WaitForExit()
         }
         $exitCode = $process.ExitCode
-    } finally { $process.Dispose() }
+    } finally {
+        if (-not $process.HasExited) {
+            try { $process.Kill() } catch [InvalidOperationException] { }
+            $process.WaitForExit()
+        }
+        $process.Dispose()
+    }
 
     $log = @(Get-Content -LiteralPath $stdout)
     $stops = $log | Select-String '^startup stops: miss=0x([0-9a-f]+) undef=0x([0-9a-f]+) brk=0x([0-9a-f]+)$' | Select-Object -Last 1
@@ -198,6 +214,29 @@ function Invoke-Replay($Case, [string]$AuditObb) {
     }
 }
 
+function Invoke-Replay($Case) {
+    $savedProfile = $ProfileRoot
+    if ($Case.profile -and -not (Test-Path -LiteralPath (Join-Path $savedProfile 'No_Backup'))) {
+        if ($Case.profile -cnotmatch '^[a-z0-9]+(-[a-z0-9]+)*$') { throw "Invalid profile '$($Case.profile)'." }
+        $savedProfile = Join-Path $savedProfile $Case.profile
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $savedProfile 'No_Backup'))) {
+        throw "Missing replay profile '$savedProfile'."
+    }
+    $caseDir = (New-Item -ItemType Directory -Path (Join-Path $OutDir $Case.id)).FullName
+    $scratch = New-Item -ItemType Directory -Path (Join-Path $caseDir 'scratch')
+    try {
+        Invoke-ReplayCase $Case $caseDir $scratch.FullName $savedProfile
+    } finally {
+        $temporaryProfile = Get-Item -LiteralPath $scratch.FullName
+        if ($temporaryProfile.Parent.FullName -ne $caseDir -or
+            ($temporaryProfile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Unexpected replay scratch path '$($temporaryProfile.FullName)'."
+        }
+        Remove-Item -LiteralPath $temporaryProfile.FullName -Recurse -Force
+    }
+}
+
 if ($Replay -and @($routes | Where-Object steps).Count) {
     if (-not $ProfileRoot -or -not $Obb) { throw '-Replay requires -ProfileRoot and -Obb.' }
     if (-not $Probe) { $Probe = Join-Path $work 'dev-xbox-probe\aotprobe.exe' }
@@ -207,15 +246,26 @@ if ($Replay -and @($routes | Where-Object steps).Count) {
     $GuestDir = (Resolve-Path -LiteralPath $GuestDir).Path
     $AngleDir = (Resolve-Path -LiteralPath $AngleDir).Path
     $ProfileRoot = (Resolve-Path -LiteralPath $ProfileRoot).Path
-    if (-not (Test-Path -LiteralPath $Obb -PathType Leaf)) { throw "Missing OBB file '$Obb'." }
-    foreach ($file in @((Join-Path $ProfileRoot 'No_Backup'), (Join-Path $GuestDir 'pvz2_native.dll'),
+    $obbItem = Get-Item -LiteralPath $Obb
+    if ($obbItem.PSIsContainer) { throw "Expected an OBB file '$Obb'." }
+    $Obb = $obbItem.FullName
+    $obbRelative = 'Android\obb\com.ea.game.pvz2_rfl\main.675.com.ea.game.pvz2_rfl.obb'
+    $packageRoot = if ($Obb.EndsWith("\$obbRelative", [StringComparison]::OrdinalIgnoreCase)) {
+        $Obb.Substring(0, $Obb.Length - $obbRelative.Length)
+    } else { $null }
+    foreach ($file in @((Join-Path $GuestDir 'pvz2_native.dll'),
                         (Join-Path $GuestDir 'pvz2_guest.img'), (Join-Path $AngleDir 'libEGL.dll'),
                         (Join-Path $AngleDir 'libGLESv2.dll'))) {
         if (-not (Test-Path -LiteralPath $file)) { throw "Missing replay input '$file'." }
     }
-    $copiedObb = Join-Path $OutDir 'expansion.obb'
-    if (Test-Path -LiteralPath $copiedObb) { throw "Use a new output directory for each replay: '$OutDir' already contains an expansion copy." }
-    Copy-Item -LiteralPath $Obb -Destination $copiedObb
+    $reserve = 1GB
+    foreach ($path in @($root, $work, $env:TEMP, $OutDir)) {
+        $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($path))
+        $extra = if (-not $packageRoot -and $drive.RootDirectory.FullName -eq [IO.Path]::GetPathRoot($OutDir)) {
+            $obbItem.Length
+        } else { 0 }
+        if ($drive.AvailableFreeSpace -lt ($reserve + $extra)) { throw "Insufficient replay space on '$($drive.Name)'." }
+    }
 }
 
 $console = @(foreach ($file in $XboxReport) {
@@ -233,7 +283,7 @@ foreach ($file in $ReplayReport) {
 $results = foreach ($case in $routes) {
     $replayResult = if ($Replay -and $case.steps) {
         Write-Host "Replaying $($case.id)"
-        Invoke-Replay $case $copiedObb
+        Invoke-Replay $case
     } elseif ($previous.ContainsKey($case.id) -and $previous[$case.id].steps -ceq $case.steps) {
         $previous[$case.id].replay
     }
