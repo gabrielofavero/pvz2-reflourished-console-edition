@@ -6,7 +6,7 @@ Hi there! I've wanted to do this project for a long time. This is a console-opti
 
 https://github.com/user-attachments/assets/f308c65b-8745-4fb5-977e-fa12ae5ed62c
 
-The target platforms are Xbox UWP (Series X/S and One/One X) and Windows (UWP and portable build). Other platforms would take a huge amount of work and right now I just want to focus on getting a stable experience. However, the project's prorietary code is MIT-licensed, so feel free to adapt it away :)
+The target platforms are Xbox UWP (Series X/S and One/One X) and Windows (UWP and portable build). Other platforms would take a huge amount of work and right now I just want to focus on getting a stable experience. However, the project's proprietary code is MIT-licensed, so feel free to adapt it away :)
 
 https://github.com/user-attachments/assets/52b47466-aa66-497d-9439-4b82a5c7d413
 
@@ -35,7 +35,7 @@ And yes, you can build the game yourself with the dev.ps1 script in the project 
 
 I'm focusing on the Xbox build first. We are at a point where the game boots, the main menu and world select are fully navigable and some levels are playable from start to finish, so it's getting there!
 
-Buut we have some unimplemented features and screens, which cause crashes. And there are some interactions I still need to figure out a better way to handle with the controller (using and buying plant food, buying plants from the plant selector etc). For menu items and interfaces overall, most are mapped but not everything. And the game runs well most of the time, but some very specific pages (almanac, changelog notes from the Reflourished devs) give us massive frame dips.
+Buut we have some unimplemented features and screens, which cause crashes. And there are some interactions I still need to figure out a better way to handle with the controller (using and buying plant food, buying plants from the plant selector, etc.). For menu items and interfaces overall, most are mapped but not everything. And the game runs well most of the time, but some very specific pages (almanac, changelog notes from the Reflourished devs) give us massive frame dips.
 
 In other words: not ready yet and a long way to go.
 
