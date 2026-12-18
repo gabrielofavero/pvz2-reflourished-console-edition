@@ -4,11 +4,11 @@
 
 Hi there! I've wanted to do this project for a long time. This is a console-optimized port of **Plants vs. Zombies 2: Reflourished**. The idea here is basically to deliver the exact same content from Reflourished v1.5.0, but in a way where you can fully navigate any menu and play in a very similar way to the Replanted / Legacy 360 & PS3 versions! For those who don't know, Reflourished is an excellent PvZ2 mod that has all the base game content without microtransactions and also adds new plants and levels.
 
-![Level Select](assets/preview/level-select.mp4)
+https://github.com/user-attachments/assets/f308c65b-8745-4fb5-977e-fa12ae5ed62c
 
 The target platforms are Xbox UWP (Series X/S and One/One X) and Windows (UWP and portable build). Other platforms would take a huge amount of work and right now I just want to focus on getting a stable experience. However, the project's prorietary code is MIT-licensed, so feel free to adapt it away :)
 
-![Gameplay](assets/preview/gameplay.mp4)
+https://github.com/user-attachments/assets/52b47466-aa66-497d-9439-4b82a5c7d413
 
 And in case you are wondering how this is being done, it's an adaptation of [Reflourished-Darwin](https://github.com/oenderg/Reflourished-Darwin), a native port of the game, plus [ScarletNX](https://github.com/scarletnx/ScarletNX) for translating Android ARM64 libraries to x64. This is basically a console port of a recompilation of a mod of a free-to-play mobile game, so not the best scenario to work with, but I'll do my best to deliver something worth playing.
 
