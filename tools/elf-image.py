@@ -332,16 +332,33 @@ def aarch64_pc_delta(word):
     return immediate - 0x200000 if immediate & 0x100000 else immediate
 
 
-def compact_jump_targets(image, image_base, lo, hi, pos):
+def floating_setup_preserves_integer_state(word):
+    """Only FP loads/conversions that change neither general registers nor NZCV."""
+    return (word & 0xfffffc00 == 0x5e21d800 or  # scvtf Sd, Sn
+            word & 0xffffffe0 == 0x1e2703e0 or  # fmov Sd, wzr
+            word & 0x3fc00000 in (0x2d000000, 0x2d400000) or  # FP pair load/store, no writeback
+            word & 0x3f000000 == 0x3d000000)  # FP load/store, unsigned offset
+
+
+def compact_jump_targets(image, image_base, lo, hi, pos, forward_bounds):
     """Recognize switches with byte or halfword offsets in units of instructions."""
     def word_at(offset):
         return struct.unpack_from("<I", image, offset)[0]
 
     beginning = lo - image_base
-    first, second, offset_add, branch = struct.unpack_from("<4I", image, pos - 12)
+    branch = word_at(pos)
+    offset_add_pos = next((at for at in range(pos - 4, pos - 20, -4)
+                           if word_at(at) & 0xffe0fc00 in
+                           (0x8b208800, 0x8b20a800, 0x8b000800, 0x8b204800)), None)
+    if offset_add_pos is None:
+        return []
+    suffix = struct.unpack_from(f"<{(pos - offset_add_pos) // 4 - 1}I", image, offset_add_pos + 4)
+    if not switch_setup_preserves(suffix, ((branch >> 5) & 31,)):
+        return []
+    first, second, offset_add = struct.unpack_from("<3I", image, offset_add_pos - 8)
     anchor_before_load = first & 0x9f000000 == 0x10000000
     anchor, load = (first, second) if anchor_before_load else (second, first)
-    anchor_pos = pos - (12 if anchor_before_load else 8)
+    anchor_pos = offset_add_pos - (8 if anchor_before_load else 4)
     add_opcode = offset_add & 0xffe0fc00
     signed = add_opcode in (0x8b208800, 0x8b20a800)  # SXTB/SXTH #2
     halfword = load >> 30 == 1
@@ -361,13 +378,18 @@ def compact_jump_targets(image, image_base, lo, hi, pos):
         (offset_add & 31) != ((branch >> 5) & 31)):
         return []
 
-    add_pos = pos - 16
+    add_pos = offset_add_pos - 12
     add_low = word_at(add_pos)
     if add_low & 0xffe0ffe0 == 0xaa0003e0 and add_low & 31 not in (table_register, selector):
         add_pos -= 4  # unrelated MOV between ADD and LDRB
         add_low = word_at(add_pos)
     page_pos = add_pos - 4
     page = word_at(page_pos)
+    source_selector = selector
+    if page & 0xffe0ffff == (0x2a0003e0 | selector):  # mov Windex, Wsource
+        source_selector = (page >> 16) & 31
+        page_pos -= 4
+        page = word_at(page_pos)
     if (add_low & 0xffc003ff != (0x91000000 | table_register << 5 | table_register) or
         page & 0x9f00001f != (0x90000000 | table_register) or
         selector == table_register):
@@ -375,10 +397,20 @@ def compact_jump_targets(image, image_base, lo, hi, pos):
 
     # The compiler can branch into the switch past the default return sequence.
     entry_pos = page_pos
-    if page_pos - 4 >= beginning:
-        previous = word_at(page_pos - 4)
-        if previous & 0xffe0ffe0 == 0xaa0003e0 and previous & 31 != selector:
+    while entry_pos - 4 >= max(beginning, page_pos - 48):
+        previous = word_at(entry_pos - 4)
+        if previous & 0xffe0ffff == (0x2a0003e0 | source_selector):
+            source_selector = (previous >> 16) & 31
             entry_pos -= 4
+        elif (floating_setup_preserves_integer_state(previous) or
+                previous & 0xffe0ffe0 == 0xaa0003e0 and previous & 31 != source_selector):
+            entry_pos -= 4
+        else:
+            break
+    bounds = []
+    distant_bound = forward_bounds.get((entry_pos, source_selector))
+    if distant_bound is not None:
+        bounds.append(distant_bound)
     for guard_pos in range(entry_pos - 4, max(beginning + 4, entry_pos - 48) - 1, -4):
         guard = word_at(guard_pos)
         condition = guard & 0xff00001f
@@ -392,13 +424,18 @@ def compact_jump_targets(image, image_base, lo, hi, pos):
         # Loads between the compare and branch can initialize registers used by the cases.
         while bound_pos > max(beginning, guard_pos - 48):
             loads_float = bound & 0xbfc00000 == 0xbd400000  # ldr Sd/Dd, unsigned offset
-            loads_other_register = bound & 0x3fc00000 == 0x39400000 and bound & 31 != selector
-            if not (loads_float or loads_other_register):
+            loads_other_register = bound & 0x3fc00000 == 0x39400000 and bound & 31 != source_selector
+            stores_without_writeback = (bound & 0x3fc00000 == 0x39000000 or
+                                        bound & 0x7fc00000 == 0x29000000)
+            if not (loads_float or loads_other_register or stores_without_writeback or
+                    switch_setup_preserves((bound,), (source_selector,))):
                 break
             bound_pos -= 4
             bound = word_at(bound_pos)
-        if bound & 0xffc003ff != (0x7100001f | selector << 5):  # cmp Wselector, #limit
+        if bound & 0x7fc003ff != (0x7100001f | source_selector << 5):  # cmp W/Xselector, #limit
             continue
+        bounds.append(bound)
+    for bound in bounds:
         count = ((bound >> 10) & 0xfff) + 1
         table = (((image_base + page_pos) & ~0xfff) + (aarch64_pc_delta(page) << 12) +
                  ((add_low >> 10) & 0xfff))
@@ -416,13 +453,14 @@ def compact_jump_targets(image, image_base, lo, hi, pos):
 
 def switch_setup_preserves(instructions, registers):
     for word in instructions:
-        if word == 0x2f00e400:  # movi d0, #0
+        if word == 0x2f00e400 or floating_setup_preserves_integer_state(word):  # movi d0, #0
             continue
         if word & 31 in registers:
             return False
-        if (word & 0xffc00000 == 0x91000000 or  # add immediate
-                word & 0xffe0ffe0 == 0x2a0003e0 or  # mov register
+        if (word & 0x3fc00000 == 0x11000000 or  # add/sub immediate without NZCV updates
+                word & 0x7fe0ffe0 == 0x2a0003e0 or  # mov W/X register
                 word & 0x7f8003e0 == 0x320003e0 or  # mov immediate (ORR Wd/Xd, WZR/XZR, #imm)
+                word & 0x7f800000 in (0x12800000, 0x52800000) or  # movn/movz immediate
                 word & 0x3fc00000 == 0x39400000):  # ldr unsigned immediate
             continue
         if word & 0x7fc00000 != 0x29400000 or (word >> 10) & 31 in registers:  # ldp without writeback
@@ -447,7 +485,7 @@ def relative_jump_tables(image, image_base, code_ranges):
             bound, guard = struct.unpack_from("<2I", image, pos - 4)
             displacement = (guard >> 5) & 0x7ffff
             if 0 < displacement < 0x40000 and pos + displacement * 4 < end and (
-                bound & 0xffc0001f == 0xf100001f  # cmp Xselector, #limit
+                bound & 0x7fc0001f == 0x7100001f  # cmp W/Xselector, #limit
             ):
                 forward_bounds[pos + displacement * 4, (bound >> 5) & 31] = bound
         for match in branch_register.finditer(image, beginning + 44, end):
@@ -458,8 +496,9 @@ def relative_jump_tables(image, image_base, code_ranges):
             instructions = struct.unpack_from(f"<{(pos - window_start) // 4 + 1}I", image, window_start)
             branch = instructions[-1]
             # ADD with SXTB/SXTH, LSL or UXTW #2 (signed and unsigned compact offsets).
-            if instructions[-2] & 0xffe0fc00 in (0x8b208800, 0x8b20a800, 0x8b000800, 0x8b204800):
-                cases = compact_jump_targets(image, image_base, lo, hi, pos)
+            if any(word & 0xffe0fc00 in (0x8b208800, 0x8b20a800, 0x8b000800, 0x8b204800)
+                   for word in instructions[-5:-1]):
+                cases = compact_jump_targets(image, image_base, lo, hi, pos, forward_bounds)
                 if cases:
                     tables[image_base + pos] = sorted(set(cases))
                     continue

@@ -71,6 +71,10 @@ function Say($m) { Write-Host "[guest] $m" -ForegroundColor Cyan }
 if (-not (Test-Path $snxtl)) { throw "no snxtl at $snxtl - run scripts\build-translator.ps1 first" }
 if (-not (Get-Command $Python -ErrorAction SilentlyContinue)) { throw "no Python ($Python)" }
 
+Say 'checking switch discovery regressions'
+& $Python (Join-Path $repo 'tools\test-elf-image.py')
+if ($LASTEXITCODE -ne 0) { throw 'AArch64 switch discovery regression failed' }
+
 # ---------------------------------------------------------------- the mod's hooks
 
 $reservedStubs = @('3800=OpenSL.Entries', '3814=OpenSL.Configuration',

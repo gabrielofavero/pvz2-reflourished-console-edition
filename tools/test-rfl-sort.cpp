@@ -1,0 +1,107 @@
+/* Execute the R02 sorting routine that exposed missing indirect destinations.
+ * Run through scripts/test-rfl-sort.ps1, which checks the source library hash.
+ * SPDX-License-Identifier: MIT */
+#define main aotprobe_main
+#include "aotprobe.c"
+#undef main
+
+int main(int argc, char **argv)
+{
+    if (argc != 3) return 2;
+    guest_answers answers = {};
+    g_guest = &answers;
+    HMODULE dll = LoadLibraryA(argv[1]);
+    descriptor_fn get = dll ? (descriptor_fn)(void *)GetProcAddress(dll, "snx_lib_module") : NULL;
+    const descriptor *d = get ? get() : NULL;
+    if (!d || d->abi != SNX_ABI_EXPECTED || !d->count || !d->addresses || !d->functions) return 2;
+    guest_image img = {};
+    if (!load_image_file(argv[2], SNX_GUEST_IMAGE_BASE, &img) || img.size != SNX_GUEST_IMAGE_SPAN) return 2;
+    uint64_t lo = UINT64_MAX, hi = 0;
+    for (uint64_t i = 0; i < d->count; ++i) {
+        if (d->addresses[i] < lo) lo = d->addresses[i];
+        if (d->addresses[i] > hi) hi = d->addresses[i];
+    }
+    hi += 4;
+    void **disp = (void **)VirtualAlloc(NULL, (hi-lo)/4*sizeof(void *), MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE);
+    void *cpu = VirtualAlloc(NULL, SNX_CPU_SIZE, MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE);
+    unsigned char *arena = (unsigned char *)VirtualAlloc(NULL, img.size+0x100000, MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE);
+    if (!disp || !cpu || !arena) return 2;
+    for (uint64_t i = 0; i < d->count; ++i) {
+        if (d->addresses[i] & 3) return 2;
+        disp[(d->addresses[i]-lo)/4] = d->functions[i];
+    }
+    memcpy(arena, img.bytes, img.size);
+    rt_api rt = {};
+    rt.svc = guest_svc; rt.undef = guest_undef; rt.brk = guest_brk; rt.miss = guest_miss;
+    rt.note_hint = guest_note_hint; rt.ticks = guest_ticks; rt.fpcr_changed = guest_fpcr_changed;
+    rt.sev = guest_sev; rt.wfe = guest_wfe; rt.poll = guest_poll;
+    cpu_ptr(cpu, SNX_CPU_MEM, (void *)((uintptr_t)arena-SNX_GUEST_IMAGE_BASE));
+    cpu_ptr(cpu, SNX_CPU_DISP, disp); cpu_ptr(cpu, SNX_CPU_RT, &rt);
+    cpu_u64(cpu, SNX_CPU_CODE_LO, lo); cpu_u64(cpu, SNX_CPU_CODE_HI, hi);
+    const uint64_t scratch = (SNX_GUEST_IMAGE_BASE+img.size+15)&~15ull;
+    cpu_u64(cpu, SNX_CPU_TPIDR, scratch+0x2000);
+    g_stack = scratch+0x80000;
+    uint64_t rfl = 0;
+    for (const auto &module : kGuestModules) {
+        if (!strcmp(module.name, "libRFLib.so")) rfl = module.base;
+    }
+    if (!rfl) return 2;
+    unsigned char *records = arena+(scratch-SNX_GUEST_IMAGE_BASE)+0x3000;
+    unsigned passed = 0;
+    for (unsigned count = 0; count <= 16; ++count) {
+        for (unsigned order = 0; order < 3; ++order) {
+            memset(records, 0, 16*32);
+            for (unsigned i = 0; i < count; ++i) {
+                unsigned key = order == 0 ? count-i : order == 1 ? i+1 : (i*7)%count+1;
+                records[i*32] = 2; // one-character libc++ short string
+                records[i*32+1] = (unsigned char)('a'+key);
+                memcpy(records+i*32+24, &key, sizeof key);
+            }
+            unsigned long long args[] = {scratch+0x3000, scratch+0x3000+count*32};
+            answers.miss_pc = answers.undef_pc = answers.brk_pc = 0;
+            int fault = 0;
+            run_function(disp, lo, cpu, rfl+0x243f44, args, 2, &fault);
+            bool valid = !fault && !answers.miss_pc && !answers.undef_pc && !answers.brk_pc && !answers.svc_missing;
+            unsigned previous = UINT32_MAX;
+            for (unsigned i = 0; i < count && valid; ++i) {
+                unsigned key;
+                memcpy(&key, records+i*32+24, sizeof key);
+                valid = key <= previous && records[i*32] == 2 && records[i*32+1] == 'a'+key;
+                previous = key;
+            }
+            printf("RFL sort count=%u order=%u fault=%d miss=0x%llx valid=%d\n",
+                   count, order, fault, answers.miss_pc, valid);
+            passed += valid;
+        }
+    }
+    printf("RFL sort: %u/51 cases passed\n", passed);
+    const int dimensions[][2] = {{120,80}, {121,81}, {-121,-81}, {0,0}};
+    unsigned anchors_passed = 0;
+    for (const auto &size : dimensions) {
+        unsigned char *widget = arena+(scratch-SNX_GUEST_IMAGE_BASE)+0x4000;
+        memcpy(widget+0x60, size, sizeof size);
+        for (unsigned mode = 0; mode < 12; ++mode) {
+            unsigned long long args[] = {0, scratch+0x4000, mode};
+            answers.miss_pc = answers.undef_pc = answers.brk_pc = 0;
+            int fault = 0;
+            run_function(disp, lo, cpu, rfl+0x27f970, args, 3, &fault);
+            float x, y;
+            memcpy(&x, (char *)cpu+SNX_CPU_V, sizeof x);
+            memcpy(&y, (char *)cpu+SNX_CPU_V+16, sizeof y);
+            const float expected[][2] = {{0,0}, {0,0}, {(float)(size[0]/2),0}, {(float)size[0],0},
+                {0,(float)(size[1]/2)}, {(float)(size[0]/2),(float)(size[1]/2)},
+                {(float)size[0],(float)(size[1]/2)}, {0,(float)size[1]},
+                {(float)(size[0]/2),(float)size[1]}, {(float)size[0],(float)size[1]}, {0,0}, {0,0}};
+            const bool valid = !fault && !answers.miss_pc && !answers.undef_pc && !answers.brk_pc &&
+                               !answers.svc_missing && x == expected[mode][0] && y == expected[mode][1];
+            printf("RFL anchor size=%d,%d mode=%u result=%.1f,%.1f miss=0x%llx valid=%d\n",
+                   size[0], size[1], mode, x, y, answers.miss_pc, valid);
+            anchors_passed += valid;
+        }
+    }
+    printf("RFL anchors: %u/48 cases passed\n", anchors_passed);
+    free(img.bytes);
+    VirtualFree(arena, 0, MEM_RELEASE); VirtualFree(cpu, 0, MEM_RELEASE); VirtualFree(disp, 0, MEM_RELEASE);
+    FreeLibrary(dll);
+    return passed == 51 && anchors_passed == 48 ? 0 : 1;
+}

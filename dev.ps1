@@ -297,6 +297,11 @@ function Build-DevUwpPackage {
     $guestDir = Join-Path $pvz2Dev.WorkRoot 'dev-xbox-guest'
     $probeDir = Join-Path $pvz2Dev.WorkRoot 'dev-xbox-probe'
     & (Join-Path $scripts 'build-uwp-guest.ps1') @tools -Layout $Layout
+    & (Join-Path $scripts 'test-rfl-sort.ps1') @tools -Layout $Layout -OutDir (Join-Path $outDir 'rfl-sort')
+    & python (Join-Path $pvz2Dev.Root 'tools\audit-compact-switches.py') `
+        (Join-Path $guestDir 'pvz2_guest.img') (Join-Path $guestDir 'symbols.json') $Layout `
+        --out (Join-Path $outDir 'switch-audit.json')
+    if ($LASTEXITCODE -ne 0) { throw 'Compact switch preflight could not complete' }
 
     if (-not $Version) {
         $Version = Get-NextDevUwpVersion -ConsoleIp $ConsoleIp -ReadXbox:(-not $PcUwp)

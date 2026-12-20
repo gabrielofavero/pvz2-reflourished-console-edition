@@ -8,6 +8,12 @@ choice starts on Play Through. B has no choice action; select Cancel with A.
 
 Header close controls and tab shortcuts keep their controller glyphs.
 
+Welcome's legal links use white text for controller focus, without corner markers.
+The globe retains its original artwork. Opening either link restores focus on
+return. Skip Base Game Content uses the pinned R02 delegates, starts on Yes, and
+requires a fresh A press after leaving Welcome. The title's News badge hides with its button while a
+dialog or announcement covers the title controls.
+
 Single-action dialogs put A before the native label. Size the button for the
 measured glyph, font space and label, retaining the content insets and at least
 16% of the button height as padding on each side. Widen it around its existing

@@ -15,6 +15,7 @@ enum {
     MENU_MANAGER_POP_BASE_MODAL = 0x1555bc4,
     MENU_MANAGER_UI_RECT = 0x120, MENU_MANAGER_SURFACE_RECT = 0x130,
     MENU_TITLE_TYPE = 0x2388368, MENU_BUTTON_TYPE = 0x24ba740, MENU_MANAGER_TYPE = 0x24de7f0,
+    MENU_TITLE_NEWS_BADGE_TYPE = 0x241bc10,
     MENU_SETTINGS_TYPE = 0x23bfce0, MENU_SETTINGS_PANE_TYPE = 0x23c00f0,
     MENU_SETTINGS_LIST_TYPE = 0x23c03e0, MENU_SETTINGS_ROW_TYPE = 0x23c0718,
     MENU_CHECKBOX_TYPE = 0x24baab0,
@@ -40,6 +41,8 @@ enum {
     MENU_EDITOR_RELEASE = 0x69b830, MENU_CONFIRM_RELEASE = 0x10de658,
     MENU_EDITOR_KEYBOARD_DONE = 0x69ad20, MENU_EDITOR_VALIDATE = 0x69b838,
     MENU_EDIT_WIDGET_DISMISS_RETURN = 0x165f6c0,
+    // libRFLib.so 1.5.0-R02; BASE's delegates are at different addresses.
+    MENU_R02_SKIP_NO = 0x3bb980, MENU_R02_SKIP_YES = 0x3b8340,
     MENU_SCROLL_SET_OFFSET = 0x1692b44,
     MENU_SCROLL_CONTENT = 0xc8, MENU_SCROLL_OFFSET = 0x150, MENU_SCROLL_MINIMUM = 0x1c4,
     MENU_SCROLL_MAXIMUM = 0x1cc, MENU_SCROLL_AXES = 0x1d4,
@@ -783,10 +786,12 @@ static void menu_hide_title_buttons(void *cpu, menu_draw_flags *draw)
 
         const uint64_t end = title + 8;
         uint64_t node = menu_read_pointer(cpu, title + 0x10);
+        // The News alert is a sibling of its button, so hiding the button leaves it behind.
         for (unsigned i = 0; i < 64 && node && node != end; ++i, node = menu_read_pointer(cpu, node + 8)) {
             const uint64_t widget = menu_read_pointer(cpu, node + 16);
             if (widget && menu_read_pointer(cpu, widget + MENU_WIDGET_PARENT) == title &&
-                (menu_has_type(cpu, widget, MENU_BUTTON_TYPE) || menu_has_type(cpu, widget, MENU_HOT_BUTTON_TYPE)))
+                (menu_has_type(cpu, widget, MENU_BUTTON_TYPE) || menu_has_type(cpu, widget, MENU_HOT_BUTTON_TYPE) ||
+                 menu_has_type(cpu, widget, MENU_TITLE_NEWS_BADGE_TYPE)))
                 draw->hide((uint8_t *)startup_host_ptr(cpu, widget + MENU_WIDGET_VISIBLE), 1);
         }
         const uint64_t quest = menu_title_quest_widget(cpu);
@@ -820,48 +825,12 @@ static void startup_capture_editor_keyboard_focus(void *cpu)
     }
 }
 
-static game_menu_rect menu_legal_bounds(void *cpu, const game_menu_view *view, const game_menu_target &target,
-                                        const int32_t *source, const int32_t *dest)
+static bool menu_legal_button(void *cpu, uint64_t widget)
 {
-    /* EditProfileWidget adds the globe as a type-2 image in PVZ2UIButton's decoration list. */
-    const uint64_t widget = target.widget;
-    const uint64_t first = menu_read_pointer(cpu, widget + 0x268);
-    const uint64_t end = menu_read_pointer(cpu, widget + 0x270);
-    if (!first || end <= first || (end - first) % 0xa8 || end - first > 8 * 0xa8) return target.bounds;
-    game_menu_rect bounds;
-    if (!menu_widget_rect(cpu, widget, view->manager, &bounds)) return target.bounds;
-    for (uint64_t decoration = first; decoration < end; decoration += 0xa8) {
-        if (menu_read_int(cpu, decoration) != 2 || menu_read_int(cpu, decoration + 0x38) != 1) continue;
-        const uint64_t image = menu_read_pointer(cpu, decoration + 0x40);
-        if (!image) continue;
-        const int x = menu_read_int(cpu, decoration + 4), y = menu_read_int(cpu, decoration + 8);
-        const int width = menu_read_int(cpu, image + 0x48), height = menu_read_int(cpu, image + 0x4c);
-        if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
-            (float)x + width > bounds.w || (float)y + height > bounds.h) continue;
-        bounds.w = static_cast<float>(x + width);
-        return menu_surface_bounds(bounds, source, dest);
-    }
-    return target.bounds;
-}
-
-static game_menu_target menu_space_privacy_row(void *cpu, const game_menu_view *view, game_menu_target privacy,
-                                               const game_menu_target &agreement, uint64_t listener,
-                                               const int32_t *source, const int32_t *dest)
-{
-    if (!privacy.enabled || !agreement.enabled) return privacy;
-    // Leave clearance for the focus corners between the legal rows.
-    const auto &p = privacy.bounds;
-    const auto &a = agreement.bounds;
-    const float overlap = p.y + p.h - a.y + (p.h + a.h) * 0.033f + view->scale;
-    const uint64_t resize = kGuestModules[2].base + MENU_WIDGET_RESIZE;
-    if (overlap <= 0 || !startup_has_code(resize)) return privacy;
-    int32_t native[4];
-    memcpy(native, startup_host_ptr(cpu, privacy.widget + MENU_WIDGET_BOUNDS), sizeof native);
-    native[1] -= static_cast<int32_t>(ceilf(overlap / view->scale));
-    const unsigned long long args[] = {privacy.widget, static_cast<uint32_t>(native[0]),
-        static_cast<uint32_t>(native[1]), static_cast<uint32_t>(native[2]), static_cast<uint32_t>(native[3])};
-    if (startup_guest_callback(cpu, resize, args, 5)) return privacy;
-    return menu_native_button(cpu, view, privacy.widget, GAME_MENU_A, listener, MENU_EDITOR_RELEASE, source, dest);
+    if (!widget || !menu_has_type(cpu, widget, MENU_BUTTON_TYPE)) return false;
+    const uint64_t parent = menu_read_pointer(cpu, widget + MENU_WIDGET_PARENT);
+    const int id = menu_read_int(cpu, widget + MENU_BUTTON_ID);
+    return menu_has_type(cpu, parent, MENU_EDITOR_TYPE) && (id == 2 || id == 3);
 }
 
 static void menu_capture_editor(void *cpu, game_menu_view *view, uint64_t editor,
@@ -894,19 +863,16 @@ static void menu_capture_editor(void *cpu, game_menu_view *view, uint64_t editor
         const uint64_t widget = menu_find_child(cpu, editor, MENU_BUTTON_TYPE, id);
         return menu_native_button(cpu, view, widget, binding, editor + 0xb8, MENU_EDITOR_RELEASE, source, dest);
     };
-    auto privacy = button(2);
-    auto agreement = button(3);
+    const auto privacy = button(2);
+    const auto agreement = button(3);
     const auto primary = button(4);
     if (privacy.enabled && agreement.enabled) {
         view->screen = "welcome";
-        privacy = menu_space_privacy_row(cpu, view, privacy, agreement, editor + 0xb8, source, dest);
-        privacy.anchor_bounds = menu_legal_bounds(cpu, view, privacy, source, dest);
-        agreement.anchor_bounds = menu_legal_bounds(cpu, view, agreement, source, dest);
         menu_focus_node(view, MENU_EDITOR_NAME, name, 0, MENU_EDITOR_PRIVACY, 0, 0, true, 0, "name");
         menu_focus_node(view, MENU_EDITOR_PRIVACY, privacy, MENU_EDITOR_NAME, MENU_EDITOR_AGREEMENT, 0, 0,
-                        true, 0, "privacy");
+                        false, 0, "privacy");
         menu_focus_node(view, MENU_EDITOR_AGREEMENT, agreement, MENU_EDITOR_PRIVACY, MENU_EDITOR_PRIMARY, 0, 0,
-                        true, 0, "agreement");
+                        false, 0, "agreement");
         menu_focus_node(view, MENU_EDITOR_PRIMARY, primary, MENU_EDITOR_AGREEMENT, 0, 0, 0, false, 0, "accept");
     } else {
         const auto remove = button(6);
@@ -951,7 +917,7 @@ static void menu_capture_confirmation(void *cpu, game_menu_view *view, const int
     const uint64_t negative_pc = menu_confirm_handler(cpu, buttons, left);
     const uint64_t positive_pc = menu_confirm_handler(cpu, buttons, right);
     const uint64_t pvz2 = kGuestModules[2].base, rfl = kGuestModules[3].base;
-    const bool skip_base_game = negative_pc == rfl + 0x3bac04 && positive_pc == rfl + 0x3b75c4;
+    const bool skip_base_game = negative_pc == rfl + MENU_R02_SKIP_NO && positive_pc == rfl + MENU_R02_SKIP_YES;
     const bool delete_profile = negative_pc == pvz2 + 0x69b6d0 && positive_pc == pvz2 + 0x69b820;
     if (!skip_base_game && !delete_profile) return;
     view->screen = skip_base_game ? "skip-base-game" : "delete-confirmation";

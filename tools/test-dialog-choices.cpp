@@ -85,6 +85,57 @@ static void check_choice(const game_menu_view &view, unsigned selected)
 
 int main()
 {
+    {
+        dialog_fixture fixture;
+        fixture.widget(fixture.modal, MENU_EDITOR_TYPE, fixture.manager);
+        fixture.pointer(fixture.modal + 0x10, 0x1400);
+        fixture.pointer(0x1420 + 8, fixture.modal + 8);
+        fixture.pointer(fixture.modal + 0xb8, 0x1600);
+        fixture.pointer(0x1600 + MENU_LISTENER_RELEASE, kGuestModules[2].base + MENU_EDITOR_RELEASE);
+        fixture.integer(fixture.cancel + MENU_BUTTON_ID, 2);
+        fixture.integer(fixture.confirm + MENU_BUTTON_ID, 3);
+        for (uint64_t button : {fixture.cancel, fixture.confirm}) {
+            fixture.pointer(button + MENU_WIDGET_PARENT, fixture.modal);
+            fixture.pointer(button + MENU_BUTTON_LISTENER, fixture.modal + 0xb8);
+            require_choice(menu_legal_button(fixture.cpu, button), "identify both legal-link labels");
+        }
+        startup.menu_focus[GAME_MENU_FOCUS_EDITOR] = {};
+        auto view = fixture.view();
+        menu_capture_editor(fixture.cpu, &view, fixture.modal, fixture.surface, fixture.surface);
+        require_choice(view.screen && !strcmp(view.screen, "welcome"), "capture welcome legal links");
+        for (unsigned slot : {MENU_EDITOR_PRIVACY, MENU_EDITOR_AGREEMENT})
+            require_choice(view.focus.nodes[slot].target.selected_face && !view.focus.nodes[slot].corners,
+                           "legal links use native label focus without green corners");
+        fixture.integer(fixture.confirm + MENU_BUTTON_ID, 4);
+        require_choice(!menu_legal_button(fixture.cpu, fixture.confirm), "Accept retains normal button focus");
+    }
+    {
+        dialog_fixture fixture;
+        const uint64_t base = kGuestModules[3].base;
+        fixture.pointer(0xe10, base + MENU_R02_SKIP_NO);
+        fixture.pointer(0x1010, base + MENU_R02_SKIP_YES);
+        fixture.pointer(fixture.modal + 0xb8, 0x1600);
+        fixture.pointer(0x1600 + MENU_LISTENER_RELEASE, kGuestModules[2].base + MENU_CONFIRM_RELEASE);
+        for (uint64_t button : {fixture.cancel, fixture.confirm})
+            fixture.pointer(button + MENU_BUTTON_LISTENER, fixture.modal + 0xb8);
+        startup.menu_focus[GAME_MENU_FOCUS_CONFIRMATION] = {};
+        auto view = fixture.view();
+        menu_capture_confirmation(fixture.cpu, &view, fixture.surface, fixture.surface);
+        require_choice(view.screen && !strcmp(view.screen, "skip-base-game"), "R02 onboarding confirmation recognition");
+        require_choice(view.focus.group == GAME_MENU_FOCUS_CONFIRMATION && view.focus.selected == 2 &&
+                       view.target_count == 1 && view.targets[0].widget == fixture.confirm,
+                       "Yes starts selected and accepts A");
+        startup.menu_focus[GAME_MENU_FOCUS_CONFIRMATION] = {view.input_owner, 1};
+        view = fixture.view();
+        menu_capture_confirmation(fixture.cpu, &view, fixture.surface, fixture.surface);
+        require_choice(view.focus.selected == 1 && view.focus.nodes[1].right == 2 && view.focus.nodes[2].left == 1 &&
+                       view.target_count == 1 && view.targets[0].widget == fixture.cancel,
+                       "No retains focus with horizontal navigation");
+        fixture.memory[fixture.confirm + MENU_WIDGET_DISABLED] = 1;
+        view = fixture.view();
+        menu_capture_confirmation(fixture.cpu, &view, fixture.surface, fixture.surface);
+        require_choice(!view.target_count, "incomplete title confirmation cannot activate a stale choice");
+    }
     static constexpr unsigned handlers[][2] = {
         {DIALOG_EXIT_CANCEL, DIALOG_EXIT_CONFIRM},
         {DIALOG_LEAVE_CANCEL, DIALOG_LEAVE_CONFIRM},
@@ -124,6 +175,6 @@ int main()
         menu_capture_shop_dialog(fixture.cpu, &view, fixture.modal, fixture.surface, fixture.surface, shop);
         check_choice(view, 1);
     }
-    puts("PASS: Exit, Leave, Restart, tutorial, Store and Zen choices; focus, glyphs, activation and layout gate");
+    puts("PASS: R02 onboarding, Exit, Leave, Restart, tutorial, Store and Zen choices; focus, glyphs, activation and layout gate");
     return 0;
 }

@@ -20,8 +20,47 @@
   work root, and project-owned `%TEMP%` paths for stale outputs. Verify they are
   inactive and regenerable before removing them.
 
+# Long-running automated audits
+
+- Follow [the compatibility audit plan](docs/plans/to-do/automated-compatibility-audit.md)
+  when implementing or running broad content, gameplay, or screen sweeps.
+- Expose audit start/status/report/cancel/resume through the `audit-game`
+  function in `dev.ps1`. Once implemented, prefer that development entry point;
+  keep its detached execution and report contract identical to the standalone
+  audit script.
+- Run audits expected to take more than two minutes, or whose duration is
+  unknown, through a script that survives the end of the AI turn and writes a
+  durable run receipt, status, incremental results, and a final report. Use a
+  hidden independent Windows process; do not rely on a foreground tool session
+  or a PowerShell job whose lifetime belongs to the launching session. If that
+  launcher is not implemented yet, implement and verify it before starting a
+  long sweep. Do not claim the proposed plan commands already exist.
+- After a bounded startup check (at most 30 seconds), report the run ID, current
+  status, report path, and exact status/cancel/resume instructions, then end the
+  AI turn. This means yielding the conversation, not cancelling the audit.
+  Do not repeatedly poll, sleep, wait on tools, stream logs, or keep the model
+  active solely to watch progress. Continue independent useful work only if
+  there is such work to do.
+- Automatically resume AI analysis only through a supported, verified local
+  completion integration that can access this workspace. A background script
+  or scheduled process alone cannot resume an AI conversation. Without that
+  integration, leave a copyable user resume prompt in the receipt and handoff.
+  Never promise automatic resumption without configuring and testing it.
+- On a resumed turn, read the concise report and machine-readable status first;
+  inspect only relevant failure evidence. Treat an unfinished, interrupted,
+  blocked, or cancelled run as incomplete. Preserve partial results and report
+  coverage gaps. If the run is still active, report its status and end the turn
+  again instead of entering a waiting loop.
+- Keep active run artifacts and their pinned build inputs intact. Use the
+  runner's cancellation and recovery paths before cleaning owned scratch;
+  verify process identity and inactivity before removing stale artifacts.
+
 # Xbox package identity
 
+- After a successful Xbox build or rebuild, deploy the verified signed package
+  automatically when a connected Xbox is active and reachable, unless the user
+  explicitly asks not to deploy. Check the existing console connection, verify
+  the installed identity and version, and report deployment status at handoff.
 - Build and deploy Xbox APPX packages as `PvZ2Reflourished`, with family name
   `PvZ2Reflourished_1c7sm03v380bp`. Reuse the existing trusted signing
   certificate and verify the installed identity and version after deployment.

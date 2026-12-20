@@ -45,6 +45,115 @@ class JumpTableTests(unittest.TestCase):
         tables = relative_jump_tables(self.switch_image(True, (0, 2, 0xFFFF)), 0, [(0, 0x900)])
         self.assertEqual(tables, {})
 
+    def distant_compact_switch(self, bound=0xF100151F, guard_target=0x500):
+        # libRFLib.so+0x243fa8: CMP x8,#5; B.LS to the switch 0x478 bytes away.
+        image = bytearray(0x1000)
+        struct.pack_into("<2I", image, 0x40, bound,
+                         0x54000009 | ((guard_target - 0x44) // 4) << 5)
+        struct.pack_into("<6I", image, 0x500,
+                         0x90000009, 0x91280129,  # adrp/add x9, table at 0xa00
+                         0x1000008A, 0x3868692B,  # adr x10,cases; ldrb w11,[x9,x8]
+                         0x8B0B094A, 0xD61F0140)  # add x10,x10,x11,lsl #2; br x10
+        struct.pack_into("<6B", image, 0xA00, 0, 0, 35, 40, 47, 53)
+        return image
+
+    def test_compact_table_with_distant_64_bit_guard(self):
+        self.assertEqual(relative_jump_tables(self.distant_compact_switch(), 0, [(0, 0x900)]),
+                         {0x514: [0x518, 0x5A4, 0x5B8, 0x5D4, 0x5EC]})
+
+    def test_compact_table_with_distant_32_bit_guard(self):
+        image = self.distant_compact_switch(bound=0x7100151F)
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]),
+                         {0x514: [0x518, 0x5A4, 0x5B8, 0x5D4, 0x5EC]})
+
+    def test_distant_guard_must_match_selector_and_switch_entry(self):
+        for bound, target in ((0xF100153F, 0x500), (0xF100151F, 0x504)):
+            with self.subTest(bound=hex(bound), target=hex(target)):
+                image = self.distant_compact_switch(bound, target)
+                self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
+
+    def test_distant_compact_table_must_stay_in_code(self):
+        image = self.distant_compact_switch()
+        struct.pack_into("<B", image, 0xA05, 255)
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
+
+    def scheduled_compact_switch(self, move=0x52800028):
+        # libRFLib.so+0x244e00: a store between CMP/B.HI and MOV w8,#1 before BR.
+        image = bytearray(0x1000)
+        struct.pack_into("<10I", image, 0x40,
+                         0xF100151F, 0xF9000FE9, 0x540007C8,
+                         0x90000009, 0x91280129, 0x100000AA,
+                         0x3868692B, 0x8B0B094A, move, 0xD61F0140)
+        struct.pack_into("<6B", image, 0xA00, 0, 0, 35, 40, 47, 53)
+        return image
+
+    def test_compact_switch_with_scheduled_store_and_immediate(self):
+        self.assertEqual(relative_jump_tables(self.scheduled_compact_switch(), 0, [(0, 0x900)]),
+                         {0x64: [0x68, 0xF4, 0x108, 0x124, 0x13C]})
+
+    def test_scheduled_compact_immediate_must_preserve_branch_register(self):
+        image = self.scheduled_compact_switch(move=0x5280002A)  # mov w10,#1
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
+
+    def test_scheduled_compact_setup_must_preserve_flags(self):
+        image = self.scheduled_compact_switch()
+        struct.pack_into("<I", image, 0x44, 0xF100153F)  # cmp x9,#5 overwrites NZCV
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
+
+    def floating_compact_switch(self):
+        # libRFLib.so+0x27f9f0: conversions around the guard and BR, FP LDP before ADRP.
+        image = bytearray(0x1000)
+        struct.pack_into("<13I", image, 0x40,
+                         0x71001D1F, 0x5E21D800, 0x5E21D821, 0x54000F28,
+                         0x2D451002, 0x90000009, 0x91280129, 0x100000CA,
+                         0x3868692B, 0x8B0B094A, 0x5E21D843, 0x5E21D882, 0xD61F0140)
+        struct.pack_into("<8B", image, 0xA00, 0, 7, 11, 14, 17, 20, 23, 26)
+        return image
+
+    def test_compact_switch_with_scheduled_float_setup(self):
+        self.assertEqual(relative_jump_tables(self.floating_compact_switch(), 0, [(0, 0x900)]),
+                         {0x70: [0x74, 0x90, 0xA0, 0xAC, 0xB8, 0xC4, 0xD0, 0xDC]})
+
+    def test_scheduled_float_setup_must_not_change_integer_flags(self):
+        image = self.floating_compact_switch()
+        struct.pack_into("<I", image, 0x48, 0x1E202000)  # fcmp s0,s0
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
+
+    def test_scheduled_float_load_must_not_write_back_selector(self):
+        image = self.floating_compact_switch()
+        struct.pack_into("<I", image, 0x50, 0x2CC11102)  # ldp s2,s4,[x8],#8
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
+
+    def copied_selector_switch(self, source=3):
+        # libRFLib.so+0x230c2c: STP after CMP, MOV w8,w3 between ADRP and ADD.
+        image = bytearray(0x1000)
+        struct.pack_into("<10I", image, 0x40,
+                         0x7100107F, 0x290252A8, 0x54000FC8,
+                         0x90000009, 0x2A0003E8 | source << 16, 0x91280129,
+                         0x1000008A, 0x3868692B, 0x8B0B094A, 0xD61F0140)
+        struct.pack_into("<5B", image, 0xA00, 0, 4, 8, 12, 16)
+        return image
+
+    def test_compact_switch_tracks_copied_selector_and_pair_store(self):
+        self.assertEqual(relative_jump_tables(self.copied_selector_switch(), 0, [(0, 0x900)]),
+                         {0x64: [0x68, 0x78, 0x88, 0x98, 0xA8]})
+
+    def test_copied_selector_must_match_guard(self):
+        image = self.copied_selector_switch(source=4)
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
+
+    def test_compact_guard_with_float_store_and_scheduled_64_bit_move(self):
+        image = self.scheduled_compact_switch(move=0xAA0003F3)  # mov x19,x0
+        struct.pack_into("<I", image, 0x44, 0xBD006000)  # str s0,[x0,#0x60]
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]),
+                         {0x64: [0x68, 0xF4, 0x108, 0x124, 0x13C]})
+
+    def test_compact_guard_with_unrelated_integer_move(self):
+        image = self.scheduled_compact_switch(move=0xAA0003F3)
+        struct.pack_into("<I", image, 0x44, 0xAA1F03E0)  # mov x0,xzr
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]),
+                         {0x64: [0x68, 0xF4, 0x108, 0x124, 0x13C]})
+
     def test_relative_word_table_with_64_bit_selector(self):
         image = bytearray(0x1000)
         struct.pack_into("<7I", image, 0x40,

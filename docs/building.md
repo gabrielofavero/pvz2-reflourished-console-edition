@@ -268,3 +268,9 @@ startup check. These are
 build/install and startup checks, not a full
 gameplay regression audit. Deployment hashes and versions are recorded beside
 each retained APPX, and live Xbox reports are saved in `out/console/`.
+
+Guest rebuilds now run the switch-discovery regression suite. Normal package
+builds also execute the R02 sorting regression, even when reusing a cached
+guest, and stop before packaging if any of its 99 sorting and layout cases fail. See
+[crash preflight](reference/crash-preflight.md) for the gameplay dispatch failure,
+the coverage checks, and saved-profile replay acceptance.

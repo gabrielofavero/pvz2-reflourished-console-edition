@@ -171,7 +171,8 @@ static void menu_draw_focus_face(void *cpu, uint64_t widget, uint64_t graphics)
 static void menu_draw_button_icon(void *cpu, unsigned long long pc)
 {
     const auto *x = cpu_x(cpu);
-    if (startup_current_thread(cpu) == &startup.main_thread && startup.menu_button_drawing == x[0])
+    if (startup_current_thread(cpu) == &startup.main_thread && startup.menu_button_drawing == x[0] &&
+        !menu_legal_button(cpu, x[0]))
         menu_draw_focus_face(cpu, x[0], x[1]);
     ((void (*)(void *, unsigned long long))startup.menu_native_button_icon)(cpu, pc);
 }
@@ -220,6 +221,7 @@ static void menu_draw_button_text(void *cpu, unsigned long long pc)
     const bool boost_price = menu_boost_focused(cpu, boost) && label == menu_read_pointer(cpu, boost + BUTTON_BOOST_PRICE);
     const bool volume = main && label && label == startup.menu_pause_volume_label;
     const bool focused = selected || boost_price || volume;
+    const bool legal = selected && menu_legal_button(cpu, drawing);
     uint64_t layout = focused ? menu_read_pointer(cpu, label + BUTTON_TEXT_LAYOUT) : 0;
     if (focused && !layout) {
         const unsigned long long args[] = {label};
@@ -230,7 +232,7 @@ static void menu_draw_button_text(void *cpu, unsigned long long pc)
     if (layout) {
         auto *tint = (uint32_t *)startup_host_ptr(cpu, layout + BUTTON_LAYOUT_TINT);
         saved = *tint;
-        *tint = (saved & 0xff000000u) | 0x00fff3b5u;
+        *tint = (saved & 0xff000000u) | (legal ? 0x00ffffffu : 0x00fff3b5u);
     }
     float translation = 0;
     if (art.kind) {
