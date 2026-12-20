@@ -535,6 +535,9 @@ class GameSurfaceOverlay {
         const auto &board = view.gameplay;
         if (!board.show_cursor) return;
         if (board.level_won) {
+            game_menu_row focus{};
+            focus.bounds = board.cell;
+            draw_corner_focus(view, focus, view.surface, width, height, corner_focus_wave(focus.bounds, time));
             draw_lawn_arrow(board, width, height);
             return;
         }

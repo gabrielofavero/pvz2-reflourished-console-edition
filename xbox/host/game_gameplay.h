@@ -16,7 +16,7 @@ typedef struct {
     bool level_won, show_cursor, shovel_holding;
     game_menu_rect cell, seed_focus, mower_hold;
     float aim_x, aim_y, hold_progress, shovel_progress;
-    float reward_x, reward_y;
+    game_menu_rect reward_bounds;
     int reward_touch_x, reward_touch_y;
     double animation_time;
 } game_gameplay_view;

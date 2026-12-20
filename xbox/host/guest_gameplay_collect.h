@@ -8,7 +8,6 @@ enum {
     GAME_COLLECT_NEXT = 0x14ea3b0, GAME_COLLECT_DESTROY = 0x14ea1fc,
     GAME_COLLECT_SUN_TYPE = 0x2395208, GAME_COLLECT_COIN_TYPE = 0x23bb9b8,
     GAME_COLLECT_FOOD_TYPE = 0x24250b8,
-    GAME_COLLECT_POSITION = 0x18,
     GAME_COLLECT_FLAGS = 0x88, GAME_COLLECT_UNAVAILABLE = 0xd0, GAME_COLLECT_LEVEL_REWARD = 0x100,
     GAME_COLLECT_STATE = 0x90, GAME_COLLECT_IN_FLIGHT = 1,
     GAME_COLLECT_CACHED_BOUNDS = 0x58, GAME_COLLECT_BOUNDS_FLAGS = 0x68, GAME_COLLECT_BOUNDS_VALID = 4,
@@ -131,12 +130,10 @@ static void gameplay_capture_level_reward(void *cpu, game_menu_view *view, uint6
         bounds[2] <= 0 || bounds[3] <= 0) return;
 
     gameplay_capture_lawn(play, grid, source, dest);
-    const float x = menu_read_float(cpu, reward + GAME_COLLECT_POSITION);
-    const float y = menu_read_float(cpu, reward + GAME_COLLECT_POSITION + 4) -
-                    menu_read_float(cpu, reward + GAME_COLLECT_POSITION + 8);
     play.reward = reward;
-    play.reward_x = (x - PLAY_GRID_LEFT) / PLAY_GRID_CELL_W;
-    play.reward_y = (y - PLAY_GRID_TOP) / PLAY_GRID_CELL_H;
+    play.reward_bounds = {(bounds[0] - PLAY_GRID_LEFT) / (float)PLAY_GRID_CELL_W,
+                          (bounds[1] - PLAY_GRID_TOP) / (float)PLAY_GRID_CELL_H,
+                          bounds[2] / (float)PLAY_GRID_CELL_W, bounds[3] / (float)PLAY_GRID_CELL_H};
     // The native pointer callback still expects a point inside the pickup's hit rectangle.
     play.reward_touch_x = (int)((bounds[0] + bounds[2] * 0.5f) * grid.app_scale);
     play.reward_touch_y = (int)((bounds[1] + bounds[3] * 0.5f) * grid.app_scale);
@@ -145,9 +142,12 @@ static void gameplay_capture_level_reward(void *cpu, game_menu_view *view, uint6
     const auto &state = startup.gameplay_controller;
     if (state.board != board || state.reward != reward || !state.input_active || state.pointer_active) return;
     play.show_cursor = true;
-    play.cell.w = play.lawn.w / play.columns;
-    play.aim_x = play.lawn.x + state.aim_x * play.cell.w;
-    play.aim_y = play.lawn.y + state.aim_y * play.lawn.h / play.rows;
+    const float w = play.lawn.w / play.columns, h = play.lawn.h / play.rows;
+    const float column = game_grid_clamp(floorf(state.aim_x), 0, (float)(play.columns - 1));
+    const float row = game_grid_clamp(floorf(state.aim_y + 0.5f), 0, (float)(play.rows - 1));
+    play.cell = {play.lawn.x + column * w, play.lawn.y + row * h, w, h};
+    play.aim_x = play.lawn.x + state.aim_x * w;
+    play.aim_y = play.lawn.y + state.aim_y * h;
 }
 
 #endif

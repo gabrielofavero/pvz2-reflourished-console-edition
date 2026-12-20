@@ -165,14 +165,24 @@ static inline bool gameplay_move_reward_cursor(game_gameplay_controller &state, 
 
 static inline bool gameplay_cursor_reached_reward(const game_gameplay_view &view, float x, float y, float dx, float dy)
 {
-    // Check the cursor's path so a fast sweep can reach the drop between frames.
-    const float length_squared = dx * dx + dy * dy;
-    if (!length_squared) return false;
-    const float rx = view.reward_x - x, ry = view.reward_y - y;
-    const float t = game_grid_clamp((rx * dx + ry * dy) / length_squared, 0, 1);
-    const float miss_x = rx - dx * t, miss_y = ry - dy * t;
-    constexpr float radius = 0.14f;
-    return miss_x * miss_x + miss_y * miss_y <= radius * radius;
+    // Intersect the cursor's path with the native pickup rectangle, including stationary hover.
+    const auto &bounds = view.reward_bounds;
+    if (bounds.w <= 0 || bounds.h <= 0) return false;
+    const float origin[] = {x, y}, delta[] = {dx, dy};
+    const float low[] = {bounds.x, bounds.y}, high[] = {bounds.x + bounds.w, bounds.y + bounds.h};
+    float enter = 0, exit = 1;
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        if (!delta[axis]) {
+            if (origin[axis] < low[axis] || origin[axis] > high[axis]) return false;
+            continue;
+        }
+        const float a = (low[axis] - origin[axis]) / delta[axis];
+        const float b = (high[axis] - origin[axis]) / delta[axis];
+        enter = fmaxf(enter, fminf(a, b));
+        exit = fminf(exit, fmaxf(a, b));
+        if (enter > exit) return false;
+    }
+    return true;
 }
 
 #endif
