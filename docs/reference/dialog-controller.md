@@ -8,6 +8,12 @@ choice starts on Play Through. B has no choice action; select Cancel with A.
 
 Header close controls and tab shortcuts keep their controller glyphs.
 
+Single-action dialogs put A before the native label. Size the button for the
+measured glyph, font space and label, retaining the content insets and at least
+16% of the button height as padding on each side. Widen it around its existing
+center only when needed, within the dialog width. Resize the native control and
+any HotUIButton face together so artwork, content and hit bounds stay aligned.
+
 Use the live widget bounds and the game surface transform for placement. The shared rules live in [the menu adapter](../../xbox/host/guest_main_menu.h) and [the controller overlay](../../xbox/host/game_mouse_cursor.h).
 
 | Control | Placement |

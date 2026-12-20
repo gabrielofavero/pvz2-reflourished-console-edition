@@ -26,6 +26,7 @@
 #include <locale.h>
 #include <stdio.h>
 #include <string.h>
+#include <string>
 #include <string_view>
 #include <time.h>
 #include <wchar.h>

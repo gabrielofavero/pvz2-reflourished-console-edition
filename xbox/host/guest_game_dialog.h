@@ -127,6 +127,7 @@ static const char32_t *menu_narration_template(void *cpu, uint64_t native_text, 
 
     static constexpr struct { std::u32string_view touch; const char32_t *controller; } templates[] = {
         {U"TAP TO CONTINUE", U"PRESS {button} TO CONTINUE"},
+        {U"PRESS A TO CONTINUE", U"PRESS {button} TO CONTINUE"},
         {U"Zum Fortfahren antippen", U"ZUM FORTFAHREN {button} DR\u00dcCKEN"},
         {U"Tocar para continuar", U"PULSA {button} PARA CONTINUAR"},
         {U"Touchez pour continuer.", U"APPUYEZ SUR {button} POUR CONTINUER"},
@@ -203,6 +204,8 @@ static void menu_count_dialog_buttons(void *cpu, uint64_t widget, uint64_t manag
     }
 }
 
+static void menu_fit_dialog_button(void *cpu, uint64_t button, float available_width);
+
 static game_menu_target menu_game_dialog_button(void *cpu, const game_menu_view *view, uint64_t modal,
                                                 const int32_t *source, const int32_t *dest)
 {
@@ -212,6 +215,9 @@ static game_menu_target menu_game_dialog_button(void *cpu, const game_menu_view 
     // Only infer A from a single visible action. A choice may have disabled options as well.
     menu_count_dialog_buttons(cpu, modal, view->manager, 12, &count, &button);
     if (count != 1) return {};
+    game_menu_rect dialog;
+    if (menu_widget_rect(cpu, modal, view->manager, &dialog))
+        menu_fit_dialog_button(cpu, button, fminf(dialog.w, (float)source[2]));
     auto target = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
     target.inline_glyph = GAME_MENU_INLINE_BUTTON;
     // The label draw owns this prompt, including while the button animates in.

@@ -555,7 +555,7 @@ typedef struct {
     void *menu_native_list_draw[2];
     void *menu_native_button_draw, *menu_native_button_icon, *menu_native_button_text;
     void *menu_native_world_draw, *menu_native_narration_font;
-    void *menu_native_text_draw;
+    void *menu_native_text_draw, *menu_native_tutorial_translate;
     uint64_t menu_world_drawing, menu_inline_button, menu_inline_button_drawing;
     game_menu_target menu_inline_target;
     game_menu_inline_glyph menu_inline_drawn;
@@ -3237,6 +3237,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup_set_map_inline_drawing(true);
     startup_set_narration_inline_drawing(true);
     startup_set_tutorial_advice_drawing(true);
+    startup_set_tutorial_localization(true);
     startup_set_gameplay_hooks(true);
     gameplay_reset_board();
     startup_set_menu_navigation(true);
@@ -3462,6 +3463,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup_set_button_focus_drawing(false);
     startup_set_map_inline_drawing(false);
     startup_set_narration_inline_drawing(false);
+    startup_set_tutorial_localization(false);
     startup_set_tutorial_advice_drawing(false);
     startup_set_menu_drawing(false);
 #ifdef PVZ2_GUEST_AUDIO

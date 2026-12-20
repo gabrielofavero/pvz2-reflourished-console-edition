@@ -12,6 +12,7 @@ enum {
     INLINE_TEXT_DESCRIPTION = 0xc0, INLINE_TEXT_DESCRIPTION_FONT = 0x8,
     INLINE_TEXT_DRAW = 0x165129c, INLINE_TEXT_RECT_WIDTH = 0x30, INLINE_TEXT_COLOR = 0x40,
     INLINE_HOT_BUTTON_DRAW = 0x8bda60, INLINE_HOT_BUTTON_CHILD = 0x248,
+    INLINE_BUTTON_LABEL = 0x248, INLINE_BUTTON_CONTENT = 0x258,
     INLINE_LAYOUT_VERTICES = 0x38, INLINE_LAYOUT_TRIANGLES = 0x44,
     INLINE_VERTEX_STRIDE = 0x20, INLINE_GRAPHICS_TRANSLATION = 0x10, INLINE_GRAPHICS_CLIP = 0x28,
     INLINE_ART_WIDTH = 139, INLINE_ART_HEIGHT = 147,
@@ -164,6 +165,63 @@ static float menu_inline_space(void *cpu, uint64_t font)
     return space > 0 && space <= 256 ? (float)space : 0.0f;
 }
 
+static int menu_inline_button_width(float text_width, float text_height, float space,
+                                     int width, int height, const int32_t *content, float available_width)
+{
+    if (!(text_width > 0 && text_height > 0 && space > 0) || width <= 0 || height <= 0) return width;
+    // Keep a visible rim around the entire glyph + space + label, even when the
+    // native content rectangle covers the full button (as on plant unlocks).
+    const float inset = content[2] > 0 && content[3] > 0 ?
+        fmaxf((float)content[0], width - content[0] - (float)content[2]) : 0;
+    const float padding = fmaxf(height * 0.16f, inset);
+    const float needed = ceilf(text_width + text_height * INLINE_ART_WIDTH / INLINE_ART_HEIGHT + space + 2 * padding);
+    return needed > width && needed <= available_width ? (int)needed : width;
+}
+
+static void menu_fit_dialog_button(void *cpu, uint64_t button, float available_width)
+{
+    if (!startup.menu_layout_supported || !startup.video ||
+        !(startup.video->inline_glyphs & (1u << GAME_MENU_A)) ||
+        !startup.input.menu_pad.enabled || startup.keyboard ||
+        !startup_has_code(kGuestModules[2].base + MENU_WIDGET_RESIZE)) return;
+    uint64_t face = button;
+    if (menu_has_type(cpu, button, MENU_HOT_BUTTON_TYPE)) {
+        face = menu_read_pointer(cpu, button + INLINE_HOT_BUTTON_CHILD);
+        if (!face || menu_read_pointer(cpu, face + MENU_WIDGET_PARENT) != button) return;
+    }
+    if (!menu_has_type(cpu, face, MENU_BUTTON_TYPE)) return;
+    const uint64_t label = menu_read_pointer(cpu, face + INLINE_BUTTON_LABEL);
+    if (!label) return;
+    const unsigned long long args[] = {label};
+    if (!menu_inline_call(cpu, INLINE_TEXT_ENSURE_LAYOUT, args, 1)) return;
+    const auto layout = menu_inline_measure_layout(cpu, menu_read_pointer(cpu, label + INLINE_TEXT_CACHE));
+    const uint64_t description = menu_read_pointer(cpu, label + INLINE_TEXT_DESCRIPTION);
+    if (!layout.address || !description) return;
+    const float space = menu_inline_space(cpu, menu_read_pointer(cpu, description + INLINE_TEXT_DESCRIPTION_FONT));
+    int32_t bounds[4], content[4];
+    memcpy(bounds, startup_host_ptr(cpu, face + MENU_WIDGET_BOUNDS), sizeof bounds);
+    memcpy(content, startup_host_ptr(cpu, face + INLINE_BUTTON_CONTENT), sizeof content);
+    const int width = menu_inline_button_width(layout.ink.w, layout.ink.h, space,
+                                               bounds[2], bounds[3], content, available_width);
+    const int extra = width - bounds[2];
+    if (extra <= 0) return;
+    const auto resize = [&](uint64_t widget, bool center, int target_width) {
+        int32_t rect[4];
+        memcpy(rect, startup_host_ptr(cpu, widget + MENU_WIDGET_BOUNDS), sizeof rect);
+        const unsigned long long resize_args[] = {widget, (unsigned)(rect[0] - (center ? extra / 2 : 0)),
+            (unsigned)rect[1], (unsigned)target_width, (unsigned)rect[3]};
+        return menu_inline_call(cpu, MENU_WIDGET_RESIZE, resize_args, 5);
+    };
+    // Resize through the guest so its artwork, dirty region and hit bounds agree.
+    // HotUIButton owns a separate ButtonWidget face; only the outer control moves.
+    const int outer_width = menu_read_int(cpu, button + MENU_WIDGET_BOUNDS + 8) + extra;
+    if (!resize(button, true, outer_width) || (face != button && !resize(face, false, width))) return;
+    if (content[2] > 0 && content[3] > 0) {
+        content[2] += extra;
+        memcpy(startup_host_ptr(cpu, face + INLINE_BUTTON_CONTENT), content, sizeof content);
+    }
+}
+
 static game_menu_rect menu_inline_to_surface(game_menu_rect rect)
 {
     const auto &transform = startup.menu_inline_transform;
@@ -217,7 +275,7 @@ static game_menu_inline_glyph menu_inline_button_label(void *cpu, uint64_t butto
     if (!description) return {};
     const uint64_t font = menu_read_pointer(cpu, description + INLINE_TEXT_DESCRIPTION_FONT);
     int32_t content[4];
-    memcpy(content, startup_host_ptr(cpu, button + 0x258), sizeof content);
+    memcpy(content, startup_host_ptr(cpu, button + INLINE_BUTTON_CONTENT), sizeof content);
     const float center = content[2] > 0 && content[3] > 0 ? content[0] + content[2] * 0.5f :
                          menu_read_int(cpu, button + MENU_WIDGET_BOUNDS + 8) * 0.5f;
     return menu_inline_prefix(cpu, graphics, layout, font, center, shift);
@@ -425,6 +483,44 @@ static void startup_set_tutorial_advice_drawing(bool install)
     if (!startup.menu_layout_supported) return;
     menu_set_guest_hook(kGuestModules[2].base + INLINE_TEXT_DRAW, (void *)menu_draw_tutorial_advice,
                         &startup.menu_native_text_draw, install);
+}
+
+// Replace at localization time as well as drawing time. Native banners, dialogue,
+// help popups and the no-glyph fallback then all receive controller instructions.
+// Keep the original resource key and narrative control tags intact.
+static void menu_translate_tutorial(void *cpu, unsigned long long pc)
+{
+    auto *x = cpu_x(cpu);
+    if (x[0] && x[8]) {
+        const auto *key = static_cast<const char32_t *>(startup_host_ptr(cpu, x[0]));
+        if (*key == U'[') {
+            size_t length = 0;
+            while (length < 128 && key[length]) ++length;
+            const auto *instruction = length < 128 ? controller_tutorial_instruction({key, length}) : nullptr;
+            if (instruction) {
+                const auto text = controller_tutorial_plain_text(*instruction);
+                // This is the same libc++ UTF-32 string ABI used by the native
+                // translator and the same heap used by guest malloc/free.
+                const size_t capacity = (text.size() + 2) & ~size_t(1);
+                auto *data = static_cast<char32_t *>(HeapAlloc(startup.heap, 0, capacity * sizeof(char32_t)));
+                if (data) {
+                    memcpy(data, text.c_str(), (text.size() + 1) * sizeof(char32_t));
+                    const uint64_t result[] = {capacity | 1u, text.size(), startup_guest_ptr(cpu, data)};
+                    memcpy(startup_host_ptr(cpu, x[8]), result, sizeof result);
+                    cpu_u64(cpu, SNX_CPU_PC, x[30]);
+                    return;
+                }
+            }
+        }
+    }
+    ((void (*)(void *, unsigned long long))startup.menu_native_tutorial_translate)(cpu, pc);
+}
+
+static void startup_set_tutorial_localization(bool install)
+{
+    if (!startup.menu_layout_supported) return;
+    menu_set_guest_hook(kGuestModules[2].base + DIALOG_TRANSLATE, (void *)menu_translate_tutorial,
+                        &startup.menu_native_tutorial_translate, install);
 }
 
 static bool menu_inline_add_player(void *cpu)

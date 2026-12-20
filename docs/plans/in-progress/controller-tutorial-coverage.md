@@ -60,10 +60,11 @@ The [Adventure playthrough](https://www.youtube.com/watch?v=vKMuO7hyXEQ) provide
 
 ### Current implementation
 
-- Lawn advice now uses controller wording for recognized tutorial messages and leaves the native text available to pointer players. The replacements cover planting, sun, hold-B shoveling, Plant Food, the purchase shortcut, and several later interactions. The wording uses the port's English locale. The late-level messages and their bindings still need to be checked together in the running game.
+- A shared controller-copy table now covers 116 native catalog keys: lawn lessons, campaign interaction dialogue, Power Up help, map and reward instructions, and Zen Garden lessons. Native localization receives readable button names before layout, so banners, help popups and advice that cannot draw an inline glyph still describe the controller. Lawn advice uses the same copy with the existing inline button images when available. Narrative control tags and unrelated story text are preserved. The wording uses the port's English locale. The late-level messages and their bindings still need to be checked together in the running game.
 - Narration checks native advance eligibility and leaves action-gated dialogue to gameplay. The board can capture input during the listed scripted intros when the lesson HUD is present.
 - Y checks the tile and available Plant Food before changing the preview. Right-stick click sends a native board touch. Holding it sends drag movement for interactions such as railcarts. A submits the target when a recognized launcher cursor is active. Last Stand retains its HUD shortcut.
 - The PC audit accepts saved-profile routes, gameplay predicates, held controls, repeatable narration advances, and 1080p or 4K surfaces. It cleans each copied profile at exit.
+- `tools/test-tutorial-text.cpp` verifies every controller-copy entry through the actual localization hook without video or audio: UTF-32 return ownership, termination and capacity, readable glyph fallback, unique keys, exact button tokens, preserved narrative tags, and unrelated-key passthrough. A catalog comparison found every replacement key in all six startup catalogs and verified that narrative control tags were unchanged.
 - A silent 720p PC smoke test booted with the Day 2 profile and completed Title → Settings → Title. It recorded 307 draw callbacks with no guest faults or AOT dispatch misses. The smoke test stopped at the title screen. Gameplay lessons still need their own replays.
 
 ### Saved-profile audit
@@ -77,20 +78,24 @@ $obb = Join-Path $env:LOCALAPPDATA 'PvZ2 Reflourished/sdcard/Android/obb/com.ea.
 
 The probe can search for a planted tile with D-pad presses, hold a contact while moving, and check native advice keys, tile occupancy, offer state, launcher aim, and changes in sun or Plant Food. The glyph route checks the inline Y bounds and disables the pad during the same advice message. Visual review and native lesson completion still need separate evidence. A power expiring alone cannot establish a successful hit.
 
-The startup archive has six byte-identical locale catalogs containing all 45 mapped advice keys. The Mirror lesson calls for holding and dragging, the Cauldron takes Plant Food, and Roman Gardens 1 describes planting Zomboids to start growth. Neither startup event schedule directly names the four listed cannon variants or the Arcade tutorial paths. Their availability remains unconfirmed.
+The startup archive has six byte-identical locale catalogs containing all 116 mapped keys. The Mirror lesson uses a held right-stick press and movement, the Cauldron takes Plant Food with Y, and Roman Gardens 1 describes planting Zomboids to start growth. Neither startup event schedule directly names the four listed cannon variants or the Arcade tutorial paths. Their availability remains unconfirmed. Power Pinch copy names the power without inventing a controller binding; its multi-contact gesture remains an input-support task.
 
 ### Build 0.16.76.0
 
 Device Portal confirmed installation of the signed x64 APPX. The silent desktop replay of the available `day2` save reached `tutorial2` at phase 5 with 50 sun and no Plant Food. RB selected packet 1, LB returned to packet 0, and Down moved from row 0 to row 1. The route passed at 1920×1080 (566 draw callbacks) and 3840×2160 (620 draw callbacks), both with zero guest faults and dispatch misses. The other 25 routes require additional checkpoint saves. Console gameplay and visual inspection remain open.
 
+### Build 0.16.80.0
+
+Device Portal confirmed installation of the signed x64 APPX as `PvZ2Reflourished_1c7sm03v380bp`, version `0.16.80.0`. The signed package is retained in `out/dev-xbox/`, with a deployment record in `controller-tutorial-text-deployment.json`. The guest DLL and memory image match the verified 0.16.79.0 package; this update changes the host's tutorial localization and rendering copy. The silent text/ABI fixture passed for all 116 entries, and the catalog comparison verified every key and narrative control tag against all six shipped catalogs.
+
 ### Remaining verification
 
 - Run the saved-profile routes with matching checkpoints. Start with Egypt Days 2, 3 and 5, including empty-tile and empty-stock checks, retry, the Plant Food offer and decline, disabled purchases, and each power's native gesture. Multi-touch powers still need investigation.
 - Complete both onboarding paths and the later campaign and Arcade lesson replays. Verify railcart selection follows the cart, the native cannon and launcher outcomes, Magnifying Grass sun cost, and the specific Fairytale and Roman actions. Confirm event variants are reachable before treating them as covered.
-- Inspect prompt wording, glyph placement and pointer fallback at 1080p and 4K, including any locale overrides.
+- Inspect prompt wording, glyph placement and readable button-name fallback at 1080p and 4K, including any locale overrides.
 
 1. Extend the existing [screen audit](../../../scripts/screen-audit.ps1) with a saved-profile route for each required gesture. Use first-play and replay profiles, feed physical button states into the controller handler, and record the native tutorial transition, consumed item, or completed action. Start with Egypt Days 2, 3 and 5.
 2. Audit the [board capture](../../../xbox/host/guest_gameplay_board.h), [narration capture](../../../xbox/host/guest_game_dialog.h), and [HUD targets](../../../xbox/host/guest_gameplay_hud.h) against each scripted prompt. Advance dialogue with A, leave timed copy on screen for its native duration, and keep the board interactive when a prompt waits for a gameplay action. Preserve real modal dialogs and the native visibility and eligibility checks on their controls.
-3. Make each touch-gesture instruction describe the action the controller performs. Check button labels, wrapping and legibility at 1080p and 4K, plus pointer instructions when no controller is active. Check the shipped locale catalogs and any locale overrides the port provides.
+3. Make each touch-gesture instruction describe the action the controller performs. Check button labels, wrapping and legibility at 1080p and 4K, including native text when no inline image is available. Check the shipped locale catalogs and any locale overrides the port provides.
 4. Cross-reference additional quest and event files against world maps and schedules. The static scan covered 4,398 merged level resource paths. Native code, dynamic tutorials, and inactive event variants still need route verification. Deduplicate variants by their module and required gesture before replaying first-entry and repeat paths.
 5. On Xbox, verify a first-play prompt, a retry and an ordinary level with the same HUD action. Record the APPX version and native progress evidence alongside the screen audit. Use an isolated, silent replay for every desktop route.

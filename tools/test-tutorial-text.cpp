@@ -1,0 +1,71 @@
+/* Exercise tutorial localization's guest ABI and controller copy without video/audio.
+ * cl /nologo /O2 /std:c++17 /EHsc /Fe:out/test-tutorial-text.exe /Fo:out/ tools/test-tutorial-text.cpp
+ * SPDX-License-Identifier: MIT */
+#define main aotprobe_main
+#include "aotprobe.c"
+#undef main
+#include <set>
+
+static unsigned tutorial_fallbacks;
+static void tutorial_native_fallback(void *, unsigned long long) { ++tutorial_fallbacks; }
+static void require_tutorial(bool condition, const char *message)
+{
+    if (!condition) { fprintf(stderr, "FAIL: %s\n", message); exit(1); }
+}
+
+int main()
+{
+    alignas(16) unsigned char cpu[SNX_CPU_SIZE] = {};
+    cpu_ptr(cpu, SNX_CPU_MEM, nullptr);
+    startup.heap = HeapCreate(0, 0, 0);
+    startup.menu_native_tutorial_translate = (void *)tutorial_native_fallback;
+    uint64_t result[3] = {};
+    auto *x = cpu_x(cpu);
+    x[8] = (uintptr_t)result;
+    x[30] = 0x12345678;
+    std::set<std::u32string_view> keys;
+    for (const auto &instruction : controller_tutorial_instructions) {
+        require_tutorial(keys.insert(instruction.key).second, "duplicate tutorial key");
+        const std::u32string_view copy = instruction.text;
+        const auto token = copy.find(U"{button}");
+        require_tutorial(instruction.button < GAME_MENU_BUTTONS ?
+            token != copy.npos && copy.find(U"{button}", token + 8) == copy.npos : token == copy.npos,
+            "exactly one token for inline buttons, none for text-only instructions");
+        x[0] = (uintptr_t)instruction.key.data();
+        cpu_u64(cpu, SNX_CPU_PC, 0);
+        menu_translate_tutorial(cpu, 0);
+        require_tutorial(!tutorial_fallbacks, "mapped key fell through to native translation");
+        const auto expected = controller_tutorial_plain_text(instruction);
+        const auto text = menu_narration_guest_text(cpu, (uintptr_t)result);
+        require_tutorial(text == expected, "guest UTF-32 return text and length");
+        require_tutorial(cpu_x(cpu)[30] == *(uint64_t *)(cpu + SNX_CPU_PC), "return PC restored");
+        require_tutorial((result[0] & 1) && (result[0] & ~1ull) > result[1], "owned string capacity includes terminator");
+        require_tutorial(((char32_t *)(uintptr_t)result[2])[result[1]] == 0, "UTF-32 terminator");
+        require_tutorial(text.find(U"{button}") == text.npos, "no unresolved glyph token in native text");
+        require_tutorial(text.find(U"Tap ") == text.npos && text.find(U"Drag ") == text.npos &&
+                         text.find(U"finger") == text.npos && text.find(U"swipe") == text.npos,
+                         "no touch gesture instruction in replacement");
+        require_tutorial(HeapFree(startup.heap, 0, (void *)(uintptr_t)result[2]), "native-compatible string ownership");
+    }
+    for (const auto *key : {U"[ADVICE_CLICK_SEED_PACKET_EXTRA]", U"[UNRELATED]", U"Touching story dialogue", U""}) {
+        x[0] = (uintptr_t)key;
+        menu_translate_tutorial(cpu, 0);
+    }
+    x[0] = 0;
+    menu_translate_tutorial(cpu, 0);
+    x[0] = (uintptr_t)U"[CLICK_TO_CONTINUE]";
+    x[8] = 0;
+    menu_translate_tutorial(cpu, 0);
+    require_tutorial(tutorial_fallbacks == 6, "unrelated/invalid input preserved");
+    const auto *food = controller_tutorial_instruction(U"[PLANT_FOOD_TUTORIAL_1]");
+    const auto *shovel = controller_tutorial_instruction(U"[ADVICE_CLICK_SHOVEL]");
+    require_tutorial(food && food->button == GAME_MENU_Y, "Plant Food uses inline Y");
+    require_tutorial(shovel && shovel->button == GAME_MENU_B && std::u32string_view(shovel->text).find(U"hold") != std::u32string_view::npos,
+                     "shovel uses hold B");
+    const auto *narrative = controller_tutorial_instruction(U"[NARRATIVE_ESCAPEROOT_LOD_1]");
+    require_tutorial(narrative && std::u32string_view(narrative->text).find(U"{NPC_ENTER:winnie}{SAY:winnie}") == 0,
+                     "narration control tags preserved");
+    HeapDestroy(startup.heap);
+    startup.heap = nullptr;
+    printf("PASS: %zu controller text keys, guest UTF-32 ownership, glyph fallbacks, narrative tags and unrelated text\n", keys.size());
+}
