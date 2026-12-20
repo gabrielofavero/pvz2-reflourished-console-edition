@@ -58,6 +58,33 @@ class JumpTableTests(unittest.TestCase):
         struct.pack_into("<3i", image, 0xA00, 0x60 - 0xA00, 0x68 - 0xA00, 0x90 - 0xA00)
         self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {0x58: [0x60, 0x68, 0x90]})
 
+    def relative_word_image_with_immediate(self, immediate=0x320003E0):
+        # libPVZ2.so+0x71d720: a size_t switch with a scheduled return-value initialization.
+        image = bytearray(0x1000)
+        struct.pack_into("<9I", image, 0x40,
+                         0xF100153F,  # cmp x9, #5
+                         0xF81D83AA,  # stur x10, [x29, #-40]
+                         0x54000288,  # b.hi default (0x98)
+                         0x9000000A,  # adrp x10, table page
+                         0x9128014A,  # add x10, x10, #0xa00
+                         0xB8A97949,  # ldrsw x9, [x10, x9, lsl #2]
+                         immediate,  # mov w0, #1 (ORR w0, wzr, #1)
+                         0x8B0A0129,  # add x9, x9, x10
+                         0xD61F0120)  # br x9
+        targets = (0x64, 0x70, 0x80, 0x98, 0xA0, 0xB0)
+        struct.pack_into("<6i", image, 0xA00, *(target - 0xA00 for target in targets))
+        return image, list(targets)
+
+    def test_relative_word_table_with_scheduled_immediate(self):
+        image, targets = self.relative_word_image_with_immediate()
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {0x60: targets})
+
+    def test_scheduled_immediate_must_preserve_switch_registers(self):
+        for instruction in (0x320003E9, 0x320003EA):  # mov w9/w10, #1 clobbers offset/table
+            with self.subTest(instruction=hex(instruction)):
+                image, _ = self.relative_word_image_with_immediate(instruction)
+                self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
+
 
 if __name__ == "__main__":
     unittest.main()

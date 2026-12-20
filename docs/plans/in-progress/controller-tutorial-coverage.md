@@ -98,6 +98,16 @@ The silent controller replay passed at 1920×1080 and 3840×2160, with 1,583 and
 
 Windows registered `PvZ2Reflourished.DevPC_wns4bc77s9tde`, version `0.16.84.0`. The installed executable matched the built host. A process-muted UWP launch reached the main menu with 480 presented frames and no faults; the prior audio-session mute state was restored at exit. The retained PC package is `out/dev-pc-uwp/PvZ2Reflourished.appx`, with its version and executable hash in `shovel-controller-deployment.json`. Replay reports, PNG evidence and smoke telemetry are under `out/shovel-controller/`. Disposable profiles, generated probes, raw frames and superseded PC packages were removed. Xbox packaging and deployment were outside this run's scope.
 
+### PC UWP build 0.16.85.0 — dispatch crash
+
+The reported 0.16.84.0 stop was an AOT dispatch miss at `libPVZ2.so+0x71d744` (`0x5a00008d9744`), reached during gameplay after a reward transition. Its bounded relative jump table schedules `mov w0, #1` between the signed table load and offset addition. Switch discovery previously rejected that immediate-move alias, leaving this branch without a required dispatch entry.
+
+The scanner now accepts an ORR-immediate move from WZR/XZR when it preserves the switch registers. Seven switch-discovery tests passed, including the observed instruction sequence and rejection of moves that overwrite the table or offset. The regenerated guest verified all 68,375 required dispatch entries, including 5,852 targets from 856 jump tables. A silent native regression reproduced the exact missing address with the old DLL's two-record case; the replacement completed all six record counts with correctly ordered records and no dispatch misses.
+
+An extended silent replay from a disposable copy of the actual Day 2 save passed seed selection, a queued native board touch and 2,400 held-input frames of D-pad and stick movement. It completed 3,114 draw callbacks with no guest faults or dispatch misses. The replay preserved the original player save.
+
+PC version `0.16.85.0` was installed as `PvZ2Reflourished.DevPC_wns4bc77s9tde`; its installed guest DLL matched the verified build. The process-muted UWP smoke run reached the main menu with 2,880 presented frames and no faults, and the previous session mute state was restored. Local crash logs, before/after native regression output, coverage results and deployment records are under `out/pc-crash-71d744/`. The retained package is `out/dev-pc-uwp/PvZ2Reflourished.appx`. Private DLL/profile copies and generated regression probes were removed after verification.
+
 ### Remaining verification
 
 - Run the saved-profile routes with matching checkpoints. Start with Egypt Days 2, 3 and 5, including empty-tile and empty-stock checks, retry, the Plant Food offer and decline, disabled purchases, and each power's native gesture. Multi-touch powers still need investigation.

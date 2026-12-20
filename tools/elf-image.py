@@ -422,6 +422,7 @@ def switch_setup_preserves(instructions, registers):
             return False
         if (word & 0xffc00000 == 0x91000000 or  # add immediate
                 word & 0xffe0ffe0 == 0x2a0003e0 or  # mov register
+                word & 0x7f8003e0 == 0x320003e0 or  # mov immediate (ORR Wd/Xd, WZR/XZR, #imm)
                 word & 0x3fc00000 == 0x39400000):  # ldr unsigned immediate
             continue
         if word & 0x7fc00000 != 0x29400000 or (word >> 10) & 31 in registers:  # ldp without writeback
