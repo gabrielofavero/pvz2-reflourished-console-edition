@@ -484,7 +484,7 @@ DllGetActivationFactory(HSTRING classId, ::IActivationFactory **factory)
      * manifest's ActivatableClassId. */
     const wchar_t *name = WindowsGetStringRawBuffer(classId, nullptr);
     xbox_log("DllGetActivationFactory: \"%s\"", xbox_utf8(name ? name : L"<null>"));
-    if (!name || wcscmp(name, L"PvZ2Reflourished.Phase0.App") != 0) return CLASS_E_CLASSNOTAVAILABLE;
+    if (!name || wcscmp(name, L"PvZ2Reflourished.App") != 0) return CLASS_E_CLASSNOTAVAILABLE;
     ComPtr<XboxAppFactory> made = Make<XboxAppFactory>();
     if (!made) return E_OUTOFMEMORY;
     return made->QueryInterface(IID_PPV_ARGS(factory));

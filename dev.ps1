@@ -15,6 +15,7 @@ $pvz2Dev.PcExe = Join-Path $pvz2Dev.WorkRoot 'rfl-x64-portable\PvZ2 Reflourished
 # Versioned APPX files here are managed dev builds. Keep release and rollback copies elsewhere.
 $pvz2Dev.XboxOut = Join-Path $pvz2Dev.Root 'out\dev-xbox'
 $pvz2Dev.PcUwpOut = Join-Path $pvz2Dev.Root 'out\dev-pc-uwp'
+. (Join-Path $pvz2Dev.Root 'scripts\xbox-package-identity.ps1')
 
 function run-pc {
     [CmdletBinding()]
@@ -33,7 +34,7 @@ function play-pc {
 
     $ErrorActionPreference = 'Stop'
     if (-not $Package) {
-        $Package = Get-DevXboxPackages $pvz2Dev.XboxOut |
+        $Package = Get-CurrentXboxPackages $pvz2Dev.XboxOut |
             Sort-Object { [version]($_.Name -split '_')[1] } -Descending |
             Select-Object -First 1 -ExpandProperty FullName
         if (-not $Package) { throw 'Run build-xbox first or supply play-pc -Package <signed Xbox APPX>.' }
@@ -85,26 +86,7 @@ function Enter-DevXboxOutput {
 
 function Install-DevXboxPackage([string]$Package, [string]$ConsoleIp) {
     $file = Get-Item -LiteralPath $Package
-    if ($file.PSIsContainer -or $file.Extension -ne '.appx') { throw "Supply a signed Xbox APPX file: $Package" }
-
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $archive = [IO.Compression.ZipFile]::OpenRead($file.FullName)
-    try {
-        $manifest = $archive.GetEntry('AppxManifest.xml')
-        if (-not $manifest -or -not $archive.GetEntry('AppxSignature.p7x')) {
-            throw "Missing manifest or signature in $($file.FullName)"
-        }
-        $reader = [IO.StreamReader]::new($manifest.Open())
-        try { [xml]$appx = $reader.ReadToEnd() }
-        finally { $reader.Dispose() }
-    } finally { $archive.Dispose() }
-
-    $identity = $appx.Package.Identity
-    if ($identity.Name -cne 'PvZ2Reflourished.Phase0' -or $identity.Publisher -cne 'CN=PvZ2ReflourishedPhase0' -or
-        $identity.ProcessorArchitecture -ne 'x64' -or 'Windows.Xbox' -notin $appx.Package.Dependencies.TargetDeviceFamily.Name) {
-        throw "APPX does not match the PvZ2 Reflourished Xbox development package: $($file.FullName)"
-    }
-
+    $identity = (Get-XboxPackageManifest $file.FullName).Package.Identity
     Write-Host "Xbox package: $($file.FullName)"
     Write-Host "Xbox Device Portal: https://${ConsoleIp}:11443/"
     & (Join-Path $pvz2Dev.Root 'scripts\xbox-run.ps1') -ConsoleIp $ConsoleIp -Package $file.FullName `
@@ -125,7 +107,7 @@ function Move-DevXboxPackage([string]$Package, [string]$Destination) {
 }
 
 function Complete-DevXboxBuild([string]$Package, [string]$ConsoleIp) {
-    $retained = Join-Path $pvz2Dev.XboxOut ((Split-Path -Leaf $Package) -replace '^PvZ2Reflourished\.Phase0_', 'PvZ2Reflourished_')
+    $retained = Join-Path $pvz2Dev.XboxOut (Split-Path -Leaf $Package)
     try { Install-DevXboxPackage $Package $ConsoleIp }
     catch { throw "Xbox deployment failed. Signed APPX available at $Package. $_" }
 
@@ -149,9 +131,9 @@ function import-xbox {
     $outputLock = Enter-DevXboxOutput
     try {
         $pendingDir = Join-Path $pvz2Dev.XboxOut 'pending'
-        $file = Get-DevXboxPackages $pendingDir | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        $file = Get-CurrentXboxPackages $pendingDir | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if (-not $file) {
-            $file = Get-DevXboxPackages $pvz2Dev.XboxOut | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            $file = Get-CurrentXboxPackages $pvz2Dev.XboxOut | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         }
         if (-not $file) { throw "No Xbox package in $($pvz2Dev.XboxOut). Run build-xbox or specify import-xbox -Package <path>." }
         Complete-DevXboxBuild $file.FullName $ConsoleIp

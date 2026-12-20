@@ -34,10 +34,10 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Could not list Device Portal packages.' }
         if ($ListPackages) { $json | Out-Host }
         $found = ($json | ConvertFrom-Json).InstalledPackages |
-            Where-Object PackageFullName -like 'PvZ2Reflourished.Phase0_*' |
+            Where-Object PackageRelativeId -eq 'PvZ2Reflourished_1c7sm03v380bp!App' |
             Sort-Object { [version]"$($_.Version.Major).$($_.Version.Minor).$($_.Version.Build).$($_.Version.Revision)" } -Descending |
             Select-Object -First 1
-        if (-not $found) { throw "PvZ2Reflourished.Phase0 is not installed on the console" }
+        if (-not $found) { throw "PvZ2Reflourished is not installed on the console" }
         $PackageFullName = $found.PackageFullName
         Write-Host "   $PackageFullName"
     }

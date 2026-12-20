@@ -1,4 +1,4 @@
-# Deploys a signed .msix to an Xbox in Developer Mode through the Windows Device
+# Deploys a signed APPX to an Xbox in Developer Mode through the Windows Device
 # Portal. The console must have Device Portal enabled and the signing certificate
 # trusted; both are one-time steps (see docs/PHASE0.md).
 #
@@ -14,8 +14,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'xbox-package-identity.ps1')
 if (-not (Test-Path $Package)) { throw "package not found: $Package" }
 $Package = (Resolve-Path $Package).Path
+if (-not $Uninstall) { $null = Get-XboxPackageManifest $Package }
 
 # Readable form only inside this process; never written to disk or output.
 $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password)

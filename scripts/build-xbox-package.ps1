@@ -39,6 +39,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'xbox-package-identity.ps1')
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $app = Join-Path $root "xbox\host"
 if (-not $OutDir) { $OutDir = Join-Path $root "out" }
@@ -167,9 +168,11 @@ $manifest = $manifest.Replace("__PUBLISHER__", $Publisher).
                       Replace("__VERSION__", $Version).
                       Replace("__EXE__", $exeName)
 if ($PcUwp) {
-    $manifest = $manifest.Replace('Name="PvZ2Reflourished.Phase0"', 'Name="PvZ2Reflourished.DevPC"').
+    $manifest = $manifest.Replace('Name="PvZ2Reflourished"', 'Name="PvZ2Reflourished.DevPC"').
                           Replace('Name="Windows.Xbox"', 'Name="Windows.Desktop"').
                           Replace('Plants vs. Zombies 2: Reflourished for Xbox Developer Mode', 'Plants vs. Zombies 2: Reflourished for Windows')
+} else {
+    Assert-XboxPackageIdentity ([xml]$manifest) 'generated Xbox manifest'
 }
 Set-Content -Path (Join-Path $stage "AppxManifest.xml") -Value $manifest -Encoding UTF8
 
@@ -385,7 +388,7 @@ Write-Host ""
 Write-Host "package : $msix"
 if (-not $PcUwp) {
     Write-Host "cert    : $(Join-Path $OutDir 'PvZ2Reflourished.Phase0.cer')  (install on the console)"
-    Write-Host "deploy  : scripts\deploy.ps1 -ConsoleIp <ip> -User <user> -Password <pass> -Package `"$msix`""
+    Write-Host "deploy  : scripts\xbox-run.ps1 -Deploy -Package `"$msix`" -ExpectedVersion $Version"
 }
 
 

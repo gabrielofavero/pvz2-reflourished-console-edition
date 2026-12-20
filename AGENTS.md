@@ -19,3 +19,9 @@
   failure, or cancellation. At handoff, check ignored `out/`, the configured
   work root, and project-owned `%TEMP%` paths for stale outputs. Verify they are
   inactive and regenerable before removing them.
+
+# Xbox package identity
+
+- Build and deploy Xbox APPX packages as `PvZ2Reflourished`, with family name
+  `PvZ2Reflourished_1c7sm03v380bp`. Reuse the existing trusted signing
+  certificate and verify the installed identity and version after deployment.

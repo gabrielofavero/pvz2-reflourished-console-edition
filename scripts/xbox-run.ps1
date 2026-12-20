@@ -6,7 +6,7 @@ param(
     [int]$Port = 11443,
     [string]$Package = "",
     [string]$Praid = "App",
-    [string]$Pfn = "PvZ2Reflourished.Phase0_1c7sm03v380bp",
+    [string]$Pfn = "PvZ2Reflourished_1c7sm03v380bp",
     [version]$ExpectedVersion,
     [switch]$InstalledVersion,
     [switch]$Deploy,
@@ -15,6 +15,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'xbox-package-identity.ps1')
 if (-not ($InstalledVersion -or $ExpectedVersion -or $Deploy -or $Launch -or $Report)) { $Deploy = $true; $Launch = $true; $Report = $true }
 
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
@@ -65,16 +66,22 @@ if ($InstalledVersion) {
     return
 }
 
-if ($Deploy -or $Launch) { $token = Get-CsrfToken }
-
 if ($Deploy) {
+    if ($appId -cne 'PvZ2Reflourished_1c7sm03v380bp!App') {
+        throw "Xbox deployment requires the current PvZ2Reflourished package identity"
+    }
     if (-not $Package) {
-        $Package = Get-ChildItem (Join-Path $root "out") -Filter "PvZ2Reflourished*_x64.appx" -File |
-            Where-Object { $_.Name -match '^PvZ2Reflourished(?:\.Phase0)?_\d+\.\d+\.\d+\.\d+_x64\.appx$' } |
+        $Package = Get-CurrentXboxPackages @((Join-Path $root 'out\dev-xbox\pending'), (Join-Path $root 'out\dev-xbox'), (Join-Path $root 'out')) |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
-        if (-not $Package) { throw "no package in out/; run scripts/build-xbox-package.ps1 first" }
+        if (-not $Package) { throw "No current-identity Xbox package in out/. Run build-xbox first." }
     }
     $Package = (Resolve-Path -LiteralPath $Package).Path
+    $packageVersion = [version](Get-XboxPackageManifest $Package).Package.Identity.Version
+    if ($ExpectedVersion -and $ExpectedVersion -ne $packageVersion) {
+        throw "Package version $packageVersion does not match expected version $ExpectedVersion"
+    }
+    $ExpectedVersion = $packageVersion
+    $token = Get-CsrfToken
     $name = Split-Path $Package -Leaf
     Write-Host "== deploy $name =="
     Push-Location (Split-Path $Package -Parent)
@@ -100,12 +107,13 @@ if ($Launch -or $ExpectedVersion) {
     $installed = Get-InstalledApp $ExpectedVersion
     if ($ExpectedVersion) {
         if (-not $installed) { throw "Xbox version $ExpectedVersion is not installed for $appId" }
-        Write-Host "Verified installed Xbox version $ExpectedVersion"
+        Write-Host "Verified installed Xbox version $ExpectedVersion for $appId"
     }
     if (-not $installed) { throw "$appId is not installed on the console" }
 }
 
 if ($Launch) {
+    if (-not $Deploy) { $token = Get-CsrfToken }
     Write-Host "== launch $($installed.PackageFullName) =="
     $app = Encode-Id $installed.PackageRelativeId
     $full = Encode-Id $installed.PackageFullName

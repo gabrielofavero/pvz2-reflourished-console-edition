@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'xbox-package-identity.ps1')
 $pcName = 'PvZ2Reflourished.DevPC'
 # Windows 11 uses this publisher marker for local unsigned development packages.
 $pcPublisher = 'CN=PvZ2ReflourishedDevPC, OID.2.25.311729368913984317654407730594956997722=1'
@@ -26,10 +27,7 @@ try {
     try { [xml]$manifest = $reader.ReadToEnd() }
     finally { $reader.Dispose() }
     $identity = $manifest.Package.Identity
-    if ($identity.Name -cne 'PvZ2Reflourished.Phase0' -or $identity.Publisher -cne 'CN=PvZ2ReflourishedPhase0' -or
-        $identity.ProcessorArchitecture -ne 'x64' -or $manifest.Package.Dependencies.TargetDeviceFamily.Name -ne 'Windows.Xbox') {
-        throw "Expected the x64 Reflourished Xbox development package: $($source.FullName)"
-    }
+    Assert-XboxPackageIdentity $manifest $source.FullName
     foreach ($path in @('pvz2_native.dll', 'pvz2_guest.img', 'libEGL.dll', 'libGLESv2.dll',
             'Android/obb/com.ea.game.pvz2_rfl/main.675.com.ea.game.pvz2_rfl.obb')) {
         $entry = $archive.GetEntry($path)

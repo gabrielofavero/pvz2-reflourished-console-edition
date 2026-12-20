@@ -15,7 +15,7 @@
     xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
     IgnorableNamespaces="uap">
 
-  <Identity Name="PvZ2Reflourished.Phase0"
+  <Identity Name="PvZ2Reflourished"
             Publisher="__PUBLISHER__"
             Version="__VERSION__"
             ProcessorArchitecture="x64" />
@@ -40,7 +40,7 @@
   </Resources>
 
   <Applications>
-    <Application Id="App" Executable="__EXE__" EntryPoint="PvZ2Reflourished.Phase0">
+    <Application Id="App" Executable="__EXE__" EntryPoint="PvZ2Reflourished">
       <uap:VisualElements
           DisplayName="PvZ2 Reflourished"
           Description="Plants vs. Zombies 2: Reflourished for Xbox Developer Mode"
