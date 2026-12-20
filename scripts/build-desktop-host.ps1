@@ -37,13 +37,17 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Msys2Root = (Join-Path $env:SystemDrive 'msys64'),
-    [string]$WorkRoot  = (Join-Path $env:SystemDrive 'snx'),
+    [string]$Msys2Root,
+    [string]$WorkRoot,
     [string]$Tag = 'v1.5.7',
     [string]$Apk = ''
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'build-environment.ps1')
+$configuration = Get-BuildConfiguration $WorkRoot $Msys2Root
+$WorkRoot = $configuration.WorkRoot
+$Msys2Root = $configuration.Msys2Root
 $repo = Split-Path -Parent $PSScriptRoot
 
 function Say($msg) { Write-Host "[host] $msg" -ForegroundColor Cyan }

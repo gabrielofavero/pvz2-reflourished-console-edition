@@ -37,16 +37,20 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Msys2Root = (Join-Path $env:SystemDrive 'msys64'),
-    [string]$WorkRoot  = (Join-Path $env:SystemDrive 'snx'),
+    [string]$Msys2Root,
+    [string]$WorkRoot,
     [switch]$SkipPackages,
     [switch]$Force,
     [switch]$ToolOnly,
-    [string]$ToolOutDir = (Join-Path $WorkRoot 'snxtl-build')
+    [string]$ToolOutDir
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'build-environment.ps1')
+$configuration = Get-BuildConfiguration $WorkRoot $Msys2Root
+$WorkRoot = $configuration.WorkRoot
+$Msys2Root = $configuration.Msys2Root
+if (-not $ToolOutDir) { $ToolOutDir = Join-Path $WorkRoot 'snxtl-build' }
 $buildLock = Get-BuildLock
 $repo = Split-Path -Parent $PSScriptRoot
 $darwin = Join-Path $repo 'deps\reflourished-darwin'
@@ -60,7 +64,8 @@ $msysBaseVersion = $buildLock.msys2.version
 $msysBaseUrl = $buildLock.msys2.url
 
 function Invoke-Msys([string]$script, [switch]$ClangOnPath) {
-    $prefix = if ($ClangOnPath) { 'export PATH=/clang64/bin:$PATH; ' } else { '' }
+    $prefix = 'export CMAKE_BUILD_PARALLEL_LEVEL=' + (Get-BuildParallelism) + '; '
+    if ($ClangOnPath) { $prefix += 'export PATH=/clang64/bin:$PATH; ' }
     $bash = Join-Path $Msys2Root 'usr\bin\bash.exe'
     & $bash -lc "$prefix$script"
     if ($LASTEXITCODE -ne 0) { throw "msys script failed (exit $LASTEXITCODE): $script" }
@@ -68,6 +73,24 @@ function Invoke-Msys([string]$script, [switch]$ClangOnPath) {
 
 # MSYS2's tools take a Windows path with forward slashes; this avoids the /c/... rewriting.
 function ConvertTo-MsysPath([string]$path) { $path -replace '\\', '/' }
+
+function Set-PortableAotBackend {
+    $patch = Join-Path $repo 'patches\scarletnx\0001-portable-windows-aot.patch'
+    $head = Invoke-GitProbe @('-C', $scarlet, 'rev-parse', '--verify', 'HEAD')
+    if ($head.ExitCode -ne 0 -or $head.Output -ne $buildLock.scarletNxCommit) {
+        throw 'Portable AOT requires the pinned ScarletNX checkout. Run setup.ps1 first.'
+    }
+    $check = Invoke-GitProbe @('-C', $scarlet, 'apply', '--check', $patch)
+    if ($check.ExitCode -eq 0) {
+        Invoke-BuildCommand git @('-C', $scarlet, 'apply', $patch)
+    } else {
+        $applied = Invoke-GitProbe @('-C', $scarlet, 'apply', '--reverse', '--check', $patch)
+        if ($applied.ExitCode -ne 0) { throw "Portable AOT patch conflicts with $scarlet; local changes were preserved." }
+    }
+    $buildUnix = ConvertTo-MsysPath (Join-Path $scarlet 'build\lib')
+    $prefixUnix = ConvertTo-MsysPath $prefix
+    Invoke-Msys "cmake --build '$buildUnix' --target scarletnx-recompiler && cmake --install '$buildUnix' --prefix '$prefixUnix' > /dev/null" -ClangOnPath
+}
 
 function Build-Snxtl {
     Step 'snxtl'
@@ -85,6 +108,7 @@ function Build-Snxtl {
 $scarlet = Join-Path $WorkRoot 'ScarletNX'
 $prefix = Join-Path $WorkRoot 'prefix'
 if ($ToolOnly) {
+    Set-PortableAotBackend
     Build-Snxtl
     return
 }
@@ -160,7 +184,7 @@ if (Test-Path -LiteralPath (Join-Path $scarlet '.git')) {
 Invoke-Msys "bash $(ConvertTo-MsysPath (Join-Path $stage 'build-scarletnx.sh')) $(ConvertTo-MsysPath $scarlet)" -ClangOnPath
 
 Step 'install prefix'
-Invoke-Msys "cmake --install $(ConvertTo-MsysPath $scarlet)/build/lib --prefix $(ConvertTo-MsysPath $prefix) > /dev/null" -ClangOnPath
+Set-PortableAotBackend
 
 # ---------------------------------------------------------------- snxtl
 

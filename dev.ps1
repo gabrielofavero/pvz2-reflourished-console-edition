@@ -72,6 +72,30 @@ function Get-DevXboxPackages([string]$Directory) {
     }
 }
 
+function Get-NextDevUwpVersion([string]$ConsoleIp = 'xbox', [switch]$ReadXbox) {
+    $versions = @([version](Get-BuildLock).minimumPackageVersion)
+    $versions += Get-AppxPackage -Name 'PvZ2Reflourished.DevPC' | ForEach-Object { [version]$_.Version }
+    $versions += $(Get-DevXboxPackages $pvz2Dev.XboxOut; Get-DevXboxPackages (Join-Path $pvz2Dev.XboxOut 'pending')) |
+        ForEach-Object { [version]($_.Name -split '_')[1] }
+    $pcPackage = Join-Path $pvz2Dev.PcUwpOut 'PvZ2Reflourished.appx'
+    if (Test-Path -LiteralPath $pcPackage) {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [IO.Compression.ZipFile]::OpenRead($pcPackage)
+        try {
+            $reader = [IO.StreamReader]::new($archive.GetEntry('AppxManifest.xml').Open())
+            try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            $versions += [version]$manifest.Package.Identity.Version
+        } finally { $archive.Dispose() }
+    }
+    if ($ReadXbox) {
+        try { $versions += & (Join-Path $pvz2Dev.Root 'scripts\xbox-run.ps1') -ConsoleIp $ConsoleIp -InstalledVersion }
+        catch { Write-Warning "Unable to read the installed Xbox version: $($_.Exception.Message)" }
+    }
+    $latest = $versions | Sort-Object -Descending | Select-Object -First 1
+    if ($latest.Build -eq 65535) { throw 'Supply the next APPX version with -Version <version>.' }
+    [version]::new($latest.Major, $latest.Minor, ($latest.Build + 1), 0)
+}
+
 function Enter-DevXboxOutput {
     $outDir = $pvz2Dev.XboxOut
     foreach ($directory in @((Split-Path -Parent $outDir), $outDir, (Join-Path $outDir 'pending'))) {
@@ -202,6 +226,9 @@ function Build-DevUwp {
         -not (Test-Path -LiteralPath $Layout) -or -not (Test-Path -LiteralPath (Join-Path $AngleDir 'libGLESv2.dll'))) {
         & (Join-Path $scripts 'bootstrap-build.ps1') @setupArgs
         $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
+    } else {
+        & (Join-Path $scripts 'bootstrap-deps.ps1')
+        & (Join-Path $scripts 'build-uwp-angle.ps1') -WorkRoot $pvz2Dev.WorkRoot
     }
     if ($saved -and $saved.WorkRoot -eq $pvz2Dev.WorkRoot) {
         if (-not $Obb) { $Obb = $saved.Obb }
@@ -269,35 +296,10 @@ function Build-DevUwpPackage {
     $translatorDir = Join-Path $pvz2Dev.WorkRoot 'dev-xbox-translator'
     $guestDir = Join-Path $pvz2Dev.WorkRoot 'dev-xbox-guest'
     $probeDir = Join-Path $pvz2Dev.WorkRoot 'dev-xbox-probe'
-    & (Join-Path $scripts 'build-translator.ps1') @tools -ToolOnly -ToolOutDir $translatorDir
-    $snxtl = Join-Path $translatorDir 'snxtl.exe'
-    $originalPath = $env:PATH
-    $originalOptimization = $env:SNXTL_OPT
-    if (-not $originalOptimization) { $env:SNXTL_OPT = '0' }
-    try {
-        & (Join-Path $scripts 'build-guest.ps1') @tools -Snxtl $snxtl -Layout $Layout -Hooks $hooks -OutDir $guestDir
-        & (Join-Path $scripts 'build-aot-probe.ps1') @tools -Snxtl $snxtl -ZlibSource $zlib -OutDir $probeDir
-    } finally {
-        $env:SNXTL_OPT = $originalOptimization
-        $env:PATH = $originalPath
-    }
+    & (Join-Path $scripts 'build-uwp-guest.ps1') @tools -Layout $Layout
 
     if (-not $Version) {
-        $versions = @([version](Get-BuildLock).minimumPackageVersion)
-        $versions += Get-AppxPackage -Name 'PvZ2Reflourished.DevPC' | ForEach-Object { [version]$_.Version }
-        $versions += $(Get-DevXboxPackages $pvz2Dev.XboxOut; Get-DevXboxPackages (Join-Path $pvz2Dev.XboxOut 'pending')) | ForEach-Object { [version]($_.Name -split '_')[1] }
-        if ($PcUwp) {
-            $versions += Get-AppxPackage -Name 'PvZ2Reflourished.DevPC' | ForEach-Object { [version]$_.Version }
-        } else {
-            try { $versions += & (Join-Path $scripts 'xbox-run.ps1') -ConsoleIp $ConsoleIp -InstalledVersion }
-            catch { Write-Warning "Unable to read the installed Xbox version: $($_.Exception.Message)" }
-            $versions += $(Get-DevXboxPackages $outDir; Get-DevXboxPackages $pendingDir) | ForEach-Object {
-                [version]($_.Name -split '_')[1]
-            }
-        }
-        $latest = $versions | Sort-Object -Descending | Select-Object -First 1
-        if ($latest.Build -eq 65535) { throw 'Supply the next APPX version with -Version <version>.' }
-        $Version = [version]::new($latest.Major, $latest.Minor, ($latest.Build + 1), 0)
+        $Version = Get-NextDevUwpVersion -ConsoleIp $ConsoleIp -ReadXbox:(-not $PcUwp)
     }
 
     $scratchDirs = 'stage', 'obj' | ForEach-Object { Join-Path $outDir $_ }
@@ -345,7 +347,7 @@ function Build-DevUwpPackage {
     if ($PcUwp) {
         Write-Host "PC UWP package: $package"
         try {
-            Add-AppxPackage -Path $package -AllowUnsigned -ForceUpdateFromAnyVersion
+            & (Join-Path $Scripts 'install-pc-uwp.ps1') -Package $package -Elevate
             $installed = Get-AppxPackage -Name 'PvZ2Reflourished.DevPC' |
                 Where-Object Publisher -eq 'CN=PvZ2ReflourishedDevPC, OID.2.25.311729368913984317654407730594956997722=1'
             if (-not $installed -or [version]$installed.Version -ne $Version) {
@@ -357,10 +359,6 @@ function Build-DevUwpPackage {
                 throw 'Windows registered an unexpected PC UWP display name.'
             }
             Write-Host "Installed PC UWP version $Version"
-            [ordered]@{ Version = [string]$Version; Family = $installed.PackageFamilyName;
-                Package = (Split-Path -Leaf $package); Sha256 = (Get-FileHash -LiteralPath $package).Hash;
-                VerifiedUtc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json |
-                Set-Content -LiteralPath (Join-Path $outDir 'deployment.json') -Encoding UTF8
         } catch {
             throw "PC UWP install failed. Package available at $package. $_"
         }

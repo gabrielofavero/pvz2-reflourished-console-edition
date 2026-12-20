@@ -14,26 +14,38 @@ $root = $config.Root
 $darwin = Join-Path $root 'deps\reflourished-darwin'
 $out = Join-Path $root 'out'
 $downloadDir = Join-Path $out 'bootstrap\downloads'
+$savedPath = Join-Path $out 'build-config.json'
+if (Test-Path -LiteralPath $savedPath) {
+    $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
+    if ($saved.WorkRoot -eq $config.WorkRoot) {
+        if (-not $Apk) { $Apk = $saved.Apk }
+        if (-not $Obb) { $Obb = $saved.Obb }
+        if (-not $StartupCdnArchive) { $StartupCdnArchive = $saved.StartupCdnArchive }
+    }
+}
+foreach ($inputPath in @($Apk, $Obb, $StartupCdnArchive)) {
+    if ($inputPath -and -not (Test-Path -LiteralPath $inputPath -PathType Leaf)) { throw "Configured input is missing: $inputPath. Supply its new canonical path to setup.ps1." }
+}
 $missing = @(Get-BuildPrerequisites)
 
-# The full cold build budget includes ANGLE source/compiler/object files, the MSYS2
-# package cache, guest translation, two retained APPXs, staging, install and TEMP.
+# Cold and warm budgets include ANGLE, package caches, guest translation,
+# retained APPXs, staging, install and TEMP. Existing primary caches are reused.
+$fullBudget = $Mode -ne 'Assets'
+$hasAngle = Test-Path -LiteralPath (Join-Path $config.AngleDir 'pvz2-build.json')
+$hasGuest = Test-Path -LiteralPath (Join-Path $config.WorkRoot 'dev-xbox-guest\pvz2-build.json')
+$hasTranslator = Test-Path -LiteralPath (Join-Path $config.WorkRoot 'prefix')
+$hasMsys = Test-Path -LiteralPath (Join-Path $config.Msys2Root 'clang64\bin\libLLVM-23.dll')
 $locations = @(
-    @{ Path = $root; Bytes = $(if ($Mode -eq 'Full') { 20GB } else { 256MB }) },
-    @{ Path = $config.WorkRoot; Bytes = $(if ($Mode -eq 'Full') { 8GB } else { 2GB }) },
-    @{ Path = $config.Msys2Root; Bytes = $(if ($Mode -eq 'Full') { 6GB } else { 0 }) },
-    @{ Path = $env:TEMP; Bytes = $(if ($Mode -eq 'Full') { 2GB } else { 64MB }) })
+    @{ Path = $root; Bytes = $(if (-not $fullBudget) { 256MB } elseif ($hasAngle) { 8GB } else { 18GB }) },
+    @{ Path = $config.WorkRoot; Bytes = $(if (-not $fullBudget) { 2GB } elseif ($hasGuest) { 1GB } elseif ($hasTranslator) { 4GB } else { 8GB }) },
+    @{ Path = $config.Msys2Root; Bytes = $(if (-not $fullBudget) { 0 } elseif ($hasMsys) { 512MB } else { 6GB }) },
+    @{ Path = $env:TEMP; Bytes = $(if ($fullBudget) { 2GB } else { 64MB }) })
+if ($fullBudget) { $locations += @{ Path = (Get-AppxDefaultVolume).PackageStorePath; Bytes = 2GB } }
 if ($Mode -eq 'Doctor') {
     $config | Format-List | Out-Host
     Write-Host "Darwin $($lock.darwin.tag); Reflourished $($lock.gameVersion); SDK $($lock.windowsSdk)."
     foreach ($item in $missing) { Write-Host "Missing: $item" }
-    # Doctor is read-only, but reports the same budget as a full cold build.
-    foreach ($location in $locations) {
-        if ($location.Path -eq $root) { $location.Bytes = 20GB }
-        elseif ($location.Path -eq $config.WorkRoot) { $location.Bytes = 8GB }
-        elseif ($location.Path -eq $config.Msys2Root) { $location.Bytes = 6GB }
-        else { $location.Bytes = 2GB }
-    }
+    # Doctor is read-only and reports the same remaining budget as Full.
     Assert-BuildSpace $locations
     if ($missing.Count) { throw "Missing prerequisites. See docs/building.md: $($missing -join '; ')" }
     return
@@ -75,6 +87,7 @@ try {
     $Apk = (Get-Item -LiteralPath $Apk).FullName
     $StartupCdnArchive = (Get-Item -LiteralPath $StartupCdnArchive).FullName
     if ((Get-Item -LiteralPath $StartupCdnArchive).Length -eq 0 -or (Get-Item -LiteralPath $StartupCdnArchive).Length -gt 16MB) { throw 'Invalid startup archive size' }
+    if ((Get-FileHash -LiteralPath $StartupCdnArchive).Hash -ne $lock.inputBundle.startupSha256) { throw "Startup archive does not match the pinned release: $StartupCdnArchive" }
     $layoutDir = Join-Path $config.WorkRoot 'aot'
     Invoke-BuildCommand python @((Join-Path $PSScriptRoot 'bootstrap-assets.py'), '--apk', $Apk,
         '--game-pin', (Join-Path $darwin "data\game-$($lock.gameVersion).json"),
@@ -106,7 +119,12 @@ try {
     }
     $record | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'bootstrap\assets.json') -Encoding UTF8
     if ($Mode -eq 'Assets') { Write-Host 'Verified game inputs and guest layout ready.'; return }
-    & (Join-Path $PSScriptRoot 'build-translator.ps1') -WorkRoot $config.WorkRoot -Msys2Root $config.Msys2Root
+    if (Test-PinnedTranslatorEnvironment $config) {
+        Write-Host 'Pinned translator environment already installed; rebuilding only the local translator.'
+        & (Join-Path $PSScriptRoot 'build-translator.ps1') -WorkRoot $config.WorkRoot -Msys2Root $config.Msys2Root -ToolOnly
+    } else {
+        & (Join-Path $PSScriptRoot 'build-translator.ps1') -WorkRoot $config.WorkRoot -Msys2Root $config.Msys2Root
+    }
     $zlibDir = Join-Path $config.WorkRoot 'zdeps'
     $zlibSource = Join-Path $zlibDir "zlib-$($lock.zlib.version)"
     if (-not (Test-Path -LiteralPath (Join-Path $zlibSource 'zlib.h'))) {

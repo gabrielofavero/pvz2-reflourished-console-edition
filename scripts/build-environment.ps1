@@ -34,6 +34,35 @@ function Invoke-BuildCommand([string]$File, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$File failed with exit code $LASTEXITCODE" }
 }
 
+function Invoke-GitProbe([string[]]$Arguments) {
+    # Windows PowerShell 5 treats redirected native stderr as ErrorRecords.
+    # A nonzero exit is expected when checking whether a patch applies.
+    $ErrorActionPreference = 'Continue'
+    $output = & git @Arguments 2>&1
+    [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output | Out-String).Trim() }
+}
+
+function Get-BuildParallelism {
+    if ($env:PVZ2_BUILD_JOBS) {
+        $jobs = 0
+        if (-not [int]::TryParse($env:PVZ2_BUILD_JOBS, [ref]$jobs) -or $jobs -lt 1) { throw 'PVZ2_BUILD_JOBS must be a positive integer' }
+        return $jobs
+    }
+    $memory = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
+    [int][Math]::Max(1, [Math]::Min([Environment]::ProcessorCount, [Math]::Floor(($memory - 2GB) / 2GB)))
+}
+
+function Enter-BuildLock([string]$Path) {
+    $deadline = (Get-Date).AddMinutes(30)
+    while ($true) {
+        try { return [IO.File]::Open($Path, 'OpenOrCreate', 'ReadWrite', 'None') }
+        catch [IO.IOException] {
+            if ((Get-Date) -ge $deadline) { throw "Timed out waiting for build lock: $Path" }
+            Start-Sleep -Seconds 1
+        }
+    }
+}
+
 function Assert-BuildSpace([object[]]$Locations) {
     $totals = @{}
     foreach ($location in $Locations) {
@@ -68,16 +97,31 @@ function Get-CheckedDownload([string]$Url, [string]$Destination, [string]$Sha256
 }
 
 function Get-PinnedCheckout([string]$Url, [string]$Commit, [string]$Directory) {
+    $initialized = $false
     if (Test-Path -LiteralPath (Join-Path $Directory '.git')) {
-        $head = & git -C $Directory rev-parse HEAD
-        if ($LASTEXITCODE -ne 0 -or $head -ne $Commit) { throw "Wrong dependency revision at $Directory (expected $Commit, found $head). Existing checkout was not reset." }
-        return
+        $headProbe = Invoke-GitProbe @('-C', $Directory, 'rev-parse', '--verify', 'HEAD')
+        $head = $headProbe.Output
+        if ($headProbe.ExitCode -eq 0) {
+            if ($head -ne $Commit) { throw "Wrong dependency revision at $Directory (expected $Commit, found $head). Existing checkout was not reset." }
+            return
+        }
+        # A failed first fetch leaves an empty initialized repository. It is safe
+        # to retry that fetch; preserve any directory with actual work in it.
+        $origin = & git -C $Directory remote get-url origin
+        if ($LASTEXITCODE -ne 0 -or $origin -ne $Url -or
+            @(Get-ChildItem -LiteralPath $Directory -Force | Where-Object Name -ne '.git').Count) {
+            throw "Incomplete dependency checkout contains unexpected files or origin: $Directory"
+        }
+        $initialized = $true
     }
-    if ((Test-Path -LiteralPath $Directory) -and (Get-ChildItem -LiteralPath $Directory -Force | Select-Object -First 1)) { throw "Refusing to replace nonempty dependency directory: $Directory" }
+    if (-not $initialized -and (Test-Path -LiteralPath $Directory) -and (Get-ChildItem -LiteralPath $Directory -Force | Select-Object -First 1)) { throw "Refusing to replace nonempty dependency directory: $Directory" }
     New-Item -ItemType Directory -Path $Directory -Force | Out-Null
-    Invoke-BuildCommand git @('-C', $Directory, 'init', '-q')
+    if (-not $initialized) {
+        Invoke-BuildCommand git @('-C', $Directory, 'init', '-q')
+        Invoke-BuildCommand git @('-C', $Directory, 'remote', 'add', 'origin', $Url)
+    }
     Invoke-BuildCommand git @('-C', $Directory, 'config', 'core.autocrlf', 'false')
-    Invoke-BuildCommand git @('-C', $Directory, 'remote', 'add', 'origin', $Url)
+    Invoke-BuildCommand git @('-C', $Directory, 'config', 'core.longpaths', 'true')
     Invoke-BuildCommand git @('-C', $Directory, 'fetch', '--depth', '1', 'origin', $Commit)
     Invoke-BuildCommand git @('-C', $Directory, 'checkout', '--detach', 'FETCH_HEAD')
 }
@@ -101,4 +145,27 @@ function Get-BuildPrerequisites {
         if (-not (Test-Path -LiteralPath (Join-Path $sdkRoot $relative))) { $missing += "Windows SDK $($lock.windowsSdk): $relative" }
     }
     $missing
+}
+
+function Test-PinnedTranslatorEnvironment($Configuration) {
+    $required = @('prefix\lib\libscarletnx-recompiler.a',
+        'prefix\lib\cmake\ScarletNXRecompiler\ScarletNXRecompilerConfig.cmake')
+    foreach ($relative in $required) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Configuration.WorkRoot $relative))) { return $false }
+    }
+    $darwin = Join-Path $Configuration.Root 'deps\reflourished-darwin'
+    $packageList = Join-Path $darwin 'runtime\win\x64\msys2-clang64.txt'
+    if (-not (Test-Path -LiteralPath $packageList)) { return $false }
+    foreach ($line in Get-Content -LiteralPath $packageList) {
+        if ($line -match '^\s*([^#\s]+)\s+(\S+)\s*$') {
+            $package = "mingw-w64-clang-x86_64-$($Matches[1])-$($Matches[2])"
+            if (-not (Test-Path -LiteralPath (Join-Path $Configuration.Msys2Root "var\lib\pacman\local\$package\desc"))) { return $false }
+        }
+    }
+    $scarlet = Join-Path $Configuration.WorkRoot 'ScarletNX'
+    $head = Invoke-GitProbe @('-C', $scarlet, 'rev-parse', '--verify', 'HEAD')
+    if ($head.ExitCode -ne 0 -or $head.Output -ne (Get-BuildLock).scarletNxCommit) { return $false }
+    $patch = Join-Path $darwin 'runtime\win\x64\scarletnx\scarletnx.patch'
+    $check = Invoke-GitProbe @('-C', $scarlet, 'apply', '--reverse', '--check', $patch)
+    $check.ExitCode -eq 0
 }

@@ -1,0 +1,33 @@
+diff --git a/vs_toolchain.py b/vs_toolchain.py
+--- a/vs_toolchain.py
++++ b/vs_toolchain.py
+@@ -62,3 +62,3 @@
+ TOOLCHAIN_HASH = '3bfcb536c8'
+-SDK_VERSION = '10.0.28000.0'
++SDK_VERSION = '10.0.26100.0'
+ 
+diff --git a/toolchain/win/setup_toolchain.py b/toolchain/win/setup_toolchain.py
+--- a/toolchain/win/setup_toolchain.py
++++ b/toolchain/win/setup_toolchain.py
+@@ -23,3 +23,3 @@
+ SCRIPT_DIR = os.path.dirname(__file__)
+-SDK_VERSION = '10.0.28000.0'
++SDK_VERSION = '10.0.26100.0'
+ MSVC_DIR = re.compile('^.*/VC/Tools/MSVC/[^/]+/include$')
+diff --git a/toolchain/win/BUILD.gn b/toolchain/win/BUILD.gn
+--- a/toolchain/win/BUILD.gn
++++ b/toolchain/win/BUILD.gn
+@@ -18,3 +18,3 @@
+-if (current_toolchain == default_toolchain) {
++if (current_toolchain == default_toolchain && current_os != "winuwp") {
+   if (is_debug) {
+     configuration_name = "Debug"
+diff --git a/config/win/BUILD.gn b/config/win/BUILD.gn
+--- a/config/win/BUILD.gn
++++ b/config/win/BUILD.gn
+@@ -306,4 +306,4 @@
+ config("winver") {
+   defines = [
+-    "NTDDI_VERSION=NTDDI_WIN11_BR",
++    "NTDDI_VERSION=NTDDI_WIN11_GE",
+ 

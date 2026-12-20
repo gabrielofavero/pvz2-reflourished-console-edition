@@ -45,16 +45,21 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$Layout,
-    [string]$Msys2Root = (Join-Path $env:SystemDrive 'msys64'),
-    [string]$WorkRoot  = (Join-Path $env:SystemDrive 'snx'),
+    [string]$Msys2Root,
+    [string]$WorkRoot,
     [string]$OutDir = '',
     [string]$Hints = '',
     [string]$Hooks = '',
     [string]$Python = 'python',
-    [string]$Snxtl = (Join-Path $WorkRoot 'snxtl-build\snxtl.exe')
+    [string]$Snxtl
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'build-environment.ps1')
+$configuration = Get-BuildConfiguration $WorkRoot $Msys2Root
+$WorkRoot = $configuration.WorkRoot
+$Msys2Root = $configuration.Msys2Root
+if (-not $Snxtl) { $Snxtl = Join-Path $WorkRoot 'snxtl-build\snxtl.exe' }
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $OutDir) { $OutDir = Join-Path $WorkRoot 'guest-build' }
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
@@ -230,4 +235,4 @@ Set-Content -Path $syms -Value $table -Encoding ascii
 Say "wrote xbox\host\guest_stub_symbols.h"
 
 Say "ready: .\scripts\build-xbox-package.ps1 -Version X.Y.Z.0 -AotDll '$dll' -RealGuestImage '$img'"
-Say "check first: D:\snx\aot-probe\aotprobe.exe guest '$dll' '$img'"
+Say "check first: $(Join-Path $WorkRoot 'aot-probe\aotprobe.exe') guest '$dll' '$img'"

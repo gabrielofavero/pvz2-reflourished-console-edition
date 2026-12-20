@@ -30,7 +30,7 @@ And in case you are wondering how this is being done, it's an adaptation of [Ref
 
 Once the game is released, three builds will be available: Xbox UWP, Windows UWP and Windows Portable .zip. For Xbox, you simply open Dev Mode, open the Developer Portal in your browser and install the file. Windows is even simpler: if UWP, just run it. If zip, extract it first.
 
-And yes, you can build the game yourself with the dev.ps1 script in the project root, buuut I'm not going to give much info on that as it's not the intended way to play and you'll probably be greeted with an (even) more unstable version of the game.
+To build on a new Windows PC, follow the [build guide](docs/building.md). `setup.ps1` restores the pinned dependencies and game inputs from public downloads; `build.ps1` builds the Windows and Xbox UWP packages and can install them. Development builds are still unstable.
 
 ## Current status
 

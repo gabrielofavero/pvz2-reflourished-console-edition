@@ -10,20 +10,23 @@ param(
     [string]$Msys2Root
 )
 $ErrorActionPreference = 'Stop'
-if ($Install -and 'Windows' -in $Target) {
-    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
-    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw 'Windows unsigned UWP installation needs an elevated PowerShell. Run this command as administrator, or omit -Install to build packages first.'
-    }
-}
 if ('Xbox' -in $Target) {
     # Establish signing before downloading or compiling gigabytes.
     & (Join-Path $PSScriptRoot 'scripts\setup-signing.ps1')
 }
 . (Join-Path $PSScriptRoot 'dev.ps1') -WorkRoot $WorkRoot -Msys2Root $Msys2Root
-$arguments = @{ PackageOnly = (-not $Install) }
-if ($Version) { $arguments.Version = $Version }
+$arguments = @{ PackageOnly = $true }
+if (-not $Version) { $Version = Get-NextDevUwpVersion -ConsoleIp $ConsoleIp -ReadXbox:('Xbox' -in $Target) }
+$arguments.Version = $Version
 foreach ($platform in $Target) {
     if ($platform -eq 'Windows') { build-pc-uwp @arguments }
     else { build-xbox @arguments -ConsoleIp $ConsoleIp }
+}
+if ($Install) {
+    # Finish both artifacts before deployment or the Windows UAC prompt.
+    if ('Xbox' -in $Target) { import-xbox -ConsoleIp $ConsoleIp }
+    if ('Windows' -in $Target) {
+        & (Join-Path $PSScriptRoot 'scripts\install-pc-uwp.ps1') `
+            -Package (Join-Path $pvz2Dev.PcUwpOut 'PvZ2Reflourished.appx') -Elevate
+    }
 }

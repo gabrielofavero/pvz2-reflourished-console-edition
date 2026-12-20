@@ -1,0 +1,16 @@
+diff --git a/src/common/cpu/recompiler/llvm/ir.c b/src/common/cpu/recompiler/llvm/ir.c
+--- a/src/common/cpu/recompiler/llvm/ir.c
++++ b/src/common/cpu/recompiler/llvm/ir.c
+@@ -258,5 +258,12 @@
+ SnxIr* snx_ir_new(const char* name, char opt, char* error, size_t error_size) {
++#if defined(_WIN32) && defined(__x86_64__)
++    /* Distributed AOT code must not inherit the build PC's CPU extensions.
++       An explicit triple selects x86-64 + CX16 and generic lowering for both
++       translated functions and rtlib. Keep the JIT's native CPU selection. */
++    return new_ir(name, opt, "x86_64-w64-windows-gnu", 0, error, error_size);
++#else
+     return new_ir(name, opt, NULL, 0, error, error_size);
++#endif
+ }
+ 
+ SnxIr* snx_ir_new_jit(const char* name, char opt, char* error, size_t error_size) {

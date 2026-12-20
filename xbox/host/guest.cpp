@@ -248,6 +248,15 @@ int run_function(void **disp, unsigned long long lo, void *cpu, unsigned long lo
     }
     cpu_u64(cpu, SNX_CPU_PC, pc);
     *fault = call_guest(fn, cpu, pc);
+    if (*fault && last_guest_call_fault.code) {
+        MEMORY_BASIC_INFORMATION region = {};
+        const uintptr_t address = last_guest_call_fault.address;
+        const uintptr_t base = VirtualQuery((const void *)address, &region, sizeof region) ?
+            (uintptr_t)region.AllocationBase : 0;
+        xbox_log("guest call exception: code=0x%08lx host RVA=0x%llx access=0x%llx guest entry=0x%llx",
+                 last_guest_call_fault.code, (unsigned long long)(address - base),
+                 (unsigned long long)last_guest_call_fault.access, pc);
+    }
     return (int)((unsigned long long *)x)[0];
 }
 

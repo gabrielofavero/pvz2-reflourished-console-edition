@@ -25,4 +25,4 @@ $publicCert = Join-Path $output 'PvZ2Reflourished.Phase0.cer'
 Export-Certificate -Cert $cert -FilePath $publicCert -Force | Out-Null
 Write-Host "Signing certificate: $($cert.Thumbprint)"
 Write-Host "Public certificate: $([IO.Path]::GetFullPath($publicCert))"
-Write-Host 'A newly created key must be trusted by the Xbox Device Portal before installing its APPX. The package family remains PvZ2Reflourished_1c7sm03v380bp.'
+Write-Host 'The package family remains PvZ2Reflourished_1c7sm03v380bp. Xbox Device Portal accepts the signed development package without a separate certificate upload.'

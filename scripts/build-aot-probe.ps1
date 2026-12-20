@@ -36,16 +36,21 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Msys2Root = (Join-Path $env:SystemDrive 'msys64'),
-    [string]$WorkRoot  = (Join-Path $env:SystemDrive 'snx'),
+    [string]$Msys2Root,
+    [string]$WorkRoot,
     [string]$OutDir = '',
     [string]$Base = '0x10000000',
     [string]$Python = 'python',
     [string]$ZlibSource = '',
-    [string]$Snxtl = (Join-Path $WorkRoot 'snxtl-build\snxtl.exe')
+    [string]$Snxtl
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'build-environment.ps1')
+$configuration = Get-BuildConfiguration $WorkRoot $Msys2Root
+$WorkRoot = $configuration.WorkRoot
+$Msys2Root = $configuration.Msys2Root
+if (-not $Snxtl) { $Snxtl = Join-Path $WorkRoot 'snxtl-build\snxtl.exe' }
 $repo = Split-Path -Parent $PSScriptRoot
 # The translator's own inputs live outside the repository: this checkout's folder has an
 # accent in its name, and a console program's command line does not carry it intact.
@@ -185,12 +190,16 @@ if (Test-Path $vswhere) {
             $zlibInputs = ($zlibSources | ForEach-Object { "zlib\$_.c" }) -join ' '
             $zlibArgs = "/DPVZ2_GUEST_ZLIB /Izlib $zstdFlag $zlibInputs"
         }
-        $cmd = "@echo off`r`ncall `"$vcvars`" >nul`r`ncd /d `"%~dp0`"`r`ncl /nologo /O2 /W3 /std:c++17 /EHsc /Fe:aotprobe.exe $zlibArgs /Tp`"$(Join-Path $repo 'tools\aotprobe.c')`" /link /SUBSYSTEM:CONSOLE`r`n"
+        $cmd = "@echo off`r`ncall `"$vcvars`" >nul`r`nif errorlevel 1 exit /b 1`r`ncd /d `"%~dp0`"`r`ncl /nologo /O2 /W3 /std:c++17 /EHsc /Fe:aotprobe.exe $zlibArgs /Tp`"%PVZ2_XBOX_REPO%\tools\aotprobe.c`" /link /SUBSYSTEM:CONSOLE`r`n"
         $cmdPath = Join-Path $OutDir 'build-aotprobe.cmd'
         Set-Content -Path $cmdPath -Value $cmd -Encoding ASCII
-        & cmd.exe /c "`"$cmdPath`""
-        if ($LASTEXITCODE -ne 0) { Write-Warning "aotprobe did not build; the console run is unaffected" }
-        else { Say "aotprobe: $probeExe" }
+        $previousRepo = $env:PVZ2_XBOX_REPO
+        try {
+            $env:PVZ2_XBOX_REPO = $repo
+            & cmd.exe /c "`"$cmdPath`""
+            if ($LASTEXITCODE -ne 0) { Write-Warning "aotprobe did not build; the console run is unaffected" }
+            else { Say "aotprobe: $probeExe" }
+        } finally { $env:PVZ2_XBOX_REPO = $previousRepo }
     }
 }
 
