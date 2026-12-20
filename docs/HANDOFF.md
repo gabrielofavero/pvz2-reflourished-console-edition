@@ -256,7 +256,7 @@ build retained in `out/dev-xbox`. Use `-Package` to play a specific signed Xbox 
 ```powershell
 . .\dev.ps1
 play-pc
-# play-pc -Package 'D:\path\to\PvZ2Reflourished.Phase0_0.16.69.0_x64.appx'
+# play-pc -Package 'D:\path\to\PvZ2Reflourished_0.16.69.0_x64.appx'
 ```
 
 First install and version changes use an elevated PowerShell and the Windows SDK

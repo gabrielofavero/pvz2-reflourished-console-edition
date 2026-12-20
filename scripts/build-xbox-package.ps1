@@ -348,7 +348,7 @@ if ($StartupCdnArchive) {
 
 Write-Host "== packaging =="
 New-Item -ItemType Directory -Path $PackageDir -Force | Out-Null
-$packageName = if ($PcUwp) { 'PvZ2Reflourished.appx' } else { "PvZ2Reflourished.Phase0_${Version}_x64.appx" }
+$packageName = if ($PcUwp) { 'PvZ2Reflourished.appx' } else { "PvZ2Reflourished_${Version}_x64.appx" }
 $msix = Join-Path $PackageDir $packageName
 $packArgs = @('pack', '/d', $stage, '/p', $msix, '/o', '/h', 'SHA256')
 if ($PcUwp) { $packArgs += '/nc' }

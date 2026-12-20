@@ -64,8 +64,8 @@ function build-pc {
 
 function Get-DevXboxPackages([string]$Directory) {
     if (Test-Path -LiteralPath $Directory -PathType Container) {
-        Get-ChildItem -LiteralPath $Directory -Filter 'PvZ2Reflourished.Phase0_*_x64.appx' -File |
-            Where-Object { $_.Name -match '^PvZ2Reflourished\.Phase0_\d+\.\d+\.\d+\.\d+_x64\.appx$' }
+        Get-ChildItem -LiteralPath $Directory -Filter 'PvZ2Reflourished*_x64.appx' -File |
+            Where-Object { $_.Name -match '^PvZ2Reflourished(?:\.Phase0)?_\d+\.\d+\.\d+\.\d+_x64\.appx$' }
     }
 }
 
@@ -125,7 +125,7 @@ function Move-DevXboxPackage([string]$Package, [string]$Destination) {
 }
 
 function Complete-DevXboxBuild([string]$Package, [string]$ConsoleIp) {
-    $retained = Join-Path $pvz2Dev.XboxOut (Split-Path -Leaf $Package)
+    $retained = Join-Path $pvz2Dev.XboxOut ((Split-Path -Leaf $Package) -replace '^PvZ2Reflourished\.Phase0_', 'PvZ2Reflourished_')
     try { Install-DevXboxPackage $Package $ConsoleIp }
     catch { throw "Xbox deployment failed. Signed APPX available at $Package. $_" }
 
@@ -301,7 +301,7 @@ function Build-DevUwpPackage {
             }
         }
     }
-    $packageName = if ($PcUwp) { 'PvZ2Reflourished.appx' } else { "PvZ2Reflourished.Phase0_${Version}_x64.appx" }
+    $packageName = if ($PcUwp) { 'PvZ2Reflourished.appx' } else { "PvZ2Reflourished_${Version}_x64.appx" }
     $packageDir = Join-Path $outDir 'obj'
     $package = Join-Path $(if ($PcUwp) { $outDir } else { $pendingDir }) $packageName
     try {

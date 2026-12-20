@@ -69,7 +69,8 @@ if ($Deploy -or $Launch) { $token = Get-CsrfToken }
 
 if ($Deploy) {
     if (-not $Package) {
-        $Package = Get-ChildItem (Join-Path $root "out") -Filter "PvZ2Reflourished.Phase0_*.appx" -File |
+        $Package = Get-ChildItem (Join-Path $root "out") -Filter "PvZ2Reflourished*_x64.appx" -File |
+            Where-Object { $_.Name -match '^PvZ2Reflourished(?:\.Phase0)?_\d+\.\d+\.\d+\.\d+_x64\.appx$' } |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
         if (-not $Package) { throw "no package in out/; run scripts/build-xbox-package.ps1 first" }
     }
