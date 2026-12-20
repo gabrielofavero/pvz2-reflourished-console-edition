@@ -1,0 +1,16 @@
+[
+  {
+    "id": "exit-confirmation",
+    "profile": "day2",
+    "screen": "Pause → Exit Level → Cancel",
+    "controller": "Cancel starts selected. Left/right move focus, A activates it, and B/X have no choice action.",
+    "steps": "title:a:gameplay/tutorial2,gameplay/tutorial2:menu:pause/resume,pause/resume:left:pause/restart,pause/restart:left:pause,pause:hold=a:pause-confirmation/cancel,pause-confirmation/cancel:ignore=b:pause-confirmation/cancel,pause-confirmation/cancel:ignore=x:pause-confirmation/cancel,pause-confirmation/cancel:stick-right:pause-confirmation/exit,pause-confirmation/exit:left:pause-confirmation/cancel,pause-confirmation/cancel:a:pause,pause:menu:gameplay/tutorial2"
+  },
+  {
+    "id": "restart-confirmation",
+    "profile": "day2",
+    "screen": "Pause → Restart → Cancel",
+    "controller": "Restart retains the shared choice navigation and Cancel default.",
+    "steps": "title:a:gameplay/tutorial2,gameplay/tutorial2:menu:pause/resume,pause/resume:left:pause/restart,pause/restart:hold=a:pause-confirmation/cancel,pause-confirmation/cancel:right:pause-confirmation/restart,pause-confirmation/restart:ignore=b:pause-confirmation/restart,pause-confirmation/restart:stick-left:pause-confirmation/cancel,pause-confirmation/cancel:a:pause/restart,pause/restart:b:gameplay/tutorial2"
+  }
+]

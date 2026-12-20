@@ -321,6 +321,17 @@ static void menu_capture_defeat(void *cpu, game_menu_view *view, uint64_t modal,
     }
 }
 
+static void menu_capture_dialog_choice(game_menu_view *view, game_menu_target cancel, game_menu_target confirm,
+                                       const char *confirm_name, bool prefer_confirm = false,
+                                       const char *cancel_name = "cancel")
+{
+    view->focus.group = GAME_MENU_FOCUS_GAME_DIALOG;
+    view->focus.default_slot = prefer_confirm ? 2 : 1;
+    menu_focus_node(view, 1, cancel, 0, 0, 0, 2, false, 0, cancel_name);
+    menu_focus_node(view, 2, confirm, 0, 0, 1, 0, false, 0, confirm_name);
+    menu_capture_focus(view, view->surface);
+}
+
 static bool menu_capture_game_confirmation(void *cpu, game_menu_view *view, uint64_t modal,
                                            const int32_t *source, const int32_t *dest)
 {
@@ -338,7 +349,7 @@ static bool menu_capture_game_confirmation(void *cpu, game_menu_view *view, uint
         const uint64_t handler = menu_confirm_handler(cpu, buttons, button);
         if (handler == base + DIALOG_EXIT_CANCEL || handler == base + DIALOG_LEAVE_CANCEL ||
             handler == base + DIALOG_RESTART_CANCEL || handler == base + DIALOG_TUTORIAL_SKIP) {
-            cancel = menu_control(cpu, view, button, GAME_MENU_B, source, dest);
+            cancel = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
             cancel_handler = handler;
         }
         if (handler == base + DIALOG_EXIT_CONFIRM || handler == base + DIALOG_LEAVE_CONFIRM ||
@@ -353,16 +364,9 @@ static bool menu_capture_game_confirmation(void *cpu, game_menu_view *view, uint
     const bool restart_confirmation = cancel_handler == base + DIALOG_RESTART_CANCEL &&
                                       confirm_handler == base + DIALOG_RESTART_CONFIRM;
     view->screen = tutorial_choice ? "tutorial-choice" : "pause-confirmation";
-    if (tutorial_choice || restart_confirmation) {
-        view->focus.group = GAME_MENU_FOCUS_GAME_DIALOG;
-        view->focus.default_slot = tutorial_choice ? 2 : 1;
-        menu_focus_node(view, 1, cancel, 0, 0, 0, 2, false, 0, tutorial_choice ? "skip-over" : "cancel");
-        menu_focus_node(view, 2, confirm, 0, 0, 1, 0, false, 0, tutorial_choice ? "play-through" : "restart");
-        menu_capture_focus(view, view->surface);
-    } else {
-        menu_register_control(view, cancel, view->surface);
-        menu_register_control(view, confirm, view->surface);
-    }
+    menu_capture_dialog_choice(view, cancel, confirm,
+        tutorial_choice ? "play-through" : restart_confirmation ? "restart" : "exit",
+        tutorial_choice, tutorial_choice ? "skip-over" : "cancel");
     return true;
 }
 

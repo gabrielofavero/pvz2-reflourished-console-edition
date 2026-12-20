@@ -171,6 +171,7 @@ static void menu_capture_shop_dialog(void *cpu, game_menu_view *view, uint64_t m
 {
     if (menu_has_type(cpu, modal, ZEN_CARD_BODY_TYPE) &&
         menu_find_child(cpu, modal, ZEN_PURCHASE_CONTENT_TYPE, -1)) {
+        startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {};
         const uint64_t buttons = menu_find_child(cpu, modal, ZEN_PURCHASE_BUTTONS_TYPE, -1);
         const uint64_t buy = menu_find_child(cpu, buttons, MENU_HOT_BUTTON_TYPE, -1);
         auto purchase = menu_control(cpu, view, buy, GAME_MENU_A, source, dest);
@@ -200,10 +201,12 @@ static void menu_capture_shop_dialog(void *cpu, game_menu_view *view, uint64_t m
         const uint64_t cancel = menu_find_child(cpu, list, MENU_BUTTON_TYPE, 1000);
         const uint64_t accept = menu_find_child(cpu, list, MENU_BUTTON_TYPE, 1001);
         if (cancel && accept) {
-            menu_register_control(view, menu_control(cpu, view, cancel, GAME_MENU_B, source, dest), view->surface);
-            menu_register_control(view, menu_control(cpu, view, accept, GAME_MENU_A, source, dest), view->surface);
+            menu_capture_dialog_choice(view,
+                menu_control(cpu, view, cancel, GAME_MENU_A, source, dest),
+                menu_control(cpu, view, accept, GAME_MENU_A, source, dest), "confirm");
             return;
         }
+        startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {};
         if (cancel || accept) {
             const uint64_t button = cancel ? cancel : accept;
             auto primary = menu_game_dialog_button(cpu, view, modal, source, dest);
@@ -218,6 +221,7 @@ static void menu_capture_shop_dialog(void *cpu, game_menu_view *view, uint64_t m
             return;
         }
     }
+    startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {};
     menu_register_control(view, menu_game_dialog_button(cpu, view, modal, source, dest), view->surface);
 }
 
@@ -234,6 +238,7 @@ static bool menu_capture_zen(void *cpu, game_menu_view *view, uint64_t app, uint
         for (unsigned i = 0; i < view->target_count; ++i) view->targets[i].compact_prompt = 1;
         return true;
     }
+    startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {};
     if (menu_find_child(cpu, view->manager, DIALOG_NPC_TYPE, -1)) {
         menu_capture_game_dialog(cpu, view, app, 0, source, dest);
         if (view->modal) return true;

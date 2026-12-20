@@ -160,6 +160,7 @@ static bool menu_capture_store(void *cpu, game_menu_view *view, uint64_t modal,
     if (modal && modal != store) {
         view->screen = "store-dialog";
         if (menu_has_type(cpu, modal, ZEN_PURCHASE_CONTENT_TYPE)) {
+            startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {};
             const uint64_t close = menu_find_child(cpu, modal, MENU_HOT_BUTTON_TYPE, -1);
             const uint64_t buy = menu_find_child(cpu, modal, STORE_PURCHASE_TYPE, -1);
             menu_register_control(view, menu_dialog_close(cpu, view, close, source, dest), view->surface);
@@ -175,7 +176,8 @@ static bool menu_capture_store(void *cpu, game_menu_view *view, uint64_t modal,
             view->scroll_with_dpad = view->free_scroll;
         } else {
             menu_capture_shop_dialog(cpu, view, modal, source, dest, true);
-            if (menu_has_type(cpu, modal, MENU_CONFIRM_TYPE) && !menu_flag(cpu, modal, DIALOG_LAYOUT_DIRTY) &&
+            if (view->focus.group == GAME_MENU_FOCUS_NONE &&
+                menu_has_type(cpu, modal, MENU_CONFIRM_TYPE) && !menu_flag(cpu, modal, DIALOG_LAYOUT_DIRTY) &&
                 std::none_of(view->targets, view->targets + view->target_count,
                              [](const game_menu_target &target) { return target.button == GAME_MENU_B; })) {
                 // A Store price confirmation puts its X beside the price button list.
@@ -187,6 +189,7 @@ static bool menu_capture_store(void *cpu, game_menu_view *view, uint64_t modal,
         for (unsigned i = 0; i < view->target_count; ++i) view->targets[i].compact_prompt = 1;
         return true;
     }
+    startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {};
     view->screen = "store";
     view->owner = view->input_owner = store;
     view->selection_group = GAME_MENU_LIST_STORE;

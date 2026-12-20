@@ -1,4 +1,12 @@
-# Controller prompts on dialog headers
+# Controller navigation and dialog prompts
+
+Confirmation dialogs with two choices use left/right on the D-pad or left stick to
+move focus and A to activate the selected button. Use the native selected button
+appearance, without corner A/B shortcut badges. Exit Level, Save and Exit, Restart,
+and two-button Store and Zen Garden confirmations start on Cancel. The tutorial
+choice starts on Play Through. B has no choice action; select Cancel with A.
+
+Header close controls and tab shortcuts keep their controller glyphs.
 
 Use the live widget bounds and the game surface transform for placement. The shared rules live in [the menu adapter](../../xbox/host/guest_main_menu.h) and [the controller overlay](../../xbox/host/game_mouse_cursor.h).
 

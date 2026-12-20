@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="70" height="43" viewBox="0 0 70 43">
+
+  <title>Red down arrow</title>
+
+  <defs>
+    <path id="arrow" d="
+      M0.62 9.62 L0.62 12.38 L1.12 14.62
+      L3.12 17.62 L5.38 19.88 L11.62 24.88
+      L13.38 26.88 L19.62 31.88 L21.38 33.88
+      L24.12 35.88 L28.38 39.88 L31.38 41.62
+      L33.88 42.12 L37.62 41.88 L40.12 40.62
+      L43.62 37.88 L46.62 34.88 L51.62 30.88
+      L53.38 28.88 L65.12 18.88 L67.88 15.62
+      L68.88 13.12 L68.88 8.88 L66.88 4.62
+      L64.38 2.38 L61.38 1.12 L8.38 1.12
+      L5.38 2.38 L3.12 4.12 L1.12 7.38 Z"/>
+
+    <clipPath id="arrow_clip">
+      <use xlink:href="#arrow"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#arrow_clip)">
+    <rect width="70" height="43" fill="#f37171"/>
+
+    <g fill="none" stroke-linejoin="bevel">
+      <use xlink:href="#arrow" stroke="#f37272" stroke-width="14.5"/>
+      <use xlink:href="#arrow" stroke="#f37373" stroke-width="14.25"/>
+      <use xlink:href="#arrow" stroke="#f37474" stroke-width="14"/>
+      <use xlink:href="#arrow" stroke="#f37575" stroke-width="13.75"/>
+      <use xlink:href="#arrow" stroke="#f37676" stroke-width="13.5"/>
+      <use xlink:href="#arrow" stroke="#f37878" stroke-width="13.25"/>
+      <use xlink:href="#arrow" stroke="#f47979" stroke-width="13"/>
+      <use xlink:href="#arrow" stroke="#f47b7b" stroke-width="12.75"/>
+      <use xlink:href="#arrow" stroke="#f47c7c" stroke-width="12.5"/>
+      <use xlink:href="#arrow" stroke="#f47e7e" stroke-width="12.25"/>
+      <use xlink:href="#arrow" stroke="#f57f7f" stroke-width="12"/>
+      <use xlink:href="#arrow" stroke="#f58181" stroke-width="11.75"/>
+      <use xlink:href="#arrow" stroke="#f58383" stroke-width="11.5"/>
+      <use xlink:href="#arrow" stroke="#f58585" stroke-width="11.25"/>
+      <use xlink:href="#arrow" stroke="#f68888" stroke-width="11"/>
+      <use xlink:href="#arrow" stroke="#f68b8b" stroke-width="10.75"/>
+      <use xlink:href="#arrow" stroke="#f68e8e" stroke-width="10.5"/>
+      <use xlink:href="#arrow" stroke="#f69090" stroke-width="10.25"/>
+      <use xlink:href="#arrow" stroke="#f79393" stroke-width="10"/>
+      <use xlink:href="#arrow" stroke="#f79696" stroke-width="9.75"/>
+      <use xlink:href="#arrow" stroke="#f79999" stroke-width="9.5"/>
+      <use xlink:href="#arrow" stroke="#f79d9d" stroke-width="9.25"/>
+      <use xlink:href="#arrow" stroke="#f8a1a1" stroke-width="9"/>
+      <use xlink:href="#arrow" stroke="#f8a6a6" stroke-width="8.75"/>
+      <use xlink:href="#arrow" stroke="#f8aaaa" stroke-width="8.5"/>
+      <use xlink:href="#arrow" stroke="#f8aeae" stroke-width="8.25"/>
+      <use xlink:href="#arrow" stroke="#f9b2b2" stroke-width="8"/>
+      <use xlink:href="#arrow" stroke="#fab6b6" stroke-width="7.75"/>
+      <use xlink:href="#arrow" stroke="#fab9b9" stroke-width="7.5"/>
+      <use xlink:href="#arrow" stroke="#fabcbc" stroke-width="7.25"/>
+      <use xlink:href="#arrow" stroke="#fbbfbf" stroke-width="7"/>
+      <use xlink:href="#arrow" stroke="#fbc1c1" stroke-width="6.75"/>
+      <use xlink:href="#arrow" stroke="#f19e9e" stroke-width="6.5"/>
+      <use xlink:href="#arrow" stroke="#e97a7a" stroke-width="6.25"/>
+      <use xlink:href="#arrow" stroke="#e05656" stroke-width="6"/>
+      <use xlink:href="#arrow" stroke="#d83d3d" stroke-width="5.75"/>
+      <use xlink:href="#arrow" stroke="#d03535" stroke-width="5.5"/>
+      <use xlink:href="#arrow" stroke="#c92c2c" stroke-width="5.25"/>
+    </g>
+  </g>
+</svg>

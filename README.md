@@ -31,15 +31,9 @@ Once the game is released, 3 builds will be available: Xbox UWP, Windows UWP and
 
 And yes, you can build the game yourself with the dev.ps1 script in the project root, buuut I'm not going to give much info on that as it's not the intended way to play and you'll probably be greeted with an (even) more unstable version of the game.
 
-## Current status (Dec 18, 2026)
+## Current status
 
-I'm focusing on the Xbox build first. We are at a point where the game boots, the main menu and world select are fully navigable and some levels are playable from start to finish, so it's getting there!
-
-Buut we have some unimplemented features and screens, which cause crashes. And there are some interactions I still need to figure out a better way to handle with the controller (using and buying plant food, buying plants from the plant selector, etc.). For menu items and interfaces overall, most are mapped but not everything. And the game runs well most of the time, but some very specific pages (almanac, changelog notes from the Reflourished devs) give us massive frame dips.
-
-In other words: not ready yet and a long way to go.
-
-Once everything looks good to me and I'm not able to find bugs by myself anymore, I'll do a **pre**-release. Note the word **pre**. It will basically be a build focused on people with different Xbox models (I'm testing only on Series X) and different PC specs to see how things are going, + for people to help me discover unimplemented functions + screens.
+You can find the latest updates on the [Dev Journal](./docs/dev-journal.md), but to sum thing up, game is in a semi-playable stage. Some leves work great, others need adjustments. The goal is to fix as many things as I can before thinking on a closed beta.
 
 No ETA on a stable release.
 
