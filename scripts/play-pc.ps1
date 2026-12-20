@@ -88,9 +88,9 @@ if (-not $installed -or [version]$installed.Version -ne $version) {
         $identity.Name = $pcName
         $identity.Publisher = $pcPublisher
         $manifest.Package.Dependencies.TargetDeviceFamily.Name = 'Windows.Desktop'
-        $manifest.Package.Properties.DisplayName = 'PvZ2 Reflourished (PC Dev)'
+        $manifest.Package.Properties.DisplayName = 'PvZ2 Reflourished'
         $visuals = $manifest.Package.Applications.Application.VisualElements
-        $visuals.DisplayName = 'PvZ2 Reflourished (PC Dev)'
+        $visuals.DisplayName = 'PvZ2 Reflourished'
         $visuals.Description = 'Play the Xbox port of PvZ2 Reflourished on Windows.'
         $manifest.Save((Join-Path $stage 'AppxManifest.xml'))
         foreach ($name in @('AppxSignature.p7x', 'AppxBlockMap.xml', '[Content_Types].xml',

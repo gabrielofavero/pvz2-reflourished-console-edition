@@ -1,0 +1,191 @@
+[
+  {
+    "id": "play-through",
+    "profile": "tutorial1",
+    "screen": "Player's House • Play Through",
+    "controller": "Choose Play Through, move to the middle lane and plant.",
+    "steps": "title:a:tutorial-choice/play-through,tutorial-choice/play-through:a:gameplay/tutorial1?row=0,gameplay/tutorial1?row=0:down:gameplay/tutorial1?row=1,gameplay/tutorial1?row=1:down:gameplay/tutorial1?row=2&plant=0,gameplay/tutorial1?row=2&plant=0:a:gameplay/tutorial1?row=2&plant=1"
+  },
+  {
+    "id": "skip-over",
+    "profile": "tutorial1",
+    "screen": "Player's House • Skip Over",
+    "controller": "Move left and confirm on a separate profile copy.",
+    "steps": "title:a:tutorial-choice/play-through,tutorial-choice/play-through:left:tutorial-choice/skip-over,tutorial-choice/skip-over:a:world-map"
+  },
+  {
+    "id": "sunflower",
+    "profile": "day2",
+    "screen": "Player's House • Seed selection",
+    "controller": "Cycle to the second packet and back, then move down a lane.",
+    "steps": "title:a:gameplay/tutorial2?seed=0,gameplay/tutorial2?seed=0:rb:gameplay/tutorial2?seed=1,gameplay/tutorial2?seed=1:lb:gameplay/tutorial2?seed=0&row=0,gameplay/tutorial2?seed=0&row=0:down:gameplay/tutorial2?row=1"
+  },
+  {
+    "id": "sunflower-plant",
+    "profile": "day2",
+    "screen": "Player's House • Plant a Sunflower",
+    "controller": "Select Sunflower, find an allowed empty tile, plant with A and verify the tile and the 50-sun cost.",
+    "steps": "title:a:gameplay/tutorial2?seed=0,gameplay/tutorial2?seed=0:rb:gameplay/tutorial2?seed=1&ready=1,gameplay/tutorial2?seed=1&ready=1:seek-tile:gameplay/tutorial2?seed=1&preview=1&plant=0,gameplay/tutorial2?seed=1&preview=1&plant=0:a:gameplay/tutorial2?plant=1&spent-sun=50"
+  },
+  {
+    "id": "shovel",
+    "profile": "tutorial3",
+    "screen": "Player's House • Shovel",
+    "controller": "Move to a plant and hold B until the tile clears.",
+    "steps": "title:a:gameplay/tutorial3,gameplay/tutorial3:seek-plant:gameplay/tutorial3?plant=1,gameplay/tutorial3?plant=1:hold=b*90:gameplay/tutorial3?plant=0"
+  },
+  {
+    "id": "plant-food",
+    "profile": "egypt2",
+    "screen": "Egypt 2 • First Plant Food",
+    "controller": "Advance Dave, test Y on an empty tile, find the plant and spend the leaf.",
+    "steps": "title:a:narration/egypt2,narration/egypt2:advance:gameplay/egypt2?food=1&plant=0&column=0&row=0,gameplay/egypt2?food=1&plant=0&column=0&row=0:ignore=y:gameplay/egypt2?food=1&plant=0&column=0&row=0,gameplay/egypt2?food=1&plant=0&column=0&row=0:wait:gameplay/egypt2?food=1,gameplay/egypt2?food=1:seek-plant:gameplay/egypt2?food=1&plant=1,gameplay/egypt2?food=1&plant=1:y:gameplay/egypt2?food=0"
+  },
+  {
+    "id": "plant-food-glyph",
+    "profile": "egypt2",
+    "screen": "Egypt 2 • Controller and pointer advice",
+    "controller": "Verify the inline Y fits the surface, disable the pad, then verify the controller replacement disappears while the native key persists.",
+    "steps": "title:a:narration/egypt2,narration/egypt2:advance:gameplay/egypt2?message=PLANT_FOOD_TUTORIAL_1&inline-y=1,gameplay/egypt2?message=PLANT_FOOD_TUTORIAL_1&inline-y=1:disable-pad:gameplay/egypt2?message=PLANT_FOOD_TUTORIAL_1&advice=0&inline-y=0"
+  },
+  {
+    "id": "empty-meter",
+    "profile": "egypt2-empty",
+    "screen": "Egypt 2 • Empty meter",
+    "controller": "Press Y without stock and check the cursor and preview.",
+    "steps": "title:a:gameplay/egypt2?food=0&column=0&row=0&preview=1,gameplay/egypt2?food=0&column=0&row=0&preview=1:ignore=y:gameplay/egypt2?food=0&column=0&row=0&preview=1"
+  },
+  {
+    "id": "plant-food-retry",
+    "profile": "egypt2",
+    "screen": "Egypt 2 • Retry",
+    "controller": "Pause, select Restart and confirm.",
+    "steps": "title:a:narration/egypt2,narration/egypt2:advance:gameplay/egypt2?advice=1,gameplay/egypt2?advice=1:menu:pause/resume,pause/resume:left:pause/restart,pause/restart:a:pause-confirmation/cancel,pause-confirmation/cancel:right:pause-confirmation/restart,pause-confirmation/restart:a:narration/egypt2"
+  },
+  {
+    "id": "plant-food-offer",
+    "profile": "egypt3",
+    "screen": "Egypt 3 • Plant Food offer",
+    "controller": "Click the left stick to open the price, then tap away on the empty tile with the right stick.",
+    "steps": "title:a:narration/egypt3,narration/egypt3:advance:gameplay/egypt3?buy=1&offer=0&plant=0,gameplay/egypt3?buy=1&offer=0&plant=0:ls:gameplay/egypt3?offer=1,gameplay/egypt3?offer=1:rs:gameplay/egypt3?offer=0"
+  },
+  {
+    "id": "purchases-disabled",
+    "profile": "egypt3-disabled",
+    "screen": "Egypt 3 • Purchases disabled",
+    "controller": "Click the left stick with purchases disabled.",
+    "steps": "title:a:gameplay/egypt3?buy=0&offer=0,gameplay/egypt3?buy=0&offer=0:ignore=ls:gameplay/egypt3?buy=0&offer=0"
+  },
+  {
+    "id": "power-swipe",
+    "profile": "egypt5",
+    "screen": "Egypt 5 • Power swipe",
+    "controller": "Advance narration, activate the selected power, then hold A while moving right.",
+    "steps": "title:a:narration/egypt5,narration/egypt5:advance:gameplay/egypt5?power=0,gameplay/egypt5?power=0:x:gameplay/egypt5?power=1,gameplay/egypt5?power=1:hold=a+stick-right*30:gameplay/egypt5?power=0"
+  },
+  {
+    "id": "banana-launcher",
+    "profile": "beach23",
+    "screen": "Beach 23 • Banana Launcher",
+    "controller": "Find the launcher, click the right stick, move right and fire with A.",
+    "steps": "title:a:gameplay/beach23,gameplay/beach23:seek-plant:gameplay/beach23?plant=1,gameplay/beach23?plant=1:rs:gameplay/beach23?aiming=1,gameplay/beach23?aiming=1:right:gameplay/beach23?aiming=1&plant=0,gameplay/beach23?aiming=1&plant=0:a:gameplay/beach23?aiming=0"
+  },
+  {
+    "id": "railcart",
+    "profile": "cowboy1",
+    "screen": "Wild West 1 • Occupied railcart",
+    "controller": "Start with the planted cart in the top lane. Drag it down and check both tiles.",
+    "steps": "title:a:gameplay/cowboy1,gameplay/cowboy1:seek-plant:gameplay/cowboy1?plant=1&row=0,gameplay/cowboy1?plant=1&row=0:hold=rs+down*3:gameplay/cowboy1?plant=1&row=1,gameplay/cowboy1?plant=1&row=1:up:gameplay/cowboy1?plant=0&row=0"
+  },
+  {
+    "id": "potato-mine",
+    "profile": "tutorialmines",
+    "screen": "Player’s House • Scripted coin",
+    "controller": "Move over the coin in the next lane and check for the collection message.",
+    "steps": "title:a:gameplay/tutorialmines?message=ADVICE_CLICK_COIN,gameplay/tutorialmines?message=ADVICE_CLICK_COIN:down:gameplay/tutorialmines?message=ADVICE_COLLECT_COINS"
+  },
+  {
+    "id": "egypt-intro",
+    "profile": "egypt1",
+    "screen": "Egypt 1 • Introduction",
+    "controller": "Advance Dave and wait for regular play.",
+    "steps": "title:a:narration/egypt1,narration/egypt1:advance:gameplay/egypt1?phase=5"
+  },
+  {
+    "id": "cannon-3",
+    "profile": "pirate3",
+    "screen": "Pirate Seas 3 • Coconut Cannon",
+    "controller": "Use a checkpoint with the cannon as the first occupied tile. Verify the native firing acknowledgment.",
+    "steps": "title:a:gameplay/pirate3,gameplay/pirate3:seek-plant:gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1:rs:gameplay/pirate3?message=CANNON_TUTORIAL_2"
+  },
+  {
+    "id": "cannon-11",
+    "profile": "pirate11",
+    "screen": "Pirate Seas 11 • Coconut Cannon",
+    "controller": "Use a checkpoint with the cannon as the first occupied tile. Verify the native firing acknowledgment.",
+    "steps": "title:a:gameplay/pirate11,gameplay/pirate11:seek-plant:gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1:rs:gameplay/pirate11?message=CANNON_TUTORIAL_2"
+  },
+  {
+    "id": "cannon-20",
+    "profile": "pirate20",
+    "screen": "Pirate Seas 20 • Coconut Cannon",
+    "controller": "Use a checkpoint with the cannon as the first occupied tile. Verify the native firing acknowledgment.",
+    "steps": "title:a:gameplay/pirate20,gameplay/pirate20:seek-plant:gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1:rs:gameplay/pirate20?message=CANNON_TUTORIAL_2"
+  },
+  {
+    "id": "magnifying-grass",
+    "profile": "future17",
+    "screen": "Future 17 • Magnifying Grass",
+    "controller": "Start with a charged lawn and Magnifying Grass as the first plant. Check the 50-sun shot.",
+    "steps": "title:a:gameplay/future17,gameplay/future17:seek-plant:gameplay/future17?plant=1&message=ADVICE_USE_MAGNIFYING_GRASS,gameplay/future17?plant=1&message=ADVICE_USE_MAGNIFYING_GRASS:rs:gameplay/future17?spent-sun=50&plant=1"
+  },
+  {
+    "id": "cauldron",
+    "profile": "fairytale8",
+    "screen": "Fairytale 8 • Cauldron",
+    "controller": "Start with the Cauldron as the first plant and spend one leaf.",
+    "steps": "title:a:gameplay/fairytale8,gameplay/fairytale8:seek-plant:gameplay/fairytale8?plant=1&message=CAULDRON_TUTORIAL_1,gameplay/fairytale8?plant=1&message=CAULDRON_TUTORIAL_1:y:gameplay/fairytale8?spent-food=1&message=CAULDRON_TUTORIAL_2"
+  },
+  {
+    "id": "mirror",
+    "profile": "fairytale2",
+    "screen": "Fairytale 2 • Magic Mirror",
+    "controller": "Use a checkpoint with the Mirror under the cursor and its destination below. Verify the cooldown message.",
+    "steps": "title:a:gameplay/fairytale2?message=MIRROR_TUTORIAL_2,gameplay/fairytale2?message=MIRROR_TUTORIAL_2:hold=rs+down*3:gameplay/fairytale2?message=MIRROR_TUTORIAL_4"
+  },
+  {
+    "id": "vasebreaker",
+    "profile": "vasebreaker",
+    "screen": "Vasebreaker • First vase",
+    "controller": "Start with the first vase under the cursor. Check for the objective after the break.",
+    "steps": "title:a:gameplay?message=ADVICE_VASEBREAKER_TUTORIAL_1,gameplay?message=ADVICE_VASEBREAKER_TUTORIAL_1:rs:gameplay?message=ADVICE_VASEBREAKER_TUTORIAL_2"
+  },
+  {
+    "id": "roman-zomboid",
+    "profile": "roman1",
+    "screen": "Roman Gardens 1 • Zomboid",
+    "controller": "Advance the introduction with the first Zomboid packet ready. Plant in the first column.",
+    "steps": "title:a:narration/roman1,narration/roman1:advance:gameplay/roman1?column=0&plant=0,gameplay/roman1?column=0&plant=0:a:gameplay/roman1?column=0&plant=1"
+  },
+  {
+    "id": "conveyor",
+    "profile": "conveyor",
+    "screen": "Conveyor • Planting",
+    "controller": "Use the first packet on an empty tile and check the native plant.",
+    "steps": "title:a:gameplay?conveyor=1&plant=0,gameplay?conveyor=1&plant=0:a:gameplay?conveyor=1&plant=1"
+  },
+  {
+    "id": "power-hold",
+    "profile": "egypt5-replay",
+    "screen": "Egypt 5 • Replay with a sustained power",
+    "controller": "Advance replay narration, activate a sustained power and hold A over its target.",
+    "steps": "title:a:narration/egypt5,narration/egypt5:advance:gameplay/egypt5?power=0,gameplay/egypt5?power=0:x:gameplay/egypt5?power=1,gameplay/egypt5?power=1:hold=a*90:gameplay/egypt5?power=0"
+  },
+  {
+    "id": "railcart-stick",
+    "profile": "cowboy1",
+    "screen": "Wild West 1 • Railcart stick drag",
+    "controller": "Start on the occupied top cart. Hold the right stick down while moving with the left stick.",
+    "steps": "title:a:gameplay/cowboy1?plant=1&row=0,gameplay/cowboy1?plant=1&row=0:hold=rs+stick-down*30:gameplay/cowboy1?plant=1&row=4,gameplay/cowboy1?plant=1&row=4:up:gameplay/cowboy1?row=3&plant=0"
+  }
+]

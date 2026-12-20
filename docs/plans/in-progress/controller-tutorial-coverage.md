@@ -66,11 +66,28 @@ The [Adventure playthrough](https://www.youtube.com/watch?v=vKMuO7hyXEQ) provide
 - The PC audit accepts saved-profile routes, gameplay predicates, held controls, repeatable narration advances, and 1080p or 4K surfaces. It cleans each copied profile at exit.
 - A silent 720p PC smoke test booted with the Day 2 profile and completed Title → Settings → Title. It recorded 307 draw callbacks with no guest faults or AOT dispatch misses. The smoke test stopped at the title screen. Gameplay lessons still need their own replays.
 
+### Saved-profile audit
+
+The [tutorial catalog](../../../scripts/tutorial-audit-routes.json) contains 27 checkpoint routes. Each profile directory needs a `No_Backup/pp.dat` save positioned so Play opens the indicated lesson. The route descriptions specify any required packet, stock, or tile setup. Each replay uses its own disposable copy. Missing saves appear in the report and fail `-RequireVerified`.
+
+```powershell
+$obb = Join-Path $env:LOCALAPPDATA 'PvZ2 Reflourished/sdcard/Android/obb/com.ea.game.pvz2_rfl/main.675.com.ea.game.pvz2_rfl.obb'
+./scripts/screen-audit.ps1 -Replay -RoutesFile scripts/tutorial-audit-routes.json -ProfileRoot out/tutorial-fixtures -Obb $obb -Surface 1920x1080 -RouteTimeoutSeconds 1200 -RequireVerified
+```
+
+The probe can search for a planted tile with D-pad presses, hold a contact while moving, and check native advice keys, tile occupancy, offer state, launcher aim, and changes in sun or Plant Food. The glyph route checks the inline Y bounds and disables the pad during the same advice message. Visual review and native lesson completion still need separate evidence. A power expiring alone cannot establish a successful hit.
+
+The startup archive has six byte-identical locale catalogs containing all 45 mapped advice keys. The Mirror lesson calls for holding and dragging, the Cauldron takes Plant Food, and Roman Gardens 1 describes planting Zomboids to start growth. Neither startup event schedule directly names the four listed cannon variants or the Arcade tutorial paths. Their availability remains unconfirmed.
+
+### Build 0.16.76.0
+
+Device Portal confirmed installation of the signed x64 APPX. The silent desktop replay of the available `day2` save reached `tutorial2` at phase 5 with 50 sun and no Plant Food. RB selected packet 1, LB returned to packet 0, and Down moved from row 0 to row 1. The route passed at 1920×1080 (566 draw callbacks) and 3840×2160 (620 draw callbacks), both with zero guest faults and dispatch misses. The other 25 routes require additional checkpoint saves. Console gameplay and visual inspection remain open.
+
 ### Remaining verification
 
-- Add and run the saved-profile routes in the table. Start with Egypt Days 2, 3 and 5, including empty-tile and empty-stock checks, retry, the Plant Food offer and decline, disabled purchases, and each power's native gesture. Multi-touch powers still need investigation.
+- Run the saved-profile routes with matching checkpoints. Start with Egypt Days 2, 3 and 5, including empty-tile and empty-stock checks, retry, the Plant Food offer and decline, disabled purchases, and each power's native gesture. Multi-touch powers still need investigation.
 - Complete both onboarding paths and the later campaign and Arcade lesson replays. Verify railcart selection follows the cart, the native cannon and launcher outcomes, Magnifying Grass sun cost, and the specific Fairytale and Roman actions. Confirm event variants are reachable before treating them as covered.
-- Inspect prompt wording, glyph placement and pointer fallback at 1080p and 4K, including any locale overrides. Xbox packaging and console checks are deferred.
+- Inspect prompt wording, glyph placement and pointer fallback at 1080p and 4K, including any locale overrides.
 
 1. Extend the existing [screen audit](../../../scripts/screen-audit.ps1) with a saved-profile route for each required gesture. Use first-play and replay profiles, feed physical button states into the controller handler, and record the native tutorial transition, consumed item, or completed action. Start with Egypt Days 2, 3 and 5.
 2. Audit the [board capture](../../../xbox/host/guest_gameplay_board.h), [narration capture](../../../xbox/host/guest_game_dialog.h), and [HUD targets](../../../xbox/host/guest_gameplay_hud.h) against each scripted prompt. Advance dialogue with A, leave timed copy on screen for its native duration, and keep the board interactive when a prompt waits for a gameplay action. Preserve real modal dialogs and the native visibility and eligibility checks on their controls.

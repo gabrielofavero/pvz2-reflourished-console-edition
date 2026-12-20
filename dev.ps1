@@ -14,6 +14,7 @@ $pvz2Dev = @{
 $pvz2Dev.PcExe = Join-Path $pvz2Dev.WorkRoot 'rfl-x64-portable\PvZ2 Reflourished x64.exe'
 # Versioned APPX files here are managed dev builds. Keep release and rollback copies elsewhere.
 $pvz2Dev.XboxOut = Join-Path $pvz2Dev.Root 'out\dev-xbox'
+$pvz2Dev.PcUwpOut = Join-Path $pvz2Dev.Root 'out\dev-pc-uwp'
 
 function run-pc {
     [CmdletBinding()]
@@ -164,15 +165,43 @@ function build-xbox {
     param(
         [version]$Version,
         [string]$ConsoleIp = 'xbox',
-        [string]$Layout = (Join-Path $pvz2Dev.WorkRoot 'aot\layout.txt'),
-        [string]$AngleDir = (Join-Path $pvz2Dev.Root 'out\uwp-angle\angle\out\uwp-x64'),
+        [string]$Layout,
+        [string]$AngleDir,
         [string]$Obb,
         [string]$StartupCdnArchive
     )
 
+    Build-DevUwp @PSBoundParameters
+}
+
+function build-pc-uwp {
+    [CmdletBinding()]
+    param(
+        [version]$Version,
+        [string]$Layout,
+        [string]$AngleDir,
+        [string]$Obb,
+        [string]$StartupCdnArchive
+    )
+
+    Build-DevUwp @PSBoundParameters -PcUwp
+}
+
+function Build-DevUwp {
+    [CmdletBinding()]
+    param(
+        [version]$Version,
+        [string]$ConsoleIp = 'xbox',
+        [string]$Layout = (Join-Path $pvz2Dev.WorkRoot 'aot\layout.txt'),
+        [string]$AngleDir = (Join-Path $pvz2Dev.Root 'out\uwp-angle\angle\out\uwp-x64'),
+        [string]$Obb,
+        [string]$StartupCdnArchive,
+        [switch]$PcUwp
+    )
+
     $ErrorActionPreference = 'Stop'
     $scripts = Join-Path $pvz2Dev.Root 'scripts'
-    $outDir = $pvz2Dev.XboxOut
+    $outDir = if ($PcUwp) { $pvz2Dev.PcUwpOut } else { $pvz2Dev.XboxOut }
     $zlib = Join-Path $pvz2Dev.WorkRoot 'zdeps\zlib-1.3.1'
     $hooks = Join-Path $pvz2Dev.Root 'deps\reflourished-darwin\data\hooks-1.5.0.json'
     $pcData = Join-Path $env:LOCALAPPDATA 'PvZ2 Reflourished'
@@ -183,7 +212,7 @@ function build-xbox {
     }
     foreach ($file in @($Layout, $hooks, (Join-Path $zlib 'zlib.h'), $Obb,
             (Join-Path $AngleDir 'libEGL.dll'), (Join-Path $AngleDir 'libGLESv2.dll'))) {
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing Xbox build input: $file" }
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing UWP build input: $file" }
     }
     if ($StartupCdnArchive -and -not (Test-Path -LiteralPath $StartupCdnArchive -PathType Leaf)) {
         throw "Missing startup archive: $StartupCdnArchive"
@@ -196,17 +225,38 @@ function build-xbox {
         }
     }
 
+    # Both hosts compile the same generated guest headers and reuse the same build cache.
     $outputLock = Enter-DevXboxOutput
     try {
-        Build-DevXboxPackage -Scripts $scripts -OutDir $outDir -ConsoleIp $ConsoleIp -Version $Version `
-            -Layout $Layout -Hooks $hooks -Zlib $zlib -Obb $Obb -StartupCdnArchive $StartupCdnArchive -AngleDir $AngleDir
+        $directory = New-Item -ItemType Directory -Path $outDir -Force
+        if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "UWP development output must be a local directory: $outDir"
+        }
+        $expandedBytes = (Get-Item -LiteralPath $Obb).Length + 1GB
+        $requiredByDrive = @{}
+        $locations = @(
+            @{ Path = $outDir; Bytes = 2 * $expandedBytes },
+            @{ Path = $pvz2Dev.WorkRoot; Bytes = 4GB },
+            @{ Path = $env:TEMP; Bytes = $expandedBytes })
+        if ($PcUwp) { $locations += @{ Path = (Get-AppxDefaultVolume).PackageStorePath; Bytes = $expandedBytes } }
+        foreach ($location in $locations) {
+            $driveRoot = [IO.Path]::GetPathRoot($location.Path)
+            $requiredByDrive[$driveRoot] += $location.Bytes
+        }
+        foreach ($driveRoot in $requiredByDrive.Keys) {
+            if ([IO.DriveInfo]::new($driveRoot).AvailableFreeSpace -lt $requiredByDrive[$driveRoot]) {
+                throw ('Need {0:N1} GB free on {1} for the UWP build.' -f ($requiredByDrive[$driveRoot] / 1GB), $driveRoot)
+            }
+        }
+        Build-DevUwpPackage -Scripts $scripts -OutDir $outDir -ConsoleIp $ConsoleIp -Version $Version `
+            -Layout $Layout -Hooks $hooks -Zlib $zlib -Obb $Obb -StartupCdnArchive $StartupCdnArchive -AngleDir $AngleDir -PcUwp:$PcUwp
     } finally {
         $outputLock.Dispose()
     }
 }
 
-function Build-DevXboxPackage {
-    param($Scripts, $OutDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir)
+function Build-DevUwpPackage {
+    param($Scripts, $OutDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir, [switch]$PcUwp)
 
     $pendingDir = Join-Path $outDir 'pending'
     $tools = @{ Msys2Root = $pvz2Dev.Msys2Root; WorkRoot = $pvz2Dev.WorkRoot }
@@ -228,13 +278,17 @@ function Build-DevXboxPackage {
 
     if (-not $Version) {
         $versions = @([version]'0.16.0.0')
-        try { $versions += & (Join-Path $scripts 'xbox-run.ps1') -ConsoleIp $ConsoleIp -InstalledVersion }
-        catch { Write-Warning "Unable to read the installed Xbox version: $($_.Exception.Message)" }
-        $versions += $(Get-DevXboxPackages $outDir; Get-DevXboxPackages $pendingDir) | ForEach-Object {
-            [version]($_.Name -split '_')[1]
+        if ($PcUwp) {
+            $versions += Get-AppxPackage -Name 'PvZ2Reflourished.DevPC' | ForEach-Object { [version]$_.Version }
+        } else {
+            try { $versions += & (Join-Path $scripts 'xbox-run.ps1') -ConsoleIp $ConsoleIp -InstalledVersion }
+            catch { Write-Warning "Unable to read the installed Xbox version: $($_.Exception.Message)" }
+            $versions += $(Get-DevXboxPackages $outDir; Get-DevXboxPackages $pendingDir) | ForEach-Object {
+                [version]($_.Name -split '_')[1]
+            }
         }
         $latest = $versions | Sort-Object -Descending | Select-Object -First 1
-        if ($latest.Build -eq 65535) { throw 'Supply the next APPX version with build-xbox -Version <version>.' }
+        if ($latest.Build -eq 65535) { throw 'Supply the next APPX version with -Version <version>.' }
         $Version = [version]::new($latest.Major, $latest.Minor, ($latest.Build + 1), 0)
     }
 
@@ -243,25 +297,58 @@ function Build-DevXboxPackage {
         if (Test-Path -LiteralPath $directory) {
             $item = Get-Item -LiteralPath $directory -Force
             if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                throw "Xbox packaging scratch must be a local directory: $directory"
+                throw "UWP packaging scratch must be a local directory: $directory"
             }
         }
     }
-    $packageName = "PvZ2Reflourished.Phase0_${Version}_x64.appx"
+    $packageName = if ($PcUwp) { 'PvZ2Reflourished.appx' } else { "PvZ2Reflourished.Phase0_${Version}_x64.appx" }
     $packageDir = Join-Path $outDir 'obj'
-    $package = Join-Path $pendingDir $packageName
+    $package = Join-Path $(if ($PcUwp) { $outDir } else { $pendingDir }) $packageName
     try {
         & (Join-Path $scripts 'build-xbox-package.ps1') -Version $Version -OutDir $outDir -PackageDir $packageDir -ZlibSource $zlib `
             -AotDll (Join-Path $guestDir 'pvz2_native.dll') -RealGuestImage (Join-Path $guestDir 'pvz2_guest.img') `
             -AotExecDll (Join-Path $probeDir 'snx_probe_image.dll') -GuestImage (Join-Path $probeDir 'snx_probe.img') `
-            -AngleDir $AngleDir -Obb $Obb -StartupCdnArchive $StartupCdnArchive
-        Move-DevXboxPackage (Join-Path $packageDir $packageName) $package
+            -AngleDir $AngleDir -Obb $Obb -StartupCdnArchive $StartupCdnArchive -PcUwp:$PcUwp
+        $builtPackage = Join-Path $packageDir $packageName
+        if ($PcUwp) {
+            if (Test-Path -LiteralPath $package -PathType Leaf) {
+                [IO.File]::Replace($builtPackage, $package, [NullString]::Value)
+            } else {
+                Move-Item -LiteralPath $builtPackage -Destination $package
+            }
+        } else {
+            Move-DevXboxPackage $builtPackage $package
+        }
     } finally {
         foreach ($directory in $scratchDirs) {
             if (Test-Path -LiteralPath $directory -PathType Container) {
-                Remove-Item -LiteralPath $directory -Recurse -Force
+                $item = Get-Item -LiteralPath $directory -Force
+                if ($item.Parent.FullName -ne $outDir -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw "Unexpected UWP scratch directory: $directory"
+                }
+                Remove-Item -LiteralPath $item.FullName -Recurse -Force
             }
         }
     }
-    Complete-DevXboxBuild $package $ConsoleIp
+    if ($PcUwp) {
+        Write-Host "PC UWP package: $package"
+        try {
+            Add-AppxPackage -Path $package -AllowUnsigned -ForceUpdateFromAnyVersion
+            $installed = Get-AppxPackage -Name 'PvZ2Reflourished.DevPC' |
+                Where-Object Publisher -eq 'CN=PvZ2ReflourishedDevPC, OID.2.25.311729368913984317654407730594956997722=1'
+            if (-not $installed -or [version]$installed.Version -ne $Version) {
+                throw "Windows did not register PC UWP version $Version."
+            }
+            $manifest = Get-AppxPackageManifest -Package $installed.PackageFullName
+            if ($manifest.Package.Properties.DisplayName -ne 'PvZ2 Reflourished' -or
+                $manifest.Package.Applications.Application.VisualElements.DisplayName -ne 'PvZ2 Reflourished') {
+                throw 'Windows registered an unexpected PC UWP display name.'
+            }
+            Write-Host "Installed PC UWP version $Version"
+        } catch {
+            throw "PC UWP install failed. Package available at $package. $_"
+        }
+    } else {
+        Complete-DevXboxBuild $package $ConsoleIp
+    }
 }

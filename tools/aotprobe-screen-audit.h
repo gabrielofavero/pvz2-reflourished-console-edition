@@ -6,7 +6,7 @@ typedef struct {
     char from[96], to[96], text[25];
     unsigned buttons, row_id, hold_frames;
     float x, y;
-    bool keyboard, link, wait, advance, unchanged;
+    bool keyboard, link, wait, advance, unchanged, scan_lawn, disable_pad;
 } audit_step;
 
 typedef struct {
@@ -17,6 +17,9 @@ typedef struct {
     unsigned row_direction, row_cooldown, target_fps, advance_cooldown;
     unsigned web_requests, expected_link, suspended_frames;
     unsigned held_buttons, hold_frames;
+    int sun_before, food_before;
+    int last_sun, last_food;
+    uint64_t measured_board;
     float held_x, held_y;
     bool advance_ready;
     const char *screen;
@@ -34,11 +37,16 @@ static bool audit_parse_action(audit_step *step, const char *action)
         return true;
     }
     static const char *directions[] = {"up", "down", "left", "right"};
+    // Start the contact on the selected tile before moving a cart or swiping.
+    if (step->hold_frames && (!strncmp(action, "rs+", 3) || !strncmp(action, "a+", 2))) {
+        step->buttons = 1u << (*action == 'a' ? GAME_MENU_A : GAME_MENU_RS);
+        action = strchr(action, '+') + 1;
+    }
     const bool stick = strncmp(action, "stick-", 6) == 0;
     const char *direction = stick ? action + 6 : action;
     for (unsigned i = 0; i < (sizeof directions / sizeof *directions); ++i) {
         if (strcmp(direction, directions[i])) continue;
-        if (!stick) step->buttons = GAME_MENU_UP << i;
+        if (!stick) step->buttons |= GAME_MENU_UP << i;
         else if (i < 2) step->y = i == 0 ? 1.0f : -1.0f;
         else step->x = i == 2 ? -1.0f : 1.0f;
         return true;
@@ -54,6 +62,15 @@ static bool audit_parse_action(audit_step *step, const char *action)
     }
     if (!strcmp(action, "wait")) {
         step->wait = true;
+        return true;
+    }
+    if (!strcmp(action, "disable-pad")) {
+        step->disable_pad = true;
+        step->wait = true;
+        return true;
+    }
+    if (!strcmp(action, "seek-plant") || !strcmp(action, "seek-tile")) {
+        step->scan_lawn = true;
         return true;
     }
     if (!strcmp(action, "advance")) {
@@ -116,7 +133,7 @@ static int audit_parse(screen_audit *audit, const char *spec)
         }
         if (step->unchanged) button += 7;
         if (!audit_parse_action(step, button) || (step->keyboard && strcmp(token, "keyboard"))) return 0;
-        if ((hold || step->unchanged) && (step->keyboard || step->link || step->wait || step->advance)) return 0;
+        if ((hold || step->unchanged) && (step->keyboard || step->link || step->wait || step->advance || step->scan_lawn)) return 0;
         const bool same = strcmp(token, to) == 0;
         if (same != (step->link || step->unchanged)) return 0;
         strcpy_s(step->from, sizeof step->from, token);
@@ -132,12 +149,15 @@ static int audit_parse(screen_audit *audit, const char *spec)
 static int audit_target_available(const game_menu_view *view, uint64_t selected, const audit_step *step)
 {
     if (step->keyboard || step->unchanged || step->wait) return true;
+    if (step->scan_lawn) return view->gameplay.board && map_call_entry(PLAY_PLANT_AT_CELL);
     if (step->buttons >= GAME_MENU_UP || step->x || step->y) return view->input_owner != 0;
     const unsigned row = game_menu_row_index(view, selected);
     if (step->row_id)
         return row < view->row_count && view->rows[row].id == step->row_id && view->rows[row].action.enabled;
     for (unsigned i = 0; i < view->target_count; ++i)
         if (view->targets[i].enabled && (step->buttons & (1u << view->targets[i].button))) return 1;
+    if (view->gameplay.board && (step->buttons & (1u << GAME_MENU_RS)))
+        return !view->gameplay.tool_active && !view->gameplay.power_active;
     if (view->gameplay.board && step->buttons == (1u << GAME_MENU_A))
         return view->gameplay.reward || view->gameplay.seed_count || view->gameplay.tool_active ||
                view->gameplay.power_active;
@@ -145,9 +165,10 @@ static int audit_target_available(const game_menu_view *view, uint64_t selected,
     return step->buttons == (1u << GAME_MENU_A) && row < view->row_count && view->rows[row].action.enabled;
 }
 
-static bool audit_screen_matches(void *cpu, const game_menu_view &view, const char *screen, const char *focus,
+static bool audit_screen_matches(const screen_audit &audit, const game_menu_view &view, const char *screen, const char *focus,
                                  uint64_t board, const char *expected)
 {
+    void *cpu = audit.cpu;
     const std::string_view spec = expected;
     const auto predicate = spec.find('?');
     const auto name = spec.substr(0, predicate);
@@ -167,15 +188,55 @@ static bool audit_screen_matches(void *cpu, const game_menu_view &view, const ch
         const auto equals = test.find('=');
         if (equals == std::string_view::npos) return false;
         auto key = test.substr(0, equals), value = test.substr(equals + 1);
+        if (key == "message") {
+            const auto advice = menu_read_pointer(cpu, board + PLAY_BOARD_ADVICE);
+            if (!advice || value.empty() || value.size() > 80) return false;
+            const auto *text = static_cast<const char32_t *>(startup_host_ptr(cpu, advice + PLAY_ADVICE_TEXT));
+            if (*text++ != U'[') return false;
+            for (char c : value) if (*text++ != (char32_t)c) return false;
+            if (*text != U']' || text[1]) return false;
+            if (next == std::string_view::npos) return true;
+            remaining.remove_prefix(next + 1);
+            continue;
+        }
         int actual;
         if (key == "food") actual = menu_read_int(cpu, board + PLAY_BOARD_FOOD_COUNT) & 255;
-        else if (key == "sun") actual = menu_read_int(cpu, board + 0x184);
+        else if (key == "spent-food" || key == "spent-sun") {
+            if (audit.measured_board != board) return false;
+            actual = key == "spent-food" ? audit.food_before - (menu_read_int(cpu, board + PLAY_BOARD_FOOD_COUNT) & 255)
+                                         : audit.sun_before - menu_read_int(cpu, board + 0x184);
+        } else if (key == "sun") actual = menu_read_int(cpu, board + 0x184);
         else if (key == "phase") actual = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
         else if (key == "column") actual = cursor.column;
         else if (key == "row") actual = cursor.row;
         else if (key == "seed") actual = (int)cursor.seed;
         else if (key == "power") actual = view.gameplay.power_active;
-        else if (key == "reward") actual = view.gameplay.reward != 0;
+        else if (key == "aiming") actual = view.gameplay.aiming_plant;
+        else if (key == "preview") {
+            if (gameplay_native.board != board) return false;
+            const auto active = gameplay_active_controller_cursor(cpu, board);
+            actual = active && active == gameplay_native.cursor && gameplay_native.preview &&
+                     menu_read_int(cpu, active + PLAY_CURSOR_POSITION) >= 0 &&
+                     menu_read_int(cpu, active + PLAY_CURSOR_POSITION + 4) >= 0;
+        } else if (key == "ready") actual = (view.gameplay.seed_ready >> cursor.seed) & 1;
+        else if (key == "conveyor") actual = view.gameplay.conveyor;
+        else if (key == "inline-y") {
+            const auto &label = view.inline_label;
+            const auto &rect = label.bounds;
+            actual = label.kind == GAME_MENU_INLINE_TUTORIAL_ADVICE && label.button == GAME_MENU_Y &&
+                     rect.w > 0 && rect.h > 0 && rect.x >= 0 && rect.y >= 0 &&
+                     rect.x + rect.w <= audit.surface->width && rect.y + rect.h <= audit.surface->height;
+        }
+        else if (key == "plant") {
+            if (view.gameplay.board != board || cursor.board != board || cursor.column < 0 || cursor.row < 0 ||
+                !map_call_entry(PLAY_PLANT_AT_CELL)) return false;
+            const unsigned long long cell[] = {(unsigned)cursor.column, (unsigned)cursor.row};
+            actual = menu_query(cpu, PLAY_PLANT_AT_CELL, cell, 2) != 0;
+        } else if (key == "offer" || key == "buy") {
+            const auto food = map_hud_widget(cpu, "UIPlantfood");
+            if (!menu_has_type(cpu, food, GAME_HUD_FOOD_TYPE)) return false;
+            actual = menu_flag(cpu, food, key == "offer" ? GAME_HUD_FOOD_OFFER_OPEN : GAME_HUD_FOOD_BUY_ENABLED);
+        } else if (key == "reward") actual = view.gameplay.reward != 0;
         else if (key == "advice") actual = view.inline_notice.enabled;
         else return false;
         char number[16];
@@ -207,10 +268,36 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
         audit->screen = screen;
         audit->stable = 0;
         printf("audit screen: %s\n", screen);
+        if (board && view->gameplay.board == board) {
+            const auto level = gameplay_board_level(audit->cpu, board);
+            printf("audit board: %.*s phase=%d food=%d sun=%d\n", (int)level.size(), level.empty() ? "" : level.data(),
+                   menu_read_int(audit->cpu, board + PLAY_BOARD_PHASE),
+                   menu_read_int(audit->cpu, board + PLAY_BOARD_FOOD_COUNT) & 255,
+                   menu_read_int(audit->cpu, board + 0x184));
+        }
         fflush(stdout);
     }
     const audit_step *step = &audit->steps[audit->next];
-    const bool source = audit_screen_matches(audit->cpu, *view, screen, focus, board, step->from);
+    const bool source = audit_screen_matches(*audit, *view, screen, focus, board, step->from);
+    if (!audit->sent && source && board && view->gameplay.board == board &&
+        (strstr(step->to, "spent-sun=") || strstr(step->to, "spent-food="))) {
+        audit->measured_board = board;
+        audit->sun_before = menu_read_int(audit->cpu, board + 0x184);
+        audit->food_before = menu_read_int(audit->cpu, board + PLAY_BOARD_FOOD_COUNT) & 255;
+        audit->last_sun = audit->sun_before;
+        audit->last_food = audit->food_before;
+    }
+    if (audit->sent && board && board == audit->measured_board) {
+        const int sun = menu_read_int(audit->cpu, board + 0x184);
+        const int food = menu_read_int(audit->cpu, board + PLAY_BOARD_FOOD_COUNT) & 255;
+        if (sun != audit->last_sun || food != audit->last_food) {
+            printf("audit stock: sun=%d food=%d cell=%d,%d\n", sun, food,
+                   startup.gameplay_controller.column, startup.gameplay_controller.row);
+            fflush(stdout);
+            audit->last_sun = sun;
+            audit->last_food = food;
+        }
+    }
     audit->advance_ready = step->advance && source && audit_target_available(view, selected, step);
     audit->row_direction = 0;
     if (!audit->sent && step->row_id && !strcmp(screen, step->from)) {
@@ -220,7 +307,15 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
                 audit->row_direction = i < row ? GAME_MENU_UP : GAME_MENU_DOWN;
         }
     }
-    const bool destination = audit_screen_matches(audit->cpu, *view, screen, focus, board, step->to);
+    const bool destination = audit_screen_matches(*audit, *view, screen, focus, board, step->to);
+    // Walk the lawn in a serpentine pattern with ordinary D-pad edges.
+    if (audit->sent && step->scan_lawn && source && !destination && view->gameplay.board) {
+        const auto &cursor = startup.gameplay_controller;
+        const bool reverse = (cursor.row & 1) != 0;
+        const int end = reverse ? 0 : (int)view->gameplay.columns - 1;
+        if (cursor.column != end) audit->row_direction = reverse ? GAME_MENU_LEFT : GAME_MENU_RIGHT;
+        else if (cursor.row + 1 < (int)view->gameplay.rows) audit->row_direction = GAME_MENU_DOWN;
+    }
     if (audit->sent && step->unchanged && !destination && !audit->unexpected_transition) {
         audit->unexpected_transition = true;
         printf("audit unexpected transition from %s to %s\n", step->from, screen);
@@ -267,6 +362,7 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
     audit->row_cooldown = 0;
     const audit_step *step = &audit->steps[audit->next];
     if (audit->advance_cooldown) --audit->advance_cooldown;
+    if (step->disable_pad && audit->sent) queue->menu_pad.enabled = 0;
     const bool native_route = strchr(step->from, '?') || strchr(step->to, '?');
     if (audit->stable < (native_route && !step->unchanged ? 8u : 24u)) {
         if (audit->sent && audit->advance_ready && !audit->advance_cooldown) {
@@ -280,6 +376,9 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
         if (++audit->next == audit->count) audit->done = 1;
         audit->sent = 0;
     } else {
+        if (strstr(step->to, "spent-sun=") || strstr(step->to, "spent-food=")) {
+            printf("audit before: sun=%d food=%d\n", audit->sun_before, audit->food_before);
+        }
         if (step->keyboard) {
             if (*keyboard == GAME_KEYBOARD_HIDDEN || (step->text[0] && !queue->edit_field.widget) || queue->count)
                 return;
@@ -291,6 +390,7 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
             audit->dismiss_keyboard = true;
         }
         printf("audit action: %s -> %s\n", step->from, step->to);
+        if (step->disable_pad) queue->menu_pad.enabled = 0;
         if (step->link) audit->expected_link = audit->web_requests + 1;
         if (step->hold_frames) {
             audit->held_buttons = step->buttons;
@@ -302,6 +402,11 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
         queue->menu_pad.buttons = step->buttons;
         queue->menu_pad.x = step->x;
         queue->menu_pad.y = step->y;
+        const unsigned contact = step->buttons & ((1u << GAME_MENU_A) | (1u << GAME_MENU_RS));
+        if (step->hold_frames && contact) {
+            queue->menu_pad.buttons = contact;
+            queue->menu_pad.x = queue->menu_pad.y = 0;
+        }
         audit->sent = 1;
     }
     audit->stable = 0;

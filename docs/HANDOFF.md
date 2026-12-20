@@ -239,9 +239,19 @@ the countdown advances to **Drag a seed packet to the grass!**.
 
 ## What to run
 
-To play the Xbox port locally on Windows 11, dot-source the dev script and run
-`play-pc`. It uses the newest verified build retained in `out/dev-xbox`. Use
-`-Package` to play a specific signed Xbox APPX.
+To build the UWP game for Windows 11, open an elevated PowerShell, dot-source the
+dev script and run `build-pc-uwp`. It compiles the current source, retains the
+package at `out/dev-pc-uwp/PvZ2Reflourished.appx`, and installs and verifies the
+Windows app. Launch **PvZ2 Reflourished** from the Start menu. The PC UWP build
+uses the existing Windows save profile and advances its installed package version.
+
+```powershell
+. .\dev.ps1
+build-pc-uwp
+```
+
+To play an already-built Xbox package locally, `play-pc` uses the newest verified
+build retained in `out/dev-xbox`. Use `-Package` to play a specific signed Xbox APPX.
 
 ```powershell
 . .\dev.ps1

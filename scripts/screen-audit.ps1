@@ -221,7 +221,11 @@ function Invoke-Replay($Case) {
         $savedProfile = Join-Path $savedProfile $Case.profile
     }
     if (-not (Test-Path -LiteralPath (Join-Path $savedProfile 'No_Backup'))) {
-        throw "Missing replay profile '$savedProfile'."
+        if (-not $Case.profile) { throw "Missing replay profile '$savedProfile'." }
+        return [pscustomobject]@{ status = 'Missing profile'; finding = "Missing replay profile '$savedProfile'." }
+    }
+    if ($Case.profile -and -not (Test-Path -LiteralPath (Join-Path $savedProfile 'No_Backup/pp.dat') -PathType Leaf)) {
+        return [pscustomobject]@{ status = 'Missing profile'; finding = "Missing player save in '$savedProfile'." }
     }
     $caseDir = (New-Item -ItemType Directory -Path (Join-Path $OutDir $Case.id)).FullName
     $scratch = New-Item -ItemType Directory -Path (Join-Path $caseDir 'scratch')
@@ -308,8 +312,10 @@ $summary += foreach ($result in $results) {
         if (-not $lastScreen) { $lastScreen = $result.replay.stage }
         $details = (@($lastAction, $lastScreen, $result.replay.finding, $result.replay.detail) |
             Where-Object { $_ }) -join ' / '
-        $logLink = $reportLocation.MakeRelativeUri([uri]$result.replay.evidence).OriginalString
-        "$details [log]($logLink)"
+        if ($result.replay.evidence) {
+            $logLink = $reportLocation.MakeRelativeUri([uri]$result.replay.evidence).OriginalString
+            "$details [log]($logLink)"
+        } else { $details }
     } else { $result.note }
     "| $($result.id) | $($result.screen) | $($result.controller) | $($result.status) | $(Format-Cell $finding) |"
 }

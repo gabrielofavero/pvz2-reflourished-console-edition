@@ -33,7 +33,9 @@ param(
     [switch]$NoSign,
     [switch]$Timestamp,
     # Optional APPX output folder. Staging and signing files still use OutDir.
-    [string]$PackageDir = ""
+    [string]$PackageDir = "",
+    # Use the existing Windows development identity to preserve the PC save profile.
+    [switch]$PcUwp
 )
 
 $ErrorActionPreference = "Stop"
@@ -44,6 +46,10 @@ $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 if (-not $PackageDir) { $PackageDir = $OutDir }
 $stage = Join-Path $OutDir "stage"
 $obj = Join-Path $OutDir "obj"
+if ($PcUwp) {
+    $Publisher = 'CN=PvZ2ReflourishedDevPC, OID.2.25.311729368913984317654407730594956997722=1'
+    $NoSign = $true
+}
 
 Write-Host "== locating toolchain =="
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -160,6 +166,11 @@ $manifest = Get-Content (Join-Path $app "Package.appxmanifest") -Raw
 $manifest = $manifest.Replace("__PUBLISHER__", $Publisher).
                       Replace("__VERSION__", $Version).
                       Replace("__EXE__", $exeName)
+if ($PcUwp) {
+    $manifest = $manifest.Replace('Name="PvZ2Reflourished.Phase0"', 'Name="PvZ2Reflourished.DevPC"').
+                          Replace('Name="Windows.Xbox"', 'Name="Windows.Desktop"').
+                          Replace('Plants vs. Zombies 2: Reflourished for Xbox Developer Mode', 'Plants vs. Zombies 2: Reflourished for Windows')
+}
 Set-Content -Path (Join-Path $stage "AppxManifest.xml") -Value $manifest -Encoding UTF8
 
 Write-Host "== compiling =="
@@ -337,8 +348,11 @@ if ($StartupCdnArchive) {
 
 Write-Host "== packaging =="
 New-Item -ItemType Directory -Path $PackageDir -Force | Out-Null
-$msix = Join-Path $PackageDir "PvZ2Reflourished.Phase0_${Version}_x64.appx"
-& $makeappx pack /d $stage /p $msix /o /h SHA256 | Out-Host
+$packageName = if ($PcUwp) { 'PvZ2Reflourished.appx' } else { "PvZ2Reflourished.Phase0_${Version}_x64.appx" }
+$msix = Join-Path $PackageDir $packageName
+$packArgs = @('pack', '/d', $stage, '/p', $msix, '/o', '/h', 'SHA256')
+if ($PcUwp) { $packArgs += '/nc' }
+& $makeappx @packArgs | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed" }
 
 if (-not $NoSign) {
@@ -369,8 +383,10 @@ if (-not $NoSign) {
 
 Write-Host ""
 Write-Host "package : $msix"
-Write-Host "cert    : $(Join-Path $OutDir 'PvZ2Reflourished.Phase0.cer')  (install on the console)"
-Write-Host "deploy  : scripts\deploy.ps1 -ConsoleIp <ip> -User <user> -Password <pass> -Package `"$msix`""
+if (-not $PcUwp) {
+    Write-Host "cert    : $(Join-Path $OutDir 'PvZ2Reflourished.Phase0.cer')  (install on the console)"
+    Write-Host "deploy  : scripts\deploy.ps1 -ConsoleIp <ip> -User <user> -Password <pass> -Package `"$msix`""
+}
 
 
 

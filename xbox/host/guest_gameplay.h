@@ -120,6 +120,12 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     const auto &board = view.gameplay;
     if (board.level_won) return gameplay_update_level_reward(cpu, view, pad, intent.pressed);
     const bool pointer_active = startup.input.count != 0;
+    // A held lawn gesture belongs to the device and board that started it.
+    if (startup.gameplay_power_touch && (state.device != pad.device || state.board != board.board)) {
+        gameplay_cancel_touch(pad.time);
+        gameplay_suspend(state);
+        return 1;
+    }
     const auto input = gameplay_read_input(state, board, pad, intent.pressed, pointer_active);
     if (input.activity) startup.menu_activity = 1;
     if (!pad.enabled || pointer_active) {
