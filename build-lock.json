@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "darwin": {
+    "url": "https://github.com/oenderg/Reflourished-Darwin.git",
+    "tag": "v1.5.7",
+    "commit": "c4a058fa6414325ec0407a1faab268645576205d"
+  },
+  "gameVersion": "1.5.0",
+  "minimumPackageVersion": "0.16.85.0",
+  "inputBundle": {
+    "url": "https://github.com/oenderg/Reflourished-Darwin/releases/download/v1.5.7/PvZ2-Reflourished-1.5.0-Darwin-1.5.7-Windows-ARM64.zip",
+    "sha256": "89f419743437f2a0668368e5a53a4b232dced8f6f7fbe06443b9ebec83b90512",
+    "apkMember": "Game/pvz2.apk",
+    "startupMember": "Game/1.5.0.main.tar"
+  },
+  "msys2": {
+    "version": "20261120",
+    "url": "https://github.com/msys2/msys2-installer/releases/download/2026-11-20/msys2-base-x86_64-20261120.sfx.exe",
+    "sha256": "4f6dadfdb2c9be5fc1938e30b635cb72bb4344c35e8b6fd225bc3250fcab5897"
+  },
+  "scarletNxCommit": "f5c2fa84d52f75744739c3ad8edef79217f5a42c",
+  "angleCommit": "a9d273575638975f4f31aff9523c5194f36ecb61",
+  "depotToolsCommit": "9c3cbc719d934c8f248ad21103c06abf6997404f",
+  "windowsSdk": "10.0.26100.0",
+  "zlib": {
+    "version": "1.3.1",
+    "url": "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
+    "sha256": "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+  }
+}

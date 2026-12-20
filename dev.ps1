@@ -1,14 +1,16 @@
 # Dot-source from PowerShell to load the local development commands.
 [CmdletBinding()]
 param(
-    [string]$WorkRoot = (Join-Path (Split-Path -Qualifier $PSScriptRoot) 'snx'),
-    [string]$Msys2Root = (Join-Path (Split-Path -Qualifier $PSScriptRoot) 'msys64')
+    [string]$WorkRoot,
+    [string]$Msys2Root
 )
 
+. (Join-Path $PSScriptRoot 'scripts\build-environment.ps1')
+$buildConfiguration = Get-BuildConfiguration $WorkRoot $Msys2Root
 $pvz2Dev = @{
     Root = $PSScriptRoot
-    WorkRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkRoot)
-    Msys2Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Msys2Root)
+    WorkRoot = $buildConfiguration.WorkRoot
+    Msys2Root = $buildConfiguration.Msys2Root
 }
 # Reuse the portable PC build and its compiler output directory on every build.
 $pvz2Dev.PcExe = Join-Path $pvz2Dev.WorkRoot 'rfl-x64-portable\PvZ2 Reflourished x64.exe'
@@ -91,6 +93,10 @@ function Install-DevXboxPackage([string]$Package, [string]$ConsoleIp) {
     Write-Host "Xbox Device Portal: https://${ConsoleIp}:11443/"
     & (Join-Path $pvz2Dev.Root 'scripts\xbox-run.ps1') -ConsoleIp $ConsoleIp -Package $file.FullName `
         -Deploy -ExpectedVersion ([version]$identity.Version)
+    [ordered]@{ Version = [string]$identity.Version; Family = 'PvZ2Reflourished_1c7sm03v380bp';
+        Package = $file.Name; Sha256 = (Get-FileHash -LiteralPath $file.FullName).Hash;
+        VerifiedUtc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json |
+        Set-Content -LiteralPath (Join-Path $pvz2Dev.XboxOut 'deployment.json') -Encoding UTF8
 }
 
 function Move-DevXboxPackage([string]$Package, [string]$Destination) {
@@ -150,7 +156,8 @@ function build-xbox {
         [string]$Layout,
         [string]$AngleDir,
         [string]$Obb,
-        [string]$StartupCdnArchive
+        [string]$StartupCdnArchive,
+        [switch]$PackageOnly
     )
 
     Build-DevUwp @PSBoundParameters
@@ -163,7 +170,8 @@ function build-pc-uwp {
         [string]$Layout,
         [string]$AngleDir,
         [string]$Obb,
-        [string]$StartupCdnArchive
+        [string]$StartupCdnArchive,
+        [switch]$PackageOnly
     )
 
     Build-DevUwp @PSBoundParameters -PcUwp
@@ -178,11 +186,27 @@ function Build-DevUwp {
         [string]$AngleDir = (Join-Path $pvz2Dev.Root 'out\uwp-angle\angle\out\uwp-x64'),
         [string]$Obb,
         [string]$StartupCdnArchive,
-        [switch]$PcUwp
+        [switch]$PcUwp,
+        [switch]$PackageOnly
     )
 
     $ErrorActionPreference = 'Stop'
     $scripts = Join-Path $pvz2Dev.Root 'scripts'
+    $setupArgs = @{ Mode = 'Full'; WorkRoot = $pvz2Dev.WorkRoot; Msys2Root = $pvz2Dev.Msys2Root }
+    if ($Obb) { $setupArgs.Obb = $Obb }
+    if ($StartupCdnArchive) { $setupArgs.StartupCdnArchive = $StartupCdnArchive }
+    # Fresh checkouts reconstruct missing inputs; existing machines use saved paths.
+    $savedPath = Join-Path $pvz2Dev.Root 'out\build-config.json'
+    $saved = if (Test-Path -LiteralPath $savedPath) { Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json }
+    if (-not $saved -or -not (Test-Path -LiteralPath (Join-Path $pvz2Dev.WorkRoot 'prefix')) -or
+        -not (Test-Path -LiteralPath $Layout) -or -not (Test-Path -LiteralPath (Join-Path $AngleDir 'libGLESv2.dll'))) {
+        & (Join-Path $scripts 'bootstrap-build.ps1') @setupArgs
+        $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
+    }
+    if ($saved -and $saved.WorkRoot -eq $pvz2Dev.WorkRoot) {
+        if (-not $Obb) { $Obb = $saved.Obb }
+        if (-not $StartupCdnArchive) { $StartupCdnArchive = $saved.StartupCdnArchive }
+    }
     $outDir = if ($PcUwp) { $pvz2Dev.PcUwpOut } else { $pvz2Dev.XboxOut }
     $zlib = Join-Path $pvz2Dev.WorkRoot 'zdeps\zlib-1.3.1'
     $hooks = Join-Path $pvz2Dev.Root 'deps\reflourished-darwin\data\hooks-1.5.0.json'
@@ -231,14 +255,14 @@ function Build-DevUwp {
             }
         }
         Build-DevUwpPackage -Scripts $scripts -OutDir $outDir -ConsoleIp $ConsoleIp -Version $Version `
-            -Layout $Layout -Hooks $hooks -Zlib $zlib -Obb $Obb -StartupCdnArchive $StartupCdnArchive -AngleDir $AngleDir -PcUwp:$PcUwp
+            -Layout $Layout -Hooks $hooks -Zlib $zlib -Obb $Obb -StartupCdnArchive $StartupCdnArchive -AngleDir $AngleDir -PcUwp:$PcUwp -PackageOnly:$PackageOnly
     } finally {
         $outputLock.Dispose()
     }
 }
 
 function Build-DevUwpPackage {
-    param($Scripts, $OutDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir, [switch]$PcUwp)
+    param($Scripts, $OutDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir, [switch]$PcUwp, [switch]$PackageOnly)
 
     $pendingDir = Join-Path $outDir 'pending'
     $tools = @{ Msys2Root = $pvz2Dev.Msys2Root; WorkRoot = $pvz2Dev.WorkRoot }
@@ -259,7 +283,9 @@ function Build-DevUwpPackage {
     }
 
     if (-not $Version) {
-        $versions = @([version]'0.16.0.0')
+        $versions = @([version](Get-BuildLock).minimumPackageVersion)
+        $versions += Get-AppxPackage -Name 'PvZ2Reflourished.DevPC' | ForEach-Object { [version]$_.Version }
+        $versions += $(Get-DevXboxPackages $pvz2Dev.XboxOut; Get-DevXboxPackages (Join-Path $pvz2Dev.XboxOut 'pending')) | ForEach-Object { [version]($_.Name -split '_')[1] }
         if ($PcUwp) {
             $versions += Get-AppxPackage -Name 'PvZ2Reflourished.DevPC' | ForEach-Object { [version]$_.Version }
         } else {
@@ -312,6 +338,10 @@ function Build-DevUwpPackage {
             }
         }
     }
+    if ($PackageOnly) {
+        Write-Host "Built package $Version (installation skipped): $package"
+        return
+    }
     if ($PcUwp) {
         Write-Host "PC UWP package: $package"
         try {
@@ -327,6 +357,10 @@ function Build-DevUwpPackage {
                 throw 'Windows registered an unexpected PC UWP display name.'
             }
             Write-Host "Installed PC UWP version $Version"
+            [ordered]@{ Version = [string]$Version; Family = $installed.PackageFamilyName;
+                Package = (Split-Path -Leaf $package); Sha256 = (Get-FileHash -LiteralPath $package).Hash;
+                VerifiedUtc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json |
+                Set-Content -LiteralPath (Join-Path $outDir 'deployment.json') -Encoding UTF8
         } catch {
             throw "PC UWP install failed. Package available at $package. $_"
         }

@@ -46,6 +46,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'build-environment.ps1')
+$buildLock = Get-BuildLock
 $repo = Split-Path -Parent $PSScriptRoot
 $darwin = Join-Path $repo 'deps\reflourished-darwin'
 
@@ -54,8 +56,8 @@ function Step($msg) { Write-Host "[translator] == $msg ==" -ForegroundColor Gree
 
 # The MSYS2 base archive. Any recent one works: the pinned package list is installed on top
 # of it, and `pacman -U` installs exact versions whatever the base had.
-$msysBaseVersion = '20261120'
-$msysBaseUrl = "https://repo.msys2.org/distrib/x86_64/msys2-base-x86_64-$msysBaseVersion.sfx.exe"
+$msysBaseVersion = $buildLock.msys2.version
+$msysBaseUrl = $buildLock.msys2.url
 
 function Invoke-Msys([string]$script, [switch]$ClangOnPath) {
     $prefix = if ($ClangOnPath) { 'export PATH=/clang64/bin:$PATH; ' } else { '' }
@@ -92,19 +94,34 @@ if ($ToolOnly) {
 Step 'MSYS2'
 $bashExe = Join-Path $Msys2Root 'usr\bin\bash.exe'
 if ($Force -or -not (Test-Path $bashExe)) {
-    $sfx = Join-Path $env:TEMP "msys2-base-$msysBaseVersion.sfx.exe"
-    if (-not (Test-Path $sfx)) {
-        Say "downloading $msysBaseUrl"
-        $ProgressPreference = 'SilentlyContinue'
-        Invoke-WebRequest -Uri $msysBaseUrl -OutFile $sfx -UseBasicParsing
+    if (Test-Path -LiteralPath $Msys2Root) { throw "Refusing to replace existing MSYS2 at $Msys2Root. Choose an empty path for a fresh install." }
+    $downloadDir = Join-Path $repo 'out\bootstrap\downloads'
+    $sfx = Join-Path $downloadDir "msys2-base-$msysBaseVersion.sfx.exe"
+    Get-CheckedDownload $msysBaseUrl $sfx $buildLock.msys2.sha256
+    $scratch = Join-Path $repo ('out\bootstrap\msys-extract-' + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+    try {
+        Say "extracting to $Msys2Root"
+        $process = Start-Process -FilePath $sfx -ArgumentList @('-y', ('-o"{0}"' -f $scratch)) -Wait -WindowStyle Hidden -PassThru
+        if ($process.ExitCode -ne 0) { throw "MSYS2 extraction failed: $($process.ExitCode)" }
+        $extracted = Join-Path $scratch 'msys64'
+        if (-not (Test-Path -LiteralPath (Join-Path $extracted 'usr\bin\bash.exe'))) { throw 'MSYS2 archive has no bash.exe' }
+        New-Item -ItemType Directory -Path (Split-Path -Parent $Msys2Root) -Force | Out-Null
+        Move-Item -LiteralPath $extracted -Destination $Msys2Root
+    } finally {
+        $resolvedScratch = [IO.Path]::GetFullPath($scratch)
+        $expectedParent = [IO.Path]::GetFullPath((Join-Path $repo 'out\bootstrap'))
+        if ([IO.Path]::GetDirectoryName($resolvedScratch) -ne $expectedParent) { throw 'Unexpected MSYS2 scratch path' }
+        Remove-Item -LiteralPath $resolvedScratch -Recurse -Force
     }
-    $parent = Split-Path -Parent $Msys2Root
-    Say "extracting to $Msys2Root"
-    Start-Process -FilePath $sfx -ArgumentList '-y', "-o$parent\" -Wait -NoNewWindow | Out-Null
     if (-not (Test-Path $bashExe)) { throw "extraction did not produce $bashExe" }
 }
 Say "MSYS2 at $Msys2Root"
-Invoke-Msys 'pacman -Syu --noconfirm > /dev/null 2>&1; true'
+if (-not $SkipPackages) {
+    # A second shell completes upgrades that replace the MSYS2 runtime itself.
+    Invoke-Msys 'pacman -Syu --noconfirm'
+    Invoke-Msys 'pacman -Syu --noconfirm'
+}
 
 # The pinned list and the two scripts come from the Darwin submodule. They are copied to an
 # ASCII path inside MSYS2 and their CRLF stripped: a carriage return in the package list
@@ -129,12 +146,17 @@ if (-not $SkipPackages) {
     Invoke-Msys "bash $(ConvertTo-MsysPath (Join-Path $stage 'setup-msys2.sh'))"
 }
 # git is not in the MSYS2 base archive any more, and the ScarletNX fetch needs it.
-Invoke-Msys 'pacman -S --noconfirm --needed git > /dev/null 2>&1; true'
+Invoke-Msys 'pacman -S --noconfirm --needed git'
 
 # ---------------------------------------------------------------- ScarletNX
 
 Step 'ScarletNX recompiler'
 New-Item -ItemType Directory -Path $WorkRoot -Force | Out-Null
+# The upstream helper replaces a wrong checkout; preserve it and report instead.
+if (Test-Path -LiteralPath (Join-Path $scarlet '.git')) {
+    $head = & git -C $scarlet rev-parse HEAD
+    if ($LASTEXITCODE -ne 0 -or $head -ne $buildLock.scarletNxCommit) { throw "ScarletNX at $scarlet is not pinned to $($buildLock.scarletNxCommit). Choose a new WorkRoot." }
+}
 Invoke-Msys "bash $(ConvertTo-MsysPath (Join-Path $stage 'build-scarletnx.sh')) $(ConvertTo-MsysPath $scarlet)" -ClangOnPath
 
 Step 'install prefix'

@@ -39,6 +39,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'build-environment.ps1')
+$buildLock = Get-BuildLock
 . (Join-Path $PSScriptRoot 'xbox-package-identity.ps1')
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $app = Join-Path $root "xbox\host"
@@ -64,7 +66,7 @@ if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat missing under $vs" }
 
 $sdkBin = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin") -Directory |
     Where-Object { $_.Name -match '^10\.0\.\d+\.0$' } |
-    Sort-Object { [version]($_.Name -replace '^10\.0\.', '') } -Descending |
+    Where-Object Name -eq $buildLock.windowsSdk |
     Where-Object { Test-Path (Join-Path $_.FullName "x64\makeappx.exe") } |
     Select-Object -First 1
 if (-not $sdkBin) { throw "No Windows 10 SDK with makeappx.exe." }
@@ -363,23 +365,22 @@ if (-not $NoSign) {
         Where-Object { $_.Subject -eq $Publisher -and $_.NotAfter -gt (Get-Date).AddDays(30) -and $_.HasPrivateKey } |
         Select-Object -First 1
     if (-not $cert) {
-        Write-Host "   creating a self-signed dev certificate for $Publisher"
-        $cert = New-SelfSignedCertificate -Type Custom -Subject $Publisher -KeyUsage DigitalSignature `
-            -FriendlyName "PvZ2 Reflourished (dev)" -CertStoreLocation "Cert:\CurrentUser\My" `
-            -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+        throw "No signing certificate with a private key for $Publisher. Import the existing trusted PFX, or run scripts\setup-signing.ps1 -CreateNew on a new environment. See docs/building.md."
     }
     $cer = Join-Path $OutDir "PvZ2Reflourished.Phase0.cer"
-    $pfx = Join-Path $OutDir "PvZ2Reflourished.Phase0.pfx"
-    $pfxPassword = "phase0"
     Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null
-    Export-PfxCertificate -Cert $cert -FilePath $pfx `
-        -Password (ConvertTo-SecureString -String $pfxPassword -Force -AsPlainText) -Force | Out-Null
-
-    $signArgs = @("sign", "/fd", "SHA256", "/f", $pfx, "/p", $pfxPassword)
+    # Use the certificate store directly; never export a private key with a fixed password.
+    $signArgs = @("sign", "/fd", "SHA256", "/sha1", $cert.Thumbprint, "/s", "My")
     if ($Timestamp) { $signArgs += @("/tr", "http://timestamp.digicert.com", "/td", "SHA256") }
     $signArgs += $msix
     & $signtool @signArgs | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "signtool failed" }
+    & $signtool verify /pa /v $msix | Out-Host
+    # Self-signed development certificates may be untrusted on this build PC.
+    # Verify the embedded signature and signer independently of local root trust.
+    $signature = Get-AuthenticodeSignature -LiteralPath $msix
+    if (-not $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $cert.Thumbprint -or
+        $signature.Status -notin @('Valid', 'NotTrusted')) { throw "APPX signature verification failed: $($signature.Status)" }
     Write-Host "   certificate for the console: $cer"
 }
 
