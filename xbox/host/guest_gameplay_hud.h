@@ -11,6 +11,7 @@ enum {
     GAME_HUD_FOOD_TYPE = 0x24c21b0, GAME_HUD_FOOD_BUY_ENABLED = 0x1a5,
     GAME_HUD_FOOD_OFFER_OPEN = 0x1b1, GAME_HUD_FOOD_OFFER_IMAGE = 0x2590ee0,
     GAME_HUD_FOOD_BUY_BOUNDS = 0x1311ba4, GAME_HUD_FOOD_HIT_TEST = 0x13126ec,
+    GAME_HUD_FOOD_BUY = 0x13123cc,
     GAME_HUD_ATLAS_IMAGE = 0x5d7904, GAME_HUD_IMAGE_WIDTH = 0x48, GAME_HUD_IMAGE_HEIGHT = 0x4c,
     GAME_HUD_POWER_TYPE = 0x249dfa0, GAME_HUD_POWER_DISABLED = 0x1c8,
     GAME_HUD_BOARD_POWER_MODULE = 0xaa1348, GAME_HUD_ACTIVE_POWER = 0x28,
@@ -68,26 +69,28 @@ static void gameplay_capture_food(void *cpu, game_menu_view *view, const int32_t
 
     game_menu_rect leaf = whole;
     leaf.w = (std::min)(leaf.w, leaf.h);
-    if (gameplay_hud_hit(cpu, food, leaf))
-        menu_register_control(view, gameplay_hud_target(food, GAME_MENU_Y, menu_surface_bounds(leaf, source, dest)),
-                              view->surface);
+    if (gameplay_hud_hit(cpu, food, leaf)) {
+        auto target = gameplay_hud_target(food, GAME_MENU_Y, menu_surface_bounds(leaf, source, dest));
+        target.anchor = GAME_MENU_SHOVEL_PROMPT;
+        menu_register_control(view, target, view->surface);
+    }
 
     game_menu_rect buy;
     if (!menu_flag(cpu, food, GAME_HUD_FOOD_BUY_ENABLED) ||
         !gameplay_hud_visible(cpu, food) ||
         !gameplay_hud_bounds(cpu, food, GAME_HUD_FOOD_BUY_BOUNDS, &buy)) return;
-    if (menu_flag(cpu, food, GAME_HUD_FOOD_OFFER_OPEN)) {
-        // The native price control opens directly above the plus.
-        const unsigned long long args[] = {kGuestModules[2].base + GAME_HUD_FOOD_OFFER_IMAGE};
-        const uint64_t offer = menu_query(cpu, GAME_HUD_ATLAS_IMAGE, args, 1);
-        const int width = offer ? menu_read_int(cpu, offer + GAME_HUD_IMAGE_WIDTH) : 0;
-        const int height = offer ? menu_read_int(cpu, offer + GAME_HUD_IMAGE_HEIGHT) : 0;
-        if (width > 0 && height > 0)
-            buy = {buy.x + (int(buy.w) - width) / 2, buy.y - height, (float)width, (float)height};
-    }
     if (!gameplay_hud_hit(cpu, food, buy, GAME_HUD_FOOD_HIT_TEST)) return;
-    menu_register_control(view, gameplay_hud_target(food, GAME_MENU_LS, menu_surface_bounds(buy, source, dest)),
-                          view->surface);
+    view->gameplay.food_widget = food;
+    view->gameplay.food_buy = menu_surface_bounds(buy, source, dest);
+}
+
+static void gameplay_food_offer(void *cpu, uint64_t widget, bool open)
+{
+    // Own only the native offer's visibility, never stock, price or purchase eligibility.
+    // Re-resolve the HUD before touching a widget saved across a screen transition.
+    if (widget && map_hud_widget(cpu, "UIPlantfood") == widget &&
+        menu_has_type(cpu, widget, GAME_HUD_FOOD_TYPE))
+        *(uint8_t *)startup_host_ptr(cpu, widget + GAME_HUD_FOOD_OFFER_OPEN) = open ? 1 : 0;
 }
 
 static void gameplay_capture_powers(void *cpu, game_menu_view *view, const int32_t *source,
@@ -145,6 +148,8 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
             (!menu_has_type(cpu, widget, GAME_HUD_TURBO_TYPE) || !gameplay_hud_visible(cpu, widget))) continue;
         auto target = gameplay_hud_target(widget, control.button, menu_surface_bounds(bounds, source, dest));
         if (control.button == GAME_MENU_B) target.anchor = GAME_MENU_SHOVEL_PROMPT;
+        if (control.button == GAME_MENU_VIEW || control.button == GAME_MENU_MENU)
+            target.anchor = GAME_MENU_TOP_CENTER;
         menu_register_control(view, target, view->surface);
         if (control.button == GAME_MENU_B) view->gameplay.shovel_enabled = target.enabled;
     }

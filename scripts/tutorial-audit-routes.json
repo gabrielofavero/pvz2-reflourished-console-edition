@@ -38,15 +38,15 @@
     "id": "plant-food",
     "profile": "egypt2",
     "screen": "Egypt 2 • First Plant Food",
-    "controller": "Advance Dave, test Y on an empty tile, find the plant and spend the leaf.",
-    "steps": "title:a:narration/egypt2,narration/egypt2:advance:gameplay/egypt2?food=1&plant=0&column=0&row=0,gameplay/egypt2?food=1&plant=0&column=0&row=0:ignore=y:gameplay/egypt2?food=1&plant=0&column=0&row=0,gameplay/egypt2?food=1&plant=0&column=0&row=0:wait:gameplay/egypt2?food=1,gameplay/egypt2?food=1:seek-plant:gameplay/egypt2?food=1&plant=1,gameplay/egypt2?food=1&plant=1:y:gameplay/egypt2?food=0"
+    "controller": "Advance Dave, test Y on an empty tile, find the plant and feed it to continue the lesson.",
+    "steps": "title:a:narration/egypt2,narration/egypt2:advance:gameplay/egypt2?plant=0&column=0&row=0,gameplay/egypt2?plant=0&column=0&row=0:y:gameplay/egypt2?plant=0&spent-food=0,gameplay/egypt2?plant=0&spent-food=0:seek-plant:gameplay/egypt2?plant=1,gameplay/egypt2?plant=1:y:narration/egypt2"
   },
   {
     "id": "plant-food-glyph",
     "profile": "egypt2",
     "screen": "Egypt 2 • Controller and pointer advice",
-    "controller": "Verify the inline Y fits the surface, disable the pad, then verify the controller replacement disappears while the native key persists.",
-    "steps": "title:a:narration/egypt2,narration/egypt2:advance:gameplay/egypt2?message=PLANT_FOOD_TUTORIAL_1&inline-y=1,gameplay/egypt2?message=PLANT_FOOD_TUTORIAL_1&inline-y=1:disable-pad:gameplay/egypt2?message=PLANT_FOOD_TUTORIAL_1&advice=0&inline-y=0"
+    "controller": "Verify the inline Y and the meter's rim prompt, disable the pad, then verify the controller replacement disappears while the native advice persists.",
+    "steps": "title:a:narration/egypt2,narration/egypt2:advance:gameplay/egypt2?message=PLANT_FOOD_TUTORIAL_1&inline-y=1&prompt-y=1,gameplay/egypt2?message=PLANT_FOOD_TUTORIAL_1&inline-y=1&prompt-y=1:disable-pad:gameplay/egypt2?message=PLANT_FOOD_TUTORIAL_1&advice=0&inline-y=0"
   },
   {
     "id": "empty-meter",
@@ -66,8 +66,8 @@
     "id": "plant-food-offer",
     "profile": "egypt3",
     "screen": "Egypt 3 • Plant Food offer",
-    "controller": "Click the left stick to open the price, then tap away on the empty tile with the right stick.",
-    "steps": "title:a:narration/egypt3,narration/egypt3:advance:gameplay/egypt3?buy=1&offer=0&plant=0,gameplay/egypt3?buy=1&offer=0&plant=0:ls:gameplay/egypt3?offer=1,gameplay/egypt3?offer=1:rs:gameplay/egypt3?offer=0"
+    "controller": "LS has no action. Release an unfinished Y hold to cancel; complete a Y hold to buy once, then plant and tap Y to spend the Plant Food in normal gameplay.",
+    "steps": "title:a:level-select,level-select:a:narration/egypt3,narration/egypt3:advance:gameplay/egypt3?buy=1&offer=0&prompt-ls=0,gameplay/egypt3?buy=1&offer=0&prompt-ls=0:ignore=ls:gameplay/egypt3?buy=1&offer=0&prompt-ls=0,gameplay/egypt3?buy=1&offer=0&prompt-ls=0:hold=y*20:gameplay/egypt3?offer=0&food-wheel=0&spent-food=0,gameplay/egypt3?offer=0&food-wheel=0&spent-food=0:hold=y*90:gameplay/egypt3?offer=0&food-wheel=0&spent-food=-1,gameplay/egypt3?offer=0&food-wheel=0&spent-food=-1:wait:gameplay/egypt3?phase=5&ready=1&plant=0,gameplay/egypt3?phase=5&ready=1&plant=0:seek-tile:gameplay/egypt3?preview=1&plant=0,gameplay/egypt3?preview=1&plant=0:a:gameplay/egypt3?plant=1,gameplay/egypt3?plant=1:y:gameplay/egypt3?spent-food=1"
   },
   {
     "id": "purchases-disabled",

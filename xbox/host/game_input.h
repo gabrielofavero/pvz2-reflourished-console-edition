@@ -9,7 +9,7 @@
 
 enum {
     GAME_INPUT_TOUCH = 0, GAME_INPUT_KEY = 1, GAME_INPUT_TEXT = 6,
-    GAME_INPUT_MOUSE_WHEEL = 7, /* Host-only event expanded into a guest touch gesture. */
+    GAME_INPUT_MOUSE_WHEEL = 7, /* Host-only event handled by the menu scroll control. */
     GAME_TOUCH_DOWN = 0, GAME_TOUCH_MOVE = 1, GAME_TOUCH_UP = 3, GAME_TOUCH_CANCEL = 4,
     GAME_TEXT_COMMIT = 0, GAME_TEXT_DELETE = 3,
     GAME_KEY_BACK = 4, GAME_KEY_ENTER = 66, GAME_KEY_BACKSPACE = 67,
@@ -36,7 +36,7 @@ typedef struct {
 typedef struct {
     game_input_event events[32];
     unsigned count, delivered;
-    int menu_wheel_allowed;
+    struct { int x, y; bool active; } menu_mouse;
     game_edit_field edit_field;
     game_menu_pad menu_pad;
 } game_input_queue;
@@ -88,32 +88,18 @@ static inline unsigned game_input_drain(game_input_queue *queue, void *destinati
             continue;
         }
         if (event->type == GAME_INPUT_MOUSE_WHEEL) {
-            /* Recheck the modal after any preceding input has had a chance to run. */
-            if (records) break;
-            if (!queue->menu_wheel_allowed) {
-                ++sent;
-                continue;
-            }
+            /* Process against live menu geometry after preceding guest input runs. */
+            break;
         }
         const size_t length = event->type == GAME_INPUT_TEXT ? strlen(event->text) : 0;
         const size_t bytes = event->type == GAME_INPUT_TOUCH ? 48 :
                              event->type == GAME_INPUT_KEY ? 64 :
-                             event->type == GAME_INPUT_MOUSE_WHEEL ? 144 : 12 + ((length + 3) & ~(size_t)3);
+                             12 + ((length + 3) & ~(size_t)3);
         if (bytes > capacity - used) break;
         unsigned char *dest = buffer + used;
         if (event->type == GAME_INPUT_TOUCH) {
             game_input_write_touch(dest, event->action, event->x, event->y,
                                    event->previous_x, event->previous_y, event->time);
-        } else if (event->type == GAME_INPUT_MOUSE_WHEEL) {
-            /* Let Android hit-test from the hovered point. Cancel the gesture in place
-             * of sending a button release. */
-            game_input_write_touch(dest, GAME_TOUCH_DOWN, event->previous_x, event->previous_y,
-                                   event->previous_x, event->previous_y, event->time);
-            game_input_write_touch(dest + 48, GAME_TOUCH_MOVE, event->x, event->y,
-                                   event->previous_x, event->previous_y, event->time);
-            game_input_write_touch(dest + 96, GAME_TOUCH_CANCEL, event->x, event->y,
-                                   event->x, event->y, event->time);
-            records += 2;
         } else if (event->type == GAME_INPUT_KEY) {
             game_input_write_key(dest, event, 1);
             game_input_write_key(dest + 32, event, 0);
@@ -127,7 +113,6 @@ static inline unsigned game_input_drain(game_input_queue *queue, void *destinati
         used += bytes;
         ++sent;
         ++records;
-        if (event->type == GAME_INPUT_MOUSE_WHEEL) break;
     }
     memcpy(buffer, &records, sizeof records);
     queue->delivered += records;

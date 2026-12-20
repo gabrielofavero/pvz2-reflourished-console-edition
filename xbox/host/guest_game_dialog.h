@@ -92,6 +92,7 @@ static game_menu_rect menu_narration_bounds(void *cpu, uint64_t app, uint64_t np
 }
 
 static bool menu_inline_matches(void *cpu, unsigned kind, uint64_t widget);
+static void startup_capture_narration_inline_text(void *cpu, uint64_t actor);
 static bool menu_inline_font_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
                                   uint64_t style, game_menu_rect line, float baseline, const char32_t *text);
 
@@ -143,8 +144,11 @@ static const char32_t *menu_narration_template(void *cpu, uint64_t native_text, 
 static bool menu_draw_narration_inline(void *cpu, uint64_t return_pc)
 {
     const auto *x = cpu_x(cpu);
-    if (x[30] != return_pc ||
-        !menu_inline_matches(cpu, GAME_MENU_INLINE_NARRATION, x[20])) return false;
+    if (x[30] != return_pc) return false;
+    // Advancing can replace the actor inside Native_drawFrame, after the frame's
+    // menu snapshot. Bind the replacement to the actor actually drawing now.
+    startup_capture_narration_inline_text(cpu, x[20]);
+    if (!menu_inline_matches(cpu, GAME_MENU_INLINE_NARRATION, x[20])) return false;
 
     // The native draw supplies the currently positioned centered line and font.
     // Graphics already carries the bubble's translation and clip.
@@ -419,8 +423,6 @@ static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app
     view->screen = "narration";
     view->owner = view->input_owner = npc;
     view->modal = 1;
-    const unsigned long long args[] = {npc};
-    if (!(menu_query(cpu, DIALOG_NPC_CAN_ADVANCE, args, 1) & 1)) return true;
     game_menu_target advance = {};
     advance.widget = advance.listener = npc;
     advance.action_pc = map_call_entry(DIALOG_NPC_CLICK);
@@ -431,7 +433,12 @@ static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app
     if (instruction_actor && !advance.hide_prompt) {
         advance.inline_glyph = GAME_MENU_INLINE_NARRATION;
         advance.inline_widget = instruction_actor;
+        // The native instruction can still draw while advancing is disabled.
+        // Keep its presentation independent of whether A is actionable.
+        view->inline_notice = advance;
     }
+    const unsigned long long args[] = {npc};
+    if (!(menu_query(cpu, DIALOG_NPC_CAN_ADVANCE, args, 1) & 1)) return true;
     menu_register_control(view, advance, view->surface);
     return true;
 }

@@ -30,11 +30,12 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
     {U"[ADVICE_KEEP_DIGGING]", U"Move to each marked plant and hold {button}", GAME_MENU_B,
      U"Keep using the shovel to make room\r\nfor some Wall-nuts!"},
     {U"[ADVICE_KEEP_DIGGING_2]", U"Move to each marked plant and hold {button}", GAME_MENU_B},
-    {U"[PLANT_FOOD_TUTORIAL_1]", U"Move to the marked plant and press {button} to feed it", GAME_MENU_Y},
+    {U"[PLANT_FOOD_TUTORIAL_1]", U"Press {button} over the plant to use Plant Food", GAME_MENU_Y,
+     U"Drag the Plant Food onto the plant"},
     {U"[PLANT_FOOD_TUTORIAL_2]", U"Press {button} on a plant to take out those zombies", GAME_MENU_Y},
     {U"[CAULDRON_TUTORIAL_1]", U"Press {button} on the Cauldron to feed it Plant Food", GAME_MENU_Y},
     {U"[ADVICE_USE_MAGNIFYING_GRASS]", U"Press {button} on Magnifying Grass to spend sun and fire", GAME_MENU_RS},
-    {U"[ADVICE_BUY_PLANTFOOD]", U"Press {button} to open the Plant Food offer", GAME_MENU_LS},
+    {U"[ADVICE_BUY_PLANTFOOD]", U"Hold {button} to buy Plant Food", GAME_MENU_Y},
     {U"[CANNON_TUTORIAL_1]", U"Move to the cannon and press {button} to fire", GAME_MENU_RS},
     {U"[ADVICE_BANANA_TUTORIAL_SELECT]", U"Move to the launcher and press {button} to aim", GAME_MENU_RS},
     {U"[ADVICE_BANANA_TUTORIAL_SHOOT]", U"Move to the target and press {button} to fire", GAME_MENU_A},
@@ -160,7 +161,7 @@ static std::u32string controller_tutorial_plain_text(const gameplay_advice_instr
 static const gameplay_advice_instruction *controller_tutorial_advice(std::u32string_view text)
 {
     if (const auto *instruction = controller_tutorial_instruction(text)) return instruction;
-    // Shovel advice stores the resolved English catalog text instead of its resource key.
+    // Some lessons store the resolved English catalog text instead of its resource key.
     for (const auto &instruction : controller_tutorial_instructions)
         if (!instruction.native_text.empty() &&
             (instruction.native_text == text || controller_tutorial_plain_text(instruction) == text))

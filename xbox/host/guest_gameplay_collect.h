@@ -71,11 +71,12 @@ static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
     uint64_t hovered;
     if (!gameplay_find_pickup(cpu, [&](uint64_t object) {
             const bool can_assist = menu_has_type(cpu, object, GAME_COLLECT_SUN_TYPE) ||
-                                    menu_has_type(cpu, object, GAME_COLLECT_COIN_TYPE);
-            if (!can_assist && !menu_has_type(cpu, object, GAME_COLLECT_FOOD_TYPE)) return false;
+                                    menu_has_type(cpu, object, GAME_COLLECT_COIN_TYPE) ||
+                                    menu_has_type(cpu, object, GAME_COLLECT_FOOD_TYPE);
+            if (!can_assist) return false;
             const unsigned long long hit_args[] = {object, event};
             if (menu_query(cpu, GAME_COLLECT_HIT, hit_args, 2) & 1) return true;
-            if (!can_assist || (menu_read_int(cpu, object + GAME_COLLECT_FLAGS) & GAME_COLLECT_LEVEL_REWARD) ||
+            if ((menu_read_int(cpu, object + GAME_COLLECT_FLAGS) & GAME_COLLECT_LEVEL_REWARD) ||
                 !(menu_read_int(cpu, object + GAME_COLLECT_BOUNDS_FLAGS) & GAME_COLLECT_BOUNDS_VALID))
                 return false;
 

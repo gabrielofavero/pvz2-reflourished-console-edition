@@ -85,6 +85,27 @@ class JumpTableTests(unittest.TestCase):
                 image, _ = self.relative_word_image_with_immediate(instruction)
                 self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
 
+    def award_switch_image(self, arithmetic=0xD1072138):
+        # libPVZ2.so+0x13ead94 schedules SUB x24, x9, #0x1c8 after CMP.
+        image = bytearray(0x1000)
+        struct.pack_into("<8I", image, 0x40,
+                         0x71002D1F, arithmetic, 0x54000808,
+                         0x90000009, 0x91280129, 0xB8A87928,
+                         0x8B090108, 0xD61F0100)
+        targets = list(range(0x80, 0xB0, 4))
+        struct.pack_into("<12i", image, 0xA00, *(target - 0xA00 for target in targets))
+        return image, targets
+
+    def test_award_table_with_scheduled_subtraction(self):
+        image, targets = self.award_switch_image()
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {0x5C: targets})
+
+    def test_scheduled_subtraction_preserves_selector_and_flags(self):
+        for instruction in (0xD1072128, 0xF1072138):  # SUB x8 / SUBS x24
+            with self.subTest(instruction=hex(instruction)):
+                image, _ = self.award_switch_image(instruction)
+                self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
+
 
 if __name__ == "__main__":
     unittest.main()

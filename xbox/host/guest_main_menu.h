@@ -315,6 +315,18 @@ static void menu_capture_focus(game_menu_view *view, game_menu_rect clip)
             break;
         }
     }
+    const auto &mouse = startup.input.menu_mouse;
+    if (mouse.active) {
+        focus.selected = 0;
+        for (unsigned slot = 1; slot < GAME_MENU_FOCUS_SLOTS; ++slot) {
+            const auto &target = focus.nodes[slot].target;
+            if (target.enabled && game_menu_hit(target.hit_bounds, mouse.x, mouse.y)) {
+                focus.selected = slot;
+                startup.menu_focus[focus.group] = {view->input_owner, slot};
+                break;
+            }
+        }
+    }
     const auto &node = focus.nodes[focus.selected];
     if (node.corners) {
         const auto &anchor = node.target.anchor_bounds;
@@ -520,6 +532,7 @@ static void menu_capture_title(void *cpu, game_menu_view *view, const int32_t *s
         } else if (menu_has_type(cpu, widget, MENU_BUTTON_TYPE) || menu_has_type(cpu, widget, MENU_HOT_BUTTON_TYPE)) {
             target = menu_control(cpu, view, widget, GAME_MENU_X, source, dest);
         }
+        target.anchor = GAME_MENU_HEADER;
         menu_register_control(view, target, view->surface);
     }
 }
@@ -688,6 +701,7 @@ static void menu_capture_profiles(void *cpu, game_menu_view *view, uint64_t prof
         item->action = menu_native_button(cpu, view, pencil, GAME_MENU_A, row + 0x2c8,
                                           MENU_PROFILE_PENCIL_RELEASE, source, dest);
         item->action.hide_prompt = 1;
+        item->action.selected_face = 1;
     }
 }
 
@@ -1066,6 +1080,23 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, bool coll
     }
 }
 
+static bool startup_drain_mouse_wheel(void *cpu)
+{
+    auto &queue = startup.input;
+    if (!queue.count || queue.events[0].type != GAME_INPUT_MOUSE_WHEEL) return true;
+    const auto event = queue.events[0];
+    --queue.count;
+    memmove(queue.events, queue.events + 1, queue.count * sizeof *queue.events);
+    game_menu_view view;
+    startup_capture_main_menu(cpu, &view);
+    if (startup.keyboard || !view.scroll_widget || view.scale <= 0 ||
+        !game_menu_hit(view.viewport, event.previous_x, event.previous_y)) return true;
+    // Use the same native offset setter as controller scrolling. Prefer the vertical axis.
+    const unsigned axes = menu_read_int(cpu, view.scroll_widget + MENU_SCROLL_AXES);
+    const unsigned axis = axes & 2 ? 1 : 0;
+    return menu_scroll_by(cpu, view.scroll_widget, axis, (event.previous_y - event.y) / view.scale);
+}
+
 static const game_menu_target *menu_target(const game_menu_view *view, uint64_t selected, unsigned mask)
 {
     for (unsigned i = 0; i < view->target_count; ++i) {
@@ -1166,9 +1197,8 @@ static void menu_draw_profile_border(void *cpu, unsigned long long pc)
 {
     unsigned long long *x = cpu_x(cpu);
     /* The profile list draws the current profile's cyan border after the rows.
-     * Suppress that one draw check while the controller selection is visible. */
+     * Suppress that draw check for both pointer and controller navigation. */
     if (startup_current_thread(cpu) == &startup.main_thread &&
-        startup.menu_selection_group == GAME_MENU_LIST_PROFILES && startup.menu_highlight_widget &&
         x[30] == kGuestModules[2].base + MENU_PROFILE_BORDER_RETURN) {
         x[0] = 0;
         cpu_u64(cpu, SNX_CPU_PC, x[30]);
@@ -1342,12 +1372,18 @@ static void startup_capture_menu_highlight(void *cpu, const game_menu_view &view
 {
     startup.menu_highlight_widget = 0;
     startup.arcade_focus_owner = 0;
-    if (!startup.input.menu_pad.device ||
+    if ((!startup.input.menu_pad.device && !startup.input.menu_mouse.active) ||
         (startup.menu_selection_group != GAME_MENU_LIST_SETTINGS &&
          startup.menu_selection_group != GAME_MENU_LIST_PROFILES &&
          startup.menu_selection_group != GAME_MENU_LIST_ARCADE_HUB)) return;
     if (view.selection_group != startup.menu_selection_group) return;
-    const unsigned row = game_menu_row_index(&view, startup.menu_selections[view.selection_group].selected);
+    const auto &mouse = startup.input.menu_mouse;
+    const unsigned row = mouse.active ? game_menu_hover_row(view, mouse.x, mouse.y) :
+        game_menu_row_index(&view, startup.menu_selections[view.selection_group].selected);
+    if (view.selection_group == GAME_MENU_LIST_ARCADE_HUB && mouse.active) {
+        arcade_show_focus(cpu, view, row);
+        return;
+    }
     if (row == view.row_count) return;
     const game_menu_row *item = &view.rows[row];
     if (view.selection_group == GAME_MENU_LIST_ARCADE_HUB) {
@@ -1384,7 +1420,7 @@ static int startup_update_main_menu(void *cpu)
     startup.menu_activity = 0;
     startup.menu_announcement_step = startup.menu_announcement_select = 0;
     const game_menu_pad *pad = &startup.input.menu_pad;
-    if (!pad->device && !startup.menu_touch.widget && !startup.menu_announcements && !startup.map_events_owner &&
+    if (!pad->device && !startup.input.menu_mouse.active && !startup.menu_touch.widget && !startup.menu_announcements && !startup.map_events_owner &&
         !startup.gameplay_controller.input_active &&
         !startup.gameplay_controller.preview_seed && !startup.gameplay_power_touch) {
         startup.menu_edges.device = 0;
@@ -1396,6 +1432,13 @@ static int startup_update_main_menu(void *cpu)
     }
     game_menu_view view;
     startup_capture_main_menu(cpu, &view);
+    const auto &mouse = startup.input.menu_mouse;
+    if (mouse.active) {
+        const unsigned row = game_menu_hover_row(view, mouse.x, mouse.y);
+        startup.menu_selection_group = view.selection_group;
+        if (row < view.row_count)
+            startup.menu_selections[view.selection_group] = {view.scroll_widget, view.rows[row].id, view.scroll};
+    }
     const game_menu_intent intent = game_menu_read_pad(&startup.menu_edges, pad, view.input_owner);
     auto &touch = startup.menu_touch;
     if (touch.widget) {
@@ -1421,7 +1464,7 @@ static int startup_update_main_menu(void *cpu)
             return 1;
         }
     }
-    if (!startup.input.count && view.map_events.count && intent.stick_down_pressed) {
+    if (!startup.input.count && view.map_events.count && (intent.pressed & (1u << GAME_MENU_LS))) {
         startup.map_events_owner = view.owner;
         startup.map_event_selected = view.map_events.entries[0].widget;
         startup.map_events_down = false;
@@ -1439,6 +1482,7 @@ static int startup_update_main_menu(void *cpu)
         startup.almanac_power_page = startup.almanac_power_card = 0;
     if (view.gameplay.board) return menu_update_gameplay(cpu, view, *pad, intent);
     gameplay_cancel_touch(pad->time);
+    gameplay_food_offer(cpu, startup.gameplay_controller.food_widget, false);
     gameplay_suspend(startup.gameplay_controller);
     if (!gameplay_cancel_preview(cpu, startup.gameplay_controller)) return 0;
     if (!view.modal || view.selection_group == GAME_MENU_LIST_CHOOSER) startup.gameplay_controller = {};
@@ -1449,7 +1493,7 @@ static int startup_update_main_menu(void *cpu)
         startup.zen_cursor.input_active = startup.zen_shop_cursor.input_active = false;
         if (!view.zen.scene && !view.modal) startup.zen_scene = startup.zen_shop = 0;
     }
-    if (startup.input.count || !view.owner || !pad->enabled) return 1;
+    if (mouse.active || startup.input.count || !view.owner || !pad->enabled) return 1;
     if (!view.modal) memset(startup.menu_selections, 0, sizeof startup.menu_selections);
     const unsigned previous_group = startup.menu_selection_group;
     startup.menu_selection_group = view.selection_group;

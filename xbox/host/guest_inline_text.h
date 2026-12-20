@@ -20,6 +20,11 @@ enum {
 
 static uint64_t startup_menu_frame_selection(const game_menu_view &view)
 {
+    const auto &mouse = startup.input.menu_mouse;
+    if (mouse.active) {
+        const unsigned row = game_menu_hover_row(view, mouse.x, mouse.y);
+        return row < view.row_count ? view.rows[row].id : 0;
+    }
     if (view.map == GAME_MENU_MAP_LEVELS)
         return view.owner == startup.level_map_owner ? startup.level_map_selected : 0;
     if (view.selection_group == GAME_MENU_LIST_CHOOSER || view.selection_group == GAME_MENU_LIST_STORE ||
@@ -83,6 +88,32 @@ static void startup_capture_inline_text(void *cpu, const game_menu_view &view, u
         if (!widget || menu_read_pointer(cpu, widget + MENU_WIDGET_PARENT) != target->widget) return;
     }
     if (menu_has_type(cpu, widget, MENU_BUTTON_TYPE)) startup.menu_inline_button = widget;
+}
+
+static void startup_capture_narration_inline_text(void *cpu, uint64_t actor)
+{
+    if (!actor || startup.menu_inline_drawn.kind ||
+        startup_current_thread(cpu) != &startup.main_thread) return;
+    const uint64_t app = menu_read_pointer(cpu, menu_read_pointer(cpu, kGuestModules[2].base + MENU_APP_SLOT));
+    const uint64_t manager = app ? menu_read_pointer(cpu, app + MAP_APP_MANAGER) : 0;
+    if (!menu_has_type(cpu, manager, MENU_MANAGER_TYPE)) return;
+    const uint64_t npc = menu_find_child(cpu, manager, DIALOG_NPC_TYPE, -1);
+    if (!npc) return;
+    game_menu_view view = {};
+    view.manager = manager;
+    int32_t dest[4];
+    memcpy(dest, startup_host_ptr(cpu, manager + MENU_MANAGER_SURFACE_RECT), sizeof dest);
+    view.surface = game_menu_clip({(float)dest[0], (float)dest[1], (float)dest[2], (float)dest[3]},
+                                  {0, 0, (float)startup.width, (float)startup.height});
+    view.inline_notice.widget = npc;
+    view.inline_notice.button = GAME_MENU_A;
+    view.inline_notice.enabled = 1;
+    view.inline_notice.inline_glyph = GAME_MENU_INLINE_NARRATION;
+    view.inline_notice.inline_widget = actor;
+    // The instruction's graphics supplies its current translation and clip;
+    // an outgoing bubble may have moved since the menu was captured.
+    view.inline_notice.bounds = view.surface;
+    startup_capture_inline_text(cpu, view, 0);
 }
 
 static void startup_present_inline_text(game_menu_view &view, uint64_t selected)

@@ -526,12 +526,13 @@ def relative_jump_tables(image, image_base, code_ranges):
                     changes_selector = writes_back and (word >> 5) & 31 == source_register
                     unrelated_eor = word & 0x7f800000 == 0x52000000 and word & 31 != source_register
                     unrelated_move = (word & 0x7fe0ffe0) == 0x2a0003e0 and word & 31 != source_register
-                    unrelated_add = word & 0xffc00000 == 0x91000000 and word & 31 != source_register
+                    # ADD/SUB immediate without flag updates preserves the guard's NZCV.
+                    unrelated_arithmetic = word & 0xbfc00000 == 0x91000000 and word & 31 != source_register
                     clears_float = word & 0xffffffe0 == 0x1e2703e0  # fmov Sd, wzr
                     if not ((single_store and not changes_selector) or
                             word & 0x3fc00000 == 0x39000000 or
                             word & 0xffc00000 == 0xa9000000 or unrelated_eor or unrelated_move or
-                            unrelated_add or clears_float):
+                            unrelated_arithmetic or clears_float):
                         break
                     bound_index -= 1
                 if bound_index < 0:

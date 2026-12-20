@@ -18,7 +18,8 @@ static void startup_capture_button_focus(void *cpu, const game_menu_view &view, 
     startup.menu_face_widget = 0;
     startup.menu_empty_heart_widget = 0;
     startup.menu_pause_volume_label = 0;
-    if (!startup.menu_native_button_draw || !startup.input.menu_pad.enabled || startup.keyboard) return;
+    const auto &mouse = startup.input.menu_mouse;
+    if (!startup.menu_native_button_draw || (!startup.input.menu_pad.enabled && !mouse.active) || startup.keyboard) return;
 
     const auto &focus = view.focus;
     if (focus.group == GAME_MENU_FOCUS_PAUSE && focus.nodes[focus.selected].slider) {
@@ -44,13 +45,15 @@ static void startup_capture_button_focus(void *cpu, const game_menu_view &view, 
 
     const game_menu_target *target = nullptr;
     for (unsigned i = 0; i < view.target_count; ++i) {
-        if (view.targets[i].enabled && view.targets[i].selected_face) {
+        if (view.targets[i].enabled && (mouse.active ?
+            game_menu_hit(view.targets[i].hit_bounds, mouse.x, mouse.y) : view.targets[i].selected_face)) {
             target = &view.targets[i];
             break;
         }
     }
     if (!target) {
-        const unsigned row = game_menu_row_index(&view, selected);
+        const unsigned row = mouse.active && view.selection_group == GAME_MENU_LIST_PROFILES ?
+            game_menu_hover_row(view, mouse.x, mouse.y) : game_menu_row_index(&view, selected);
         if (row < view.row_count && view.rows[row].action.enabled && view.rows[row].action.selected_face)
             target = &view.rows[row].action;
     }
@@ -197,13 +200,21 @@ static void menu_draw_button_text(void *cpu, unsigned long long pc)
     const uint64_t label = x[0];
     const uint64_t caller = x[30] - kGuestModules[2].base;
     const bool main = startup_current_thread(cpu) == &startup.main_thread;
+    if (main && map_picker_countdown(cpu, label, x[1], caller)) {
+        cpu_u64(cpu, SNX_CPU_PC, x[30]);
+        return;
+    }
     const bool inline_label = main &&
         (caller == BUTTON_LABEL_RETURN || caller == BUTTON_PART_LABEL_RETURN);
     float shift = 0;
     const auto art = inline_label ? menu_inline_button_label(cpu, startup.menu_inline_button_drawing,
                                                              label, x[1], shift) : game_menu_inline_glyph{};
     const uint64_t graphics = x[1];
-    const bool selected = main && startup.menu_button_drawing &&
+    const uint64_t drawing = main ? startup.menu_button_drawing : 0;
+    const uint64_t parent = drawing ? menu_read_pointer(cpu, drawing + MENU_WIDGET_PARENT) : 0;
+    const bool profile = drawing && menu_has_type(cpu, parent, MENU_TITLE_TYPE) &&
+        menu_read_int(cpu, drawing + MENU_BUTTON_ID) == 5;
+    const bool selected = drawing && !profile &&
         (caller == BUTTON_LABEL_RETURN || caller == BUTTON_PART_LABEL_RETURN || caller == BUTTON_PRICE_LABEL_RETURN);
     const uint64_t boost = main && caller == BUTTON_BOOST_PRICE_RETURN ? startup.menu_face_widget : 0;
     const bool boost_price = menu_boost_focused(cpu, boost) && label == menu_read_pointer(cpu, boost + BUTTON_BOOST_PRICE);

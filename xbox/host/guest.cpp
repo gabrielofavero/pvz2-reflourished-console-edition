@@ -28,6 +28,7 @@
 #include <string.h>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <time.h>
 #include <wchar.h>
 #ifdef PVZ2_GUEST_ZLIB

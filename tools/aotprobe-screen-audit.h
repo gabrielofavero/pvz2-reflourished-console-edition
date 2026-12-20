@@ -154,6 +154,8 @@ static int audit_target_available(const game_menu_view *view, uint64_t selected,
     if (step->keyboard || step->unchanged || step->wait) return true;
     if (step->scan_lawn) return view->gameplay.board && map_call_entry(PLAY_PLANT_AT_CELL);
     if (step->buttons >= GAME_MENU_UP || step->x || step->y) return view->input_owner != 0;
+    if (view->map_events.open && (step->buttons & ((1u << GAME_MENU_A) | (1u << GAME_MENU_B)))) return true;
+    if (view->map_events.count && step->buttons == (1u << GAME_MENU_LS)) return true;
     const unsigned row = game_menu_row_index(view, selected);
     if (step->row_id)
         return row < view->row_count && view->rows[row].id == step->row_id && view->rows[row].action.enabled;
@@ -161,6 +163,8 @@ static int audit_target_available(const game_menu_view *view, uint64_t selected,
         if (view->targets[i].enabled && (step->buttons & (1u << view->targets[i].button))) return 1;
     if (view->gameplay.board && (step->buttons & (1u << GAME_MENU_RS)))
         return !view->gameplay.tool_active && !view->gameplay.power_active;
+    if (view->gameplay.board && (step->buttons & (1u << GAME_MENU_Y)))
+        return view->gameplay.food_widget || (!view->gameplay.tool_active && !view->gameplay.power_active);
     if (view->gameplay.board && step->buttons == (1u << GAME_MENU_A))
         return view->gameplay.reward || view->gameplay.seed_count || view->gameplay.tool_active ||
                view->gameplay.power_active;
@@ -194,10 +198,12 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
         if (key == "message") {
             const auto advice = menu_read_pointer(cpu, board + PLAY_BOARD_ADVICE);
             if (!advice || value.empty() || value.size() > 80) return false;
+            std::u32string expected_key = U"[";
+            for (char c : value) expected_key += (char32_t)c;
+            expected_key += U']';
+            const auto *instruction = gameplay_tutorial_instruction(cpu, advice);
             const auto *text = static_cast<const char32_t *>(startup_host_ptr(cpu, advice + PLAY_ADVICE_TEXT));
-            if (*text++ != U'[') return false;
-            for (char c : value) if (*text++ != (char32_t)c) return false;
-            if (*text != U']' || text[1]) return false;
+            if (instruction ? instruction->key != expected_key : std::u32string_view(text) != expected_key) return false;
             if (next == std::string_view::npos) return true;
             remaining.remove_prefix(next + 1);
             continue;
@@ -212,6 +218,13 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
         else if (key == "phase") actual = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
         else if (key == "cursor") actual = view.gameplay.show_cursor;
         else if (key == "shovel") actual = view.gameplay.shovel_enabled;
+        else if (key == "food-wheel") actual = view.gameplay.food_holding;
+        else if (key == "prompt-ls") {
+            actual = 0;
+            for (unsigned i = 0; i < view.target_count; ++i)
+                actual |= view.targets[i].enabled && !view.targets[i].hide_prompt &&
+                          view.targets[i].button == GAME_MENU_LS;
+        }
         else if (key == "seeds") actual = (int)view.gameplay.seed_count;
         else if (key == "plants") {
             if (view.gameplay.board != board || !map_call_entry(PLAY_PLANT_AT_CELL)) return false;
@@ -222,18 +235,18 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
                 }
             }
         }
-        else if (key == "prompt-b" || key == "prompt-menu") {
+        else if (key == "prompt-b" || key == "prompt-y" || key == "prompt-menu") {
             actual = 0;
             for (unsigned i = 0; i < view.target_count; ++i) {
                 const auto &target = view.targets[i];
-                if (target.button != (key == "prompt-b" ? GAME_MENU_B : GAME_MENU_MENU)) continue;
+                if (target.button != (key == "prompt-b" ? GAME_MENU_B : key == "prompt-y" ? GAME_MENU_Y : GAME_MENU_MENU)) continue;
                 // Native touch bounds may include a few pixels beyond the lawn surface.
                 // The overlay clamps the glyph to the visible control rectangle.
                 const auto &rect = target.hit_bounds;
                 actual = target.enabled && !target.hide_prompt && rect.w > 0 && rect.h > 0 &&
                          rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= audit.surface->width &&
                          rect.y + rect.h <= audit.surface->height &&
-                         (key != "prompt-b" || target.anchor == GAME_MENU_SHOVEL_PROMPT);
+                         (key == "prompt-menu" || target.anchor == GAME_MENU_SHOVEL_PROMPT);
             }
         }
         else if (key == "column") actual = cursor.column;

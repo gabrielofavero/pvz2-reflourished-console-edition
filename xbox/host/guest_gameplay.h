@@ -121,6 +121,8 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     const auto &board = view.gameplay;
     if (board.level_won) return gameplay_update_level_reward(cpu, view, pad, intent.pressed);
     const bool pointer_active = startup.input.count != 0;
+    if (state.food_widget)
+        gameplay_food_offer(cpu, state.food_widget, false);
     // A held lawn gesture belongs to the device and board that started it.
     if (startup.gameplay_power_touch && (state.device != pad.device || state.board != board.board)) {
         gameplay_cancel_touch(pad.time);
@@ -138,19 +140,37 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         return 1;
     }
 
+    if (input.feed && !board.power_active && !board.tool_active &&
+        gameplay_can_feed_cell(cpu, board.board, state.column, state.row)) {
+        gameplay_cancel_shovel(state);
+        gameplay_cancel_touch(pad.time);
+        if (!gameplay_cancel_preview(cpu, state)) return 0;
+        return gameplay_feed_cell(cpu, (unsigned)state.column, (unsigned)state.row);
+    }
+    if (input.buy_food && board.food_widget) {
+        gameplay_cancel_touch(pad.time);
+        if (!gameplay_cancel_preview(cpu, state)) return 0;
+        const unsigned long long args[] = {board.food_widget};
+        const uint64_t buy = map_call_entry(GAME_HUD_FOOD_BUY);
+        return !buy || !startup_guest_callback_parallel(cpu, buy, args, 1);
+    }
+    if (state.food_progress > 0) {
+        gameplay_cancel_shovel(state);
+        gameplay_cancel_touch(pad.time);
+        if (!gameplay_cancel_preview(cpu, state)) return 0;
+        gameplay_food_offer(cpu, board.food_widget, true);
+        return 1;
+    }
+
     for (unsigned i = 0; i < view.target_count; ++i) {
         const auto &action = view.targets[i];
         if (!action.enabled || !(intent.pressed & (1u << action.button)) ||
             action.anchor == GAME_MENU_SHOVEL_PROMPT ||
-            action.button == GAME_MENU_LT || action.button == GAME_MENU_RT) continue;
-        if (action.button == GAME_MENU_Y &&
-            (board.power_active || board.tool_active ||
-             !gameplay_can_feed_cell(cpu, board.board, state.column, state.row))) return 1;
+            action.button == GAME_MENU_LT || action.button == GAME_MENU_RT ||
+            action.button == GAME_MENU_Y) continue;
         gameplay_cancel_shovel(state);
         gameplay_cancel_touch(pad.time);
         if (!gameplay_cancel_preview(cpu, state)) return 0;
-        if (action.button == GAME_MENU_Y)
-            return gameplay_feed_cell(cpu, (unsigned)state.column, (unsigned)state.row);
         startup.menu_tap_owner = view.input_owner;
         startup.menu_tap_widget = action.widget;
         startup.menu_tap_button = action.button;

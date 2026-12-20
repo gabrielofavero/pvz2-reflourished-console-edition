@@ -16,6 +16,7 @@
 static int startup_main_menu_visible(void *cpu, int require_modal);
 static void startup_prepare_keyboard_events(void *cpu, game_input_queue *queue);
 static int startup_drain_menu_tap(void *cpu, unsigned char *buffer, size_t capacity);
+static bool startup_drain_mouse_wheel(void *cpu);
 
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "ws2_32.lib")
@@ -1292,11 +1293,16 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
                 if (buffer && buffer->is_direct_buffer) {
                     const size_t capacity = buffer->direct_capacity < 1024 ? buffer->direct_capacity : 1024;
                     startup_prepare_keyboard_events(cpu, &startup.input);
-                    startup.input.menu_wheel_allowed = startup.keyboard == GAME_KEYBOARD_HIDDEN && startup.input.count &&
-                        startup.input.events[0].type == GAME_INPUT_MOUSE_WHEEL && startup_main_menu_visible(cpu, 1);
                     unsigned char *destination = (unsigned char *)startup_host_ptr(cpu, buffer->native_handle);
-                    x[0] = startup_drain_menu_tap(cpu, destination, capacity) ||
-                           game_input_drain(&startup.input, destination, capacity) != 0;
+                    if (startup_drain_menu_tap(cpu, destination, capacity)) {
+                        x[0] = 1;
+                    } else {
+                        if (!startup_drain_mouse_wheel(cpu)) {
+                            startup_stop();
+                            return 1;
+                        }
+                        x[0] = game_input_drain(&startup.input, destination, capacity) != 0;
+                    }
                 }
                 return 1;
             }
@@ -3153,6 +3159,7 @@ static int startup_main_menu_visible(void *cpu, int require_modal)
 #include "guest_edit_field.h"
 #include "guest_main_menu.h"
 #include "guest_inline_text.h"
+#include "guest_map_event_picker.h"
 #include "guest_button_focus.h"
 
 static int startup_prepare_initial_surface(void *cpu, startup_call call, int width, int height)
@@ -3233,6 +3240,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup.code_lo = lo;
     startup.code_hi = *(const unsigned long long *)((char *)cpu + SNX_CPU_CODE_HI);
     startup_set_menu_drawing(true);
+    startup_set_map_picker_drawing(true);
     startup_set_button_focus_drawing(true);
     startup_set_map_inline_drawing(true);
     startup_set_narration_inline_drawing(true);
@@ -3388,7 +3396,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             const uint8_t previous_draw_flag = draw_flag ? *draw_flag : 0;
             if (draw_flag) *draw_flag = 0;
             game_menu_view view = {0};
-            if (video && video->menu_present && startup.input.menu_pad.device)
+            if (video && video->menu_present && (startup.input.menu_pad.device || startup.input.menu_mouse.active))
                 startup_capture_main_menu(cpu, &view, true);
             const uint64_t draw_selected = startup_menu_frame_selection(view);
             startup_capture_button_focus(cpu, view, draw_selected);
@@ -3416,7 +3424,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             const unsigned long long capture_at = startup_timing_now();
             if (video->menu_present) {
                 view = {};
-                if (startup.input.menu_pad.device || startup.menu_announcements || startup.map_events_owner)
+                if (startup.input.menu_pad.device || startup.input.menu_mouse.active || startup.menu_announcements || startup.map_events_owner)
                     startup_capture_main_menu(cpu, &view);
                 const uint64_t selected = startup_menu_frame_selection(view);
                 startup_present_inline_text(view, selected);
@@ -3466,6 +3474,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup_set_tutorial_localization(false);
     startup_set_tutorial_advice_drawing(false);
     startup_set_menu_drawing(false);
+    startup_set_map_picker_drawing(false);
 #ifdef PVZ2_GUEST_AUDIO
     startup_sl_shutdown();
 #endif

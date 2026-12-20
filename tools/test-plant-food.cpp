@@ -1,0 +1,223 @@
+/* Exercise controller pickup assistance and Plant Food HUD placement without audio/video.
+ * cl /nologo /O2 /std:c++17 /EHsc /Fe:out/test-plant-food.exe /Fo:out/ tools/test-plant-food.cpp
+ * SPDX-License-Identifier: MIT */
+#define main aotprobe_main
+#include "aotprobe.c"
+#undef main
+#include <vector>
+
+static bool visited, native_hit;
+static unsigned collected, fed, bought;
+static bool planted = true;
+static gameplay_pointer delivered;
+
+static void food_callback(void *cpu, unsigned long long pc)
+{
+    auto *x = cpu_x(cpu);
+    const uint64_t base = kGuestModules[2].base;
+    switch (pc - base) {
+    case GAME_COLLECT_ITERATOR: visited = false; break;
+    case GAME_COLLECT_HAS_NEXT: x[0] = !visited; break;
+    case GAME_COLLECT_REFERENCE: x[0] = base + 0x3000; break;
+    case GAME_COLLECT_NEXT: visited = true; break;
+    case MENU_RESOLVE_HANDLE:
+        *(uint64_t *)startup_host_ptr(cpu, x[8]) = menu_read_pointer(cpu, x[1]);
+        break;
+    case MENU_REFLECTION_TYPE: x[0] = 1; break;
+    case MENU_REFLECTION_OBJECT: x[0] = menu_read_pointer(cpu, x[1]); break;
+    case GAME_COLLECT_HIT: x[0] = native_hit; break;
+    case GAME_COLLECT_POINTER:
+        delivered = *(const gameplay_pointer *)startup_host_ptr(cpu, x[1]);
+        ++collected;
+        break;
+    case 0x5beb44: x[0] = base + 0x4000; break; // HUD lookup
+    case GAME_HUD_UI_ANCHORED_BOUNDS: {
+        const int32_t bounds[] = {50, 600, 220, 100};
+        memcpy(startup_host_ptr(cpu, x[8]), bounds, sizeof bounds);
+        break;
+    }
+    case MENU_UI_HIT_TEST: x[0] = 1; break;
+    case GAME_HUD_FOOD_HIT_TEST: x[0] = 1; break;
+    case GAME_HUD_FOOD_BUY_BOUNDS: {
+        const int32_t bounds[] = {270, 610, 80, 80};
+        memcpy(startup_host_ptr(cpu, x[8]), bounds, sizeof bounds);
+        break;
+    }
+    case 0x1000: x[0] = 1; break; // visible vfunc
+    case PLAY_PLANT_AT_CELL: x[0] = planted ? base + 0x9000 : 0; break;
+    case PLAY_APPLY_FOOD_AT_POSITION: ++fed; break;
+    case GAME_HUD_FOOD_BUY: ++bought; break;
+    }
+}
+
+static void require_food(bool condition, const char *message)
+{
+    if (!condition) { fprintf(stderr, "FAIL: %s\n", message); exit(1); }
+}
+
+int main()
+{
+    const uint64_t base = kGuestModules[2].base, pickup = base + 0x2000;
+    std::vector<unsigned char> memory(0x2600000);
+    std::vector<void *> dispatch(0x1700000 / 4);
+    alignas(16) unsigned char cpu[SNX_CPU_SIZE] = {};
+    cpu_ptr(cpu, SNX_CPU_MEM, (void *)((uintptr_t)memory.data() - base));
+    const auto pointer = [&](uint64_t address, uint64_t value) {
+        memcpy(startup_host_ptr(cpu, address), &value, sizeof value);
+    };
+    const auto integer = [&](uint64_t address, int value) {
+        memcpy(startup_host_ptr(cpu, address), &value, sizeof value);
+    };
+    startup.code_lo = base;
+    startup.code_hi = base + dispatch.size() * 4;
+    startup.dispatch = dispatch.data();
+    const unsigned entries[] = {GAME_COLLECT_ITERATOR, GAME_COLLECT_HAS_NEXT, GAME_COLLECT_REFERENCE,
+        GAME_COLLECT_NEXT, GAME_COLLECT_DESTROY, MENU_RESOLVE_HANDLE, MENU_RELEASE_HANDLE,
+        MENU_REFLECTION_TYPE, MENU_REFLECTION_OBJECT, GAME_COLLECT_HIT, GAME_COLLECT_POINTER,
+        0x5beb44, GAME_HUD_UI_ANCHORED_BOUNDS, MENU_UI_HIT_TEST,
+        GAME_HUD_FOOD_HIT_TEST, GAME_HUD_FOOD_BUY_BOUNDS, 0x1000,
+        PLAY_PLANT_AT_CELL, PLAY_APPLY_FOOD_AT_POSITION, GAME_HUD_FOOD_BUY};
+    for (unsigned pc : entries) dispatch[pc / 4] = (void *)food_callback;
+    pointer(base + MENU_REFLECTION_SLOT, base + 0x1000);
+    pointer(base + 0x3000, pickup);
+    const int32_t bounds[] = {500, 300, 20, 20};
+    memcpy(startup_host_ptr(cpu, pickup + GAME_COLLECT_CACHED_BOUNDS), bounds, sizeof bounds);
+    InitializeCriticalSection(&startup.execution);
+    EnterCriticalSection(&startup.execution);
+    const auto collect_at = [&](float x, float y, unsigned expected) {
+        collected = 0;
+        require_food(gameplay_hover_collect(cpu, (x - PLAY_GRID_LEFT) / PLAY_GRID_CELL_W,
+                                           (y - PLAY_GRID_TOP) / PLAY_GRID_CELL_H), "native pickup callback succeeds");
+        require_food(collected == expected, "expected pickup inside or outside assisted bounds");
+    };
+    for (unsigned type : {GAME_COLLECT_SUN_TYPE, GAME_COLLECT_COIN_TYPE, GAME_COLLECT_FOOD_TYPE}) {
+        pointer(pickup, base + type);
+        for (float scale : {1.0f, 2.5f}) {
+            gameplay_native.grid.app_scale = scale;
+            integer(pickup + GAME_COLLECT_BOUNDS_FLAGS, GAME_COLLECT_BOUNDS_VALID);
+            collect_at(421, 310, 1);
+            require_food(delivered.x == int(510 * scale) && delivered.y == int(310 * scale) &&
+                         delivered.action == GAME_TOUCH_MOVE, "assisted pickup sends its native center at the app scale");
+            collect_at(419, 310, 0);
+            collect_at(510, 221, 1);
+            collect_at(510, 219, 0);
+            integer(pickup + GAME_COLLECT_FLAGS, GAME_COLLECT_LEVEL_REWARD);
+            collect_at(421, 310, 0);
+            integer(pickup + GAME_COLLECT_FLAGS, GAME_COLLECT_UNAVAILABLE);
+            collect_at(421, 310, 0);
+            integer(pickup + GAME_COLLECT_FLAGS, 0);
+            integer(pickup + GAME_COLLECT_STATE, GAME_COLLECT_IN_FLIGHT);
+            collect_at(421, 310, 0);
+            integer(pickup + GAME_COLLECT_STATE, 0);
+            integer(pickup + GAME_COLLECT_BOUNDS_FLAGS, 0);
+            collect_at(421, 310, 0);
+            native_hit = true;
+            collect_at(510, 310, 1);
+            native_hit = false;
+        }
+    }
+    pointer(base + 0x256a0d8, base + 0x1000);
+    pointer(base + 0x4000, base + GAME_HUD_FOOD_TYPE);
+    pointer(base + GAME_HUD_FOOD_TYPE + GAME_HUD_VISIBLE_VFUNC, base + 0x1000);
+    const int32_t source[] = {0, 0, 1280, 720};
+    for (int height : {720, 2160}) {
+        const int32_t dest[] = {0, 0, height * 16 / 9, height};
+        game_menu_view view = {};
+        view.surface = {0, 0, (float)dest[2], (float)dest[3]};
+        gameplay_capture_food(cpu, &view, source, dest);
+        require_food(view.target_count == 1 && view.targets[0].button == GAME_MENU_Y &&
+                     view.targets[0].anchor == GAME_MENU_SHOVEL_PROMPT, "Y uses the shovel's rim anchor");
+        require_food(view.targets[0].bounds.w == view.targets[0].bounds.h,
+                     "Y is attached to the leaf rather than the full stock meter");
+        *(uint8_t *)startup_host_ptr(cpu, base + 0x4000 + GAME_HUD_FOOD_BUY_ENABLED) = 1;
+        view = {};
+        view.surface = {0, 0, (float)dest[2], (float)dest[3]};
+        gameplay_capture_food(cpu, &view, source, dest);
+        require_food(view.target_count == 1 && view.targets[0].button == GAME_MENU_Y,
+                     "purchase never registers an LS action or icon");
+        require_food(view.gameplay.food_widget == base + 0x4000 &&
+                     view.gameplay.food_buy.x == 270.0f * height / 720 &&
+                     view.gameplay.food_buy.y == 610.0f * height / 720,
+                     "hold wheel retains plus bounds at HD/4K");
+    }
+    game_menu_view view = {};
+    view.gameplay.board = gameplay_native.board = base + 0x8000;
+    view.gameplay.columns = gameplay_native.grid.columns = 9;
+    view.gameplay.rows = gameplay_native.grid.rows = 5;
+    view.gameplay.food_widget = base + 0x4000;
+    gameplay_native.grid.app_scale = gameplay_native.grid.camera_scale = 1;
+    integer(view.gameplay.board + PLAY_BOARD_FOOD_COUNT, 3);
+    auto &state = startup.gameplay_controller;
+    game_menu_pad pad = {};
+    pad.enabled = true;
+    pad.device = 1;
+    const auto update = [&](double time, unsigned buttons, unsigned pressed) {
+        pad.time = time;
+        pad.buttons = buttons;
+        state.collect_at = time + 100;
+        game_menu_intent intent = {};
+        intent.pressed = pressed;
+        require_food(menu_update_gameplay(cpu, view, pad, intent) != 0, "gameplay dispatch succeeds");
+    };
+    const unsigned y = 1u << GAME_MENU_Y;
+    // Include the rim target that previously caused the gameplay loop to skip Y entirely.
+    view.targets[0] = gameplay_hud_target(base + 0x4000, GAME_MENU_Y, {50, 600, 100, 100});
+    view.targets[0].anchor = GAME_MENU_SHOVEL_PROMPT;
+    view.target_count = 1;
+    update(1, y, y);
+    update(1.1, 0, 0);
+    require_food(fed == 1 && bought == 0, "single Y tap reaches native feed despite rim anchor");
+    planted = false;
+    update(2, y, y);
+    update(2.1, 0, 0);
+    require_food(fed == 1, "empty tile does not consume food");
+    planted = true;
+    update(3, y, y);
+    update(3.6, y, 0);
+    require_food(state.food_progress > 0 && menu_flag(cpu, state.food_widget, GAME_HUD_FOOD_OFFER_OPEN),
+                 "partial hold shows progress and native offer");
+    update(3.7, 0, 0);
+    require_food(!state.food_progress && !menu_flag(cpu, state.food_widget, GAME_HUD_FOOD_OFFER_OPEN) &&
+                 bought == 0 && fed == 1, "early release closes wheel/offer and neither buys nor feeds");
+    update(4, y, y);
+    update(4.5, y, 0);
+    update(5.1, y, 0);
+    update(6.5, y, 0);
+    update(6.6, 0, 0);
+    require_food(bought == 1 && fed == 1 && !state.food_progress &&
+                 !menu_flag(cpu, state.food_widget, GAME_HUD_FOOD_OFFER_OPEN),
+                 "completed hold buys exactly once and never feeds on release");
+    update(7, y, y);
+    update(7.5, y, 0);
+    pad.enabled = false;
+    update(7.6, y, 0);
+    require_food(!state.holding_food && !menu_flag(cpu, state.food_widget, GAME_HUD_FOOD_OFFER_OPEN),
+                 "disconnect cancels hold and native offer");
+    pad.enabled = true;
+    update(8, y, y);
+    pad.device = 2;
+    update(8.7, y, 0);
+    require_food(!state.holding_food && bought == 1, "device switch cannot complete a purchase");
+    update(9, 1u << GAME_MENU_LS, 1u << GAME_MENU_LS);
+    require_food(bought == 1 && !menu_flag(cpu, base + 0x4000, GAME_HUD_FOOD_OFFER_OPEN),
+                 "LS cannot open or buy Plant Food");
+    view.gameplay.food_widget = 0;
+    update(10, y, y);
+    update(11.2, y, 0);
+    update(11.3, 0, 0);
+    require_food(bought == 1 && !state.food_progress, "disabled purchase never spins or buys");
+    integer(view.gameplay.board + PLAY_BOARD_FOOD_COUNT, 0);
+    update(12, y, y);
+    update(12.1, 0, 0);
+    require_food(fed == 1, "empty stock cannot feed a plant");
+    view.gameplay.food_widget = base + 0x4000;
+    update(13, y, y);
+    update(13.5, y, 0);
+    update(13.6, y | (1u << GAME_MENU_MENU), 1u << GAME_MENU_MENU);
+    require_food(!state.holding_food && !state.food_progress && bought == 1 &&
+                 !menu_flag(cpu, base + 0x4000, GAME_HUD_FOOD_OFFER_OPEN),
+                 "Pause interrupts a purchase before completion");
+    LeaveCriticalSection(&startup.execution);
+    DeleteCriticalSection(&startup.execution);
+    puts("PASS: pickup guards/scale, HD/4K plus geometry, native Y tap, hold/cancel/buy-once, disabled stock/purchase and device interruption");
+}

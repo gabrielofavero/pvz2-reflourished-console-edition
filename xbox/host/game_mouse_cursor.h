@@ -20,7 +20,6 @@ class GameSurfaceOverlay {
         array_buffer = 0x8892, static_draw = 0x88e4,
         texture0 = 0x84c0, active_texture = 0x84e0, texture_2d = 0x0de1, texture_binding = 0x8069,
         rgba = 0x1908, unsigned_byte = 0x1401, float_type = 0x1406, triangle_strip = 0x0005,
-        pack_alignment = 0x0d05, unpack_alignment = 0x0cf5,
         blend = 0x0be2, blend_src_rgb = 0x80c9, blend_dst_rgb = 0x80c8,
         blend_src_alpha = 0x80cb, blend_dst_alpha = 0x80ca, equation_rgb = 0x8009, equation_alpha = 0x883d,
         func_add = 0x8006, src_alpha = 0x0302, one_minus_src_alpha = 0x0303, color_writemask = 0x0c23,
@@ -56,8 +55,6 @@ class GameSurfaceOverlay {
     F(void, glBindTexture, unsigned, unsigned) \
     F(void, glTexParameteri, unsigned, unsigned, int) \
     F(void, glTexImage2D, unsigned, int, int, int, int, int, unsigned, unsigned, const void *) \
-    F(void, glReadPixels, int, int, int, int, unsigned, unsigned, void *) \
-    F(void, glPixelStorei, unsigned, int) \
     F(void, glGetIntegerv, unsigned, int *) \
     F(void, glGetBooleanv, unsigned, unsigned char *) \
     F(unsigned char, glIsEnabled, unsigned) \
@@ -75,17 +72,9 @@ class GameSurfaceOverlay {
 
     struct Image { unsigned texture, width, height; };
     struct Banner { Image image; std::wstring action; };
-    enum { sprite, fill, dot, clipped_sprite, focus_sprite, mower_progress, rounded, copied_art, back_arrow,
-           shovel_progress };
+    enum { sprite, fill, dot, clipped_sprite, focus_sprite, mower_progress, shovel_progress };
     Image mouse_{}, corner_{}, lawn_arrow_{}, buttons_[GAME_MENU_BUTTONS]{};
     Image footer_[3]{}, events_label_{}, events_stick_{}, loading_{}, unavailable_{};
-    Image event_title_{};
-    mutable unsigned event_art_texture_ = 0;
-    mutable game_menu_rect event_art_strip_{};
-    mutable uint64_t event_art_widgets_[GAME_MAP_EVENT_LIMIT]{};
-    mutable double event_art_time_ = 0;
-    mutable bool event_art_open_ = false;
-    mutable std::vector<BYTE> event_art_pixels_;
     Image almanac_scroll_label_{};
     AnnouncementDownload announcement_download_;
     std::vector<Banner> banners_;
@@ -96,7 +85,6 @@ class GameSurfaceOverlay {
     bool announcements_open_ = false, announcements_finished_ = false;
     unsigned program_ = 0, vertices_ = 0;
     int rect_ = -1, mode_ = -1, tint_ = -1, clip_ = -1, cutouts_[1 + GAME_MENU_ROW_FOREGROUND]{};
-    int shape_ = -1, crop_ = -1;
     bool ready_ = false;
 
     Image upload(UINT width, UINT height, const BYTE *pixels) const
@@ -158,7 +146,7 @@ class GameSurfaceOverlay {
         const float aspect = static_cast<float>(corner_.width) / corner_.height;
         const float corner_fraction = view.zen.shop || view.almanac.tab == GAME_MENU_ALMANAC_POWERS ||
                                       view.selection_group == GAME_MENU_LIST_STORE ? 0.15f :
-                                      view.map == GAME_MENU_MAP_LEVELS ? 0.37f : 0.25f;
+                                      view.map == GAME_MENU_MAP_LEVELS && !view.map_events.open ? 0.37f : 0.25f;
         const float h = std::min({bounds.h * corner_fraction, bounds.w * 0.5f / aspect, view.surface.h * 0.08f});
         const float w = h * aspect;
         const float outset = h * 0.06f + expansion;
@@ -307,7 +295,12 @@ class GameSurfaceOverlay {
         /* Sit the prompt slightly inside the control's upper-left corner. */
         float x = bounds.x - w * 0.35f;
         float y = bounds.y - h * 0.33f;
-        if (dialog_close) {
+        if (target.anchor == GAME_MENU_STORE_PROMPT) {
+            x = bounds.x + bounds.w * 0.20f - w * 0.5f;
+            y = bounds.y + bounds.h * 0.25f - h * 0.5f;
+        } else if (target.anchor == GAME_MENU_TOP_CENTER) {
+            x = bounds.x + (bounds.w - w) * 0.5f;
+        } else if (dialog_close) {
             // Center B on the upper-left rim of the X button, inside the tab's top edge.
             x = bounds.x + bounds.w * 0.10f - w * 0.5f;
             y = bounds.y + bounds.h * 0.17f - h * 0.5f;
@@ -315,10 +308,10 @@ class GameSurfaceOverlay {
             const float gap = glyph_height * tab_gap_fraction;
             x = target.anchor == GAME_MENU_DIALOG_TAB_LEFT ? bounds.x - w - gap : bounds.x + bounds.w + gap;
             y = bounds.y + (bounds.h - h) * 0.5f;
-        } else if (header && (target.button == GAME_MENU_X || target.button == GAME_MENU_VIEW)) {
-            // These icons have rounded or inset artwork within their touch bounds.
-            x = bounds.x + w * 0.17f;
-            y = bounds.y + h * 0.22f;
+        } else if (header && target.button == GAME_MENU_X) {
+            // Center the prompt on the upper-left rim of the circular quest artwork.
+            x = bounds.x + bounds.w * 0.1464f - w * 0.5f;
+            y = bounds.y + bounds.h * 0.1464f - h * 0.5f;
         } else if (target.anchor == GAME_MENU_CENTER) {
             x = bounds.x + (bounds.w - w) / 2;
             y = bounds.y + (bounds.h - h) / 2;
@@ -369,141 +362,22 @@ class GameSurfaceOverlay {
         }
     }
 
-    void event_plate(game_menu_rect bounds, float radius, uint32_t color, int width, int height) const
-    {
-        glUniform1i(mode_, rounded);
-        glUniform4f(shape_, bounds.w * 0.5f, bounds.h * 0.5f, radius, 0);
-        glUniform4f(tint_, ((color >> 16) & 0xff) / 255.0f, ((color >> 8) & 0xff) / 255.0f,
-                    (color & 0xff) / 255.0f, 1);
-        quad(bounds, width, height);
-    }
-
-    game_menu_rect copy_map_events(const game_map_events &events, int width, int height) const
-    {
-        float left = (float)width, top = (float)height, right = 0, bottom = 0;
-        for (unsigned i = 0; i < events.count; ++i) {
-            const auto &event = events.entries[i];
-            left = std::min({left, event.icon.x, event.timer.x});
-            top = std::min({top, event.icon.y, event.timer.y});
-            right = std::max({right, event.icon.x + event.icon.w, event.timer.x + event.timer.w});
-            bottom = std::max({bottom, event.icon.y + event.icon.h, event.timer.y + event.timer.h});
-        }
-        const int x = std::clamp((int)std::floor(left), 0, width);
-        const int y = std::clamp((int)std::floor(top), 0, height);
-        const int w = std::clamp((int)std::ceil(right), 0, width) - x;
-        const int h = std::clamp((int)std::ceil(bottom), 0, height) - y;
-        if (w <= 0 || h <= 0) return {};
-        bool changed = !event_art_open_ || event_art_strip_.x != x || event_art_strip_.y != y ||
-                       event_art_strip_.w != w || event_art_strip_.h != h;
-        for (unsigned i = 0; i < GAME_MAP_EVENT_LIMIT; ++i) {
-            const uint64_t widget = i < events.count ? events.entries[i].widget : 0;
-            changed |= event_art_widgets_[i] != widget;
-            event_art_widgets_[i] = widget;
-        }
-        if (!changed && events.time - event_art_time_ < 0.5) return event_art_strip_;
-        if (!event_art_texture_) {
-            glGenTextures(1, &event_art_texture_);
-            glBindTexture(texture_2d, event_art_texture_);
-            glTexParameteri(texture_2d, 0x2801, 0x2601);
-            glTexParameteri(texture_2d, 0x2800, 0x2601);
-            glTexParameteri(texture_2d, 0x2802, 0x812f);
-            glTexParameteri(texture_2d, 0x2803, 0x812f);
-        } else glBindTexture(texture_2d, event_art_texture_);
-        // Sample only the HUD strip before dimming. Refresh at countdown speed to avoid a readback every frame.
-        event_art_pixels_.resize(static_cast<size_t>(w) * h * 4);
-        int previous_pack, previous_unpack;
-        glGetIntegerv(pack_alignment, &previous_pack);
-        glGetIntegerv(unpack_alignment, &previous_unpack);
-        glPixelStorei(pack_alignment, 4);
-        glPixelStorei(unpack_alignment, 4);
-        glReadPixels(x, height - y - h, w, h, rgba, unsigned_byte, event_art_pixels_.data());
-        glTexImage2D(texture_2d, 0, rgba, w, h, 0, rgba, unsigned_byte, event_art_pixels_.data());
-        glPixelStorei(pack_alignment, previous_pack);
-        glPixelStorei(unpack_alignment, previous_unpack);
-        event_art_open_ = true;
-        event_art_time_ = events.time;
-        event_art_strip_ = {(float)x, (float)y, (float)w, (float)h};
-        return event_art_strip_;
-    }
-
-    void event_art(game_menu_rect source, game_menu_rect strip, game_menu_rect bounds, float radius, float cutoff,
-                   int width, int height) const
-    {
-        if (!game_menu_contains(strip, source)) return;
-        glBindTexture(texture_2d, event_art_texture_);
-        glUniform1i(mode_, copied_art);
-        glUniform4f(shape_, bounds.w * 0.5f, bounds.h * 0.5f, radius, cutoff);
-        glUniform4f(crop_, (source.x - strip.x) / strip.w, 1 - (source.y - strip.y) / strip.h,
-                    source.w / strip.w, -source.h / strip.h);
-        quad(bounds, width, height);
-    }
-
     void draw_map_events(const game_menu_view &view, int width, int height) const
     {
-        const auto &events = view.map_events;
-        const auto strip = copy_map_events(events, width, height);
-        const auto layout = game_map_layout_events(view.surface, events.count);
-        const auto &frame = layout.frame;
-        const auto &back = layout.back;
-        const auto &content = layout.content;
-        const float unit = frame.h / 266;
-        const auto inset = [unit](game_menu_rect r, float amount) {
-            const float gap = unit * amount;
-            return game_menu_rect{r.x + gap, r.y + gap, r.w - 2 * gap, r.h - 2 * gap};
-        };
-        glUniform1i(mode_, fill);
-        glUniform4f(tint_, 0, 0, 0, 0.66f);
-        quad(view.surface, width, height);
-        event_plate({frame.x, frame.y + unit * 5, frame.w, frame.h}, unit * 37, 0x362213, width, height);
-        event_plate(frame, unit * 37, 0x694428, width, height);
-        event_plate(inset(frame, 2), unit * 35, 0xf4bb7f, width, height);
-        event_plate(inset(frame, 7), unit * 30, 0xb17749, width, height);
-        event_plate(inset(frame, 12), unit * 25, 0x3d2617, width, height);
-        event_plate(inset(frame, 14), unit * 23, 0xab754a, width, height);
-        event_plate(content, unit * 12, 0xb8aa7a, width, height);
-        event_plate(inset(content, 2), unit * 10, 0xede4c4, width, height);
-
-        event_plate(back, back.h * 0.5f, 0x593720, width, height);
-        event_plate(inset(back, 2), back.h * 0.5f - unit * 2, 0xc2844c, width, height);
-        glUniform1i(mode_, back_arrow);
-        glUniform4f(tint_, 1, 0.81f, 0.34f, 1);
-        quad(inset(back, 10), width, height);
-
-        if (event_title_.texture) {
-            glUniform1i(mode_, sprite);
-            const float h = frame.h * 0.175f;
-            const float x = frame.x + (frame.w - h * event_title_.width / event_title_.height) * 0.5f;
-            const float y = frame.y + frame.h * 0.087f;
-            glUniform4f(tint_, 0.26f, 0.16f, 0.11f, 1);
-            label(event_title_, x, y + unit * 2, h, width, height);
-            glUniform4f(tint_, 1, 0.85f, 0.48f, 1);
-            label(event_title_, x, y, h, width, height);
-        }
-        for (unsigned i = 0; i < events.count; ++i) {
-            const auto &card = layout.cards[i];
-            const auto &event = events.entries[i];
-            if (i == events.selected) {
-                event_plate(card, unit * 17, 0xaaa17b, width, height);
-                event_plate(inset(card, 2), unit * 15, 0xfffbf1, width, height);
-            }
-            const float icon_size = card.h * 0.55f;
-            const float center = card.x + card.w * 0.5f;
-            const float icon_y = card.y + card.h * 0.095f;
-            const float timer_w = icon_size * 1.24f, timer_h = card.h * 0.245f;
-            const float overlap = std::clamp((event.timer.y - event.icon.y) / event.icon.h, 0.0f, 1.0f);
-            event_art(event.icon, strip, {center - icon_size * 0.5f, icon_y, icon_size, icon_size},
-                      icon_size * 0.5f, overlap, width, height);
-            event_art(event.timer, strip, {center - timer_w * 0.5f, icon_y + icon_size * overlap, timer_w, timer_h},
-                      timer_h * 0.26f, 1, width, height);
-        }
+        const auto layout = game_map_layout_events(view.surface, view.map_events.count);
+        game_menu_row row{};
+        row.bounds = layout.cards[view.map_events.selected];
+        draw_corner_focus(view, row, layout.content, width, height);
         glUniform1i(mode_, sprite);
         glUniform4f(tint_, 1, 1, 1, 1);
         game_menu_target action{};
         action.enabled = 1;
-        action.bounds = back;
+        action.bounds = layout.close;
+        action.anchor = GAME_MENU_DIALOG_CLOSE;
         action.button = GAME_MENU_B;
         prompt(view, action, width, height);
-        action.bounds = layout.cards[events.selected];
+        action.bounds = row.bounds;
+        action.anchor = GAME_MENU_OVERLAP;
         action.button = GAME_MENU_A;
         prompt(view, action, width, height);
     }
@@ -549,6 +423,20 @@ class GameSurfaceOverlay {
             quad({mower.x + (mower.w - diameter) * 0.5f, mower.y + (mower.h - diameter) * 0.5f,
                   diameter, diameter}, width, height);
             glUniform4f(tint_, 1, 1, 1, 1);
+            glUniform1i(mode_, sprite);
+        }
+
+        if (board.food_holding && board.food_buy.w > 0 && board.food_buy.h > 0) {
+            const auto &buy = board.food_buy;
+            const float d = std::min(buy.w, buy.h);
+            const float x = buy.x + (buy.w - d) * 0.5f, y = buy.y + (buy.h - d) * 0.5f;
+            glUniform1i(mode_, shovel_progress);
+            glUniform4f(tint_, 0.78f, 0.95f, 0.34f, board.food_progress);
+            quad({x, y, d, d}, width, height);
+            const float glyph = d * 0.57f;
+            glUniform4f(tint_, 1, 1, 1, 1);
+            draw_glyph_ink(GAME_MENU_Y, {x + (d - glyph) * 0.5f, y + (d - glyph) * 0.5f, glyph, glyph},
+                           view.surface, width, height);
             glUniform1i(mode_, sprite);
         }
 
@@ -601,7 +489,7 @@ public:
         static_assert(GAME_MENU_ROW_FOREGROUND == 2);
         const char *fragment =
             "precision highp float; varying vec2 uv; uniform sampler2D image;"
-            "uniform int mode; uniform vec4 tint, clip, cutout0, cutout1, cutout2, shape, crop;"
+            "uniform int mode; uniform vec4 tint, clip, cutout0, cutout1, cutout2;"
             "bool inside(vec2 p, vec4 r) { return all(greaterThanEqual(p,r.xy)) && all(lessThan(p,r.zw)); }"
             "bool covered(vec2 p, vec4 mask) {"
             " vec2 size = vec2(abs(mask.z), mask.w);"
@@ -623,21 +511,7 @@ public:
             "  gl_FragColor = vec4(mix(tint.rgb, vec3(1.), filled),"
             "                      mix(.27, .56, filled) * (1. - smoothstep(.47, .5, length(d))));"
             " }"
-            " else if (mode == 6 || mode == 7) {"
-            "  if (mode == 7 && uv.y > shape.w) discard;"
-            "  vec2 d = abs((uv * 2. - 1.) * shape.xy) - shape.xy + shape.z;"
-            "  float a = 1. - smoothstep(-.8,.8,length(max(d,0.)) + min(max(d.x,d.y),0.) - shape.z);"
-            "  vec3 rgb = mode == 6 ? tint.rgb : texture2D(image,crop.xy + uv*crop.zw).rgb;"
-            "  gl_FragColor = vec4(rgb,a);"
-            " }"
-            " else if (mode == 8) {"
-            "  float y = abs(uv.y-.5);"
-            "  float arrow = max(min(uv.x-.50,.85-uv.x),0.);"
-            "  float a = 1.-smoothstep(0.,.035,min(max(y+.16-uv.x,uv.x-.52),"
-            "                                      max(y-.14,.015-arrow)));"
-            "  gl_FragColor = vec4(tint.rgb,a);"
-            " }"
-            " else if (mode == 9) {"
+            " else if (mode == 6) {"
             "  vec2 d = uv - .5;"
             "  float r = length(d);"
             "  float angle = fract(atan(d.x, -d.y) / 6.2831853 + 1.);"
@@ -666,8 +540,6 @@ public:
         mode_ = glGetUniformLocation(program_, "mode");
         tint_ = glGetUniformLocation(program_, "tint");
         clip_ = glGetUniformLocation(program_, "clip");
-        shape_ = glGetUniformLocation(program_, "shape");
-        crop_ = glGetUniformLocation(program_, "crop");
         cutouts_[0] = glGetUniformLocation(program_, "cutout0");
         cutouts_[1] = glGetUniformLocation(program_, "cutout1");
         cutouts_[2] = glGetUniformLocation(program_, "cutout2");
@@ -709,9 +581,8 @@ public:
         footer_[0] = load(L"Assets\\AnnouncementsSelect.png");
         footer_[1] = load(L"Assets\\AnnouncementsBack.png");
         footer_[2] = load(L"Assets\\AnnouncementsNews.png");
-        events_stick_ = load(L"Assets\\Buttons\\13 Left Stick Down Arrow Above.png");
+        events_stick_ = load(L"Assets\\Buttons\\19 Left Stick Press.png");
         events_label_ = load(L"Assets\\MapEvents.png");
-        event_title_ = load(L"Assets\\MapSelectEvent.png");
         almanac_scroll_label_ = load(L"Assets\\AlmanacScrollDetails.png");
         loading_ = load(L"Assets\\AnnouncementsLoading.png");
         unavailable_ = load(L"Assets\\AnnouncementsUnavailable.png");
@@ -769,7 +640,6 @@ public:
     void draw(const game_menu_view &view, uint64_t selected, bool cursor, int x, int y,
               double time, int width, int height) const
     {
-        if (!view.map_events.open) event_art_open_ = false;
         if (!ready_ || (!cursor && !view.target_count && !selected && !view.announcements && !view.map &&
                         !view.gameplay.show_cursor && !view.zen.show_cursor && !view.chooser_header_hint.enabled)) return;
         int previous_framebuffer, previous_viewport[4], previous_program, previous_vertices;

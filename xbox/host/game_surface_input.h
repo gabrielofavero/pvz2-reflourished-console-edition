@@ -292,11 +292,14 @@ void bind_external_input(GameSurface &state, const CoreWindow &window)
         state.mouse_visible = true;
         const float distance = std::clamp(properties.MouseWheelDelta() / static_cast<float>(WHEEL_DELTA) * 0.07f,
                                           -0.20f, 0.20f);
-        const Point end{position.X, std::clamp(position.Y + distance, 0.0f, 1.0f)};
-        if (end.Y - position.Y > -0.01f && end.Y - position.Y < 0.01f) return;
+        if (!distance) return;
+        const Point end{position.X, position.Y + distance};
         auto &pending = state.pointer_events;
-        if (auto *event = game_input_push(&pending, GAME_INPUT_MOUSE_WHEEL, 0))
+        if (auto *event = game_input_push(&pending, GAME_INPUT_MOUSE_WHEEL, 0)) {
             fill_touch(*event, state, end, position, xbox_now_us() / 1000000.0);
+            // Preserve wheel travel at the window edges and on high-resolution wheels.
+            event->y = event->previous_y + static_cast<int>(distance * state.egl.height);
+        }
     });
     if (std::wcscmp(state.metrics->family, L"Windows.Xbox") == 0) {
         try {
@@ -406,6 +409,9 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
         state.mouse_visible = false;
     state.previous_pad_mask = mask;
     state.previous_stick_active = stick_active;
+    queue->menu_mouse = {pointer_pixel(state.mouse_position.X, state.egl.width),
+                         pointer_pixel(state.mouse_position.Y, state.egl.height),
+                         owns_pointer && !reset && state.mouse_visible};
     const bool pad_enabled = state.menu_pad_device && owns_pointer && !reset &&
                              !state.pointer_down && !state.guest_pointer_down;
     queue->menu_pad = {state.menu_pad_device, mask, pad.ly, now, pad_enabled, pad.lx, pad.ry};

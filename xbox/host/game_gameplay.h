@@ -13,9 +13,11 @@ typedef struct {
     unsigned seed_native_focus;
     bool conveyor, mower_enabled, shovel_enabled, tool_active, power_active, aiming_plant;
 
-    bool level_won, show_cursor, shovel_holding;
+    bool level_won, show_cursor, shovel_holding, food_holding;
+    uint64_t food_widget;
+    game_menu_rect food_buy;
     game_menu_rect cell, seed_focus, mower_hold;
-    float aim_x, aim_y, hold_progress, shovel_progress;
+    float aim_x, aim_y, hold_progress, shovel_progress, food_progress;
     game_menu_rect reward_bounds;
     int reward_touch_x, reward_touch_y;
     double animation_time;

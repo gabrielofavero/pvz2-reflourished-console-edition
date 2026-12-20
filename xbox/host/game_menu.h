@@ -17,7 +17,8 @@ enum { GAME_MENU_MAP_NONE, GAME_MENU_MAP_WORLDS, GAME_MENU_MAP_LEVELS };
 enum { GAME_MENU_ALMANAC_NONE, GAME_MENU_ALMANAC_PLANTS, GAME_MENU_ALMANAC_ZOMBIES, GAME_MENU_ALMANAC_POWERS };
 enum { GAME_MENU_OVERLAP, GAME_MENU_CENTER, GAME_MENU_TAB_LEFT, GAME_MENU_TAB_RIGHT,
        GAME_MENU_CIRCULAR_INSET, GAME_MENU_HEADER, GAME_MENU_DIALOG_CLOSE,
-       GAME_MENU_DIALOG_TAB_LEFT, GAME_MENU_DIALOG_TAB_RIGHT, GAME_MENU_REPLACE_INFO, GAME_MENU_SHOVEL_PROMPT };
+       GAME_MENU_DIALOG_TAB_LEFT, GAME_MENU_DIALOG_TAB_RIGHT, GAME_MENU_REPLACE_INFO, GAME_MENU_SHOVEL_PROMPT,
+       GAME_MENU_STORE_PROMPT, GAME_MENU_TOP_CENTER };
 enum { GAME_MENU_INFO_WIDGETS = GAME_MENU_ROWS + 1 };
 enum { GAME_MENU_INLINE_NONE, GAME_MENU_INLINE_BUTTON, GAME_MENU_INLINE_WORLD_DETAILS,
        GAME_MENU_INLINE_NARRATION, GAME_MENU_INLINE_ROCK, GAME_MENU_INLINE_ADD_PLAYER, GAME_MENU_INLINE_TUTORIAL_ADVICE };
@@ -188,7 +189,6 @@ typedef struct {
     double repeat_at, last_poll;
     int horizontal, horizontal_armed, right_stick_armed;
     double horizontal_repeat_at;
-    bool stick_down_latched;
 } game_menu_edges;
 
 typedef struct {
@@ -197,7 +197,6 @@ typedef struct {
     float scroll;
     int adjust;
     float right_scroll;
-    bool stick_down_pressed;
 } game_menu_intent;
 
 typedef void (*game_menu_present)(void *, const game_menu_view *, uint64_t selected, int controller_active);
@@ -217,6 +216,19 @@ static inline int game_menu_contains(game_menu_rect outer, game_menu_rect inner)
 {
     return inner.w > 0 && inner.h > 0 && inner.x >= outer.x && inner.y >= outer.y &&
            inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
+}
+
+static inline bool game_menu_hit(game_menu_rect bounds, int x, int y)
+{
+    return bounds.w > 0 && bounds.h > 0 && x >= bounds.x && y >= bounds.y &&
+           x < bounds.x + bounds.w && y < bounds.y + bounds.h;
+}
+
+static inline unsigned game_menu_hover_row(const game_menu_view &view, int x, int y)
+{
+    for (unsigned i = view.row_count; i > 0; --i)
+        if (game_menu_hit(game_menu_clip(view.rows[i - 1].bounds, view.viewport), x, y)) return i - 1;
+    return view.row_count;
 }
 
 static inline int game_menu_repeat(int direction, int reset, double now, int *previous, double *repeat_at)
@@ -257,13 +269,7 @@ static inline game_menu_intent game_menu_read_pad(game_menu_edges *edges, const 
     /* A direction held through the transition must return to neutral before repeating. */
     intent.step = game_menu_repeat(direction, reset, pad->time, &edges->direction, &edges->repeat_at);
     intent.adjust = game_menu_repeat(horizontal, reset, pad->time, &edges->horizontal, &edges->horizontal_repeat_at);
-    if (reset || !axis) edges->stick_down_latched = false;
     if (!reset) {
-        // A diagonal stick movement can become down after the vertical navigation step.
-        if (stick_direction > 0 && -pad->y > fabsf(pad->x) && !edges->stick_down_latched) {
-            intent.stick_down_pressed = true;
-            edges->stick_down_latched = true;
-        }
         intent.pressed = (pad->buttons & ~edges->held) & ((1u << GAME_MENU_BUTTONS) - 1);
         const double dt = pad->time - edges->last_poll;
         const float elapsed = dt <= 0 ? 0 : (float)(dt < 0.05 ? dt : 0.05);

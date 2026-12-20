@@ -135,7 +135,7 @@ static void map_capture_hud(void *cpu, game_menu_view *view, const int32_t *sour
         target.bounds = hit;
         target.anchor_bounds = menu_surface_bounds(art, source, dest);
         target.button = control.button;
-        target.anchor = anchor;
+        target.anchor = control.button == GAME_MENU_VIEW ? GAME_MENU_STORE_PROMPT : anchor;
         target.enabled = 1;
         menu_register_control(view, target, view->surface);
     }
@@ -232,14 +232,11 @@ static void map_capture_events(void *cpu, game_menu_view *view, const int32_t *s
         event.widget = widget;
         event.hit_x = (int)(hit.x + hit.w * 0.5f);
         event.hit_y = (int)(hit.y + hit.h * 0.5f);
-        // The visible medallion extends beyond the touch box. The countdown overlaps its lower edge.
-        event.icon = {hit.x + hit.w * 0.02f, hit.y + hit.h * 0.01f, hit.w * 1.18f, hit.h * 1.18f};
-        event.timer = {hit.x + hit.w * 0.02f, hit.y + hit.h * 0.92f, hit.w * 1.47f, hit.h * 0.51f};
+        event.bounds = hit;
         if (widget == startup.map_event_selected) events.selected = events.count - 1;
     }
     if (events.count && view->owner == startup.map_events_owner) {
         events.open = true;
-        events.time = startup.input.menu_pad.time;
         view->screen = "select-event";
         view->input_owner = view->owner + 1; // Keep held map inputs outside the picker.
         view->modal = 1;
@@ -434,7 +431,7 @@ static void menu_capture_map(void *cpu, game_menu_view *view, const int32_t *sou
 static unsigned map_event_pointer_target(const game_map_event_layout &layout, unsigned count, int x, int y)
 {
     const game_menu_rect point = {(float)x, (float)y, 1, 1};
-    if (game_menu_contains(layout.back, point)) return GAME_MAP_EVENT_LIMIT + 1;
+    if (game_menu_contains(layout.close, point)) return GAME_MAP_EVENT_LIMIT + 1;
     for (unsigned i = 0; i < count; ++i)
         if (game_menu_contains(layout.cards[i], point)) return i + 1;
     return 0;
@@ -448,6 +445,11 @@ static int menu_update_map_events(const game_menu_view &view, game_menu_intent i
     if (intent.adjust > 0 && selected + 1 < events.count) ++selected;
 
     const auto layout = game_map_layout_events(view.surface, events.count);
+    if (startup.input.menu_mouse.active) {
+        const unsigned hovered = map_event_pointer_target(layout, events.count,
+            startup.input.menu_mouse.x, startup.input.menu_mouse.y);
+        if (hovered && hovered <= events.count) selected = hovered - 1;
+    }
     for (unsigned i = 0; i < startup.input.count; ++i) {
         const auto &input = startup.input.events[i];
         if (input.type == GAME_INPUT_KEY && input.action == GAME_KEY_BACK) intent.pressed |= 1u << GAME_MENU_B;

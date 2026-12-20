@@ -13,7 +13,7 @@ static const gameplay_advice_instruction *gameplay_tutorial_instruction(void *cp
 {
     if (!advice) return nullptr;
     const auto *text = static_cast<const char32_t *>(startup_host_ptr(cpu, advice + PLAY_ADVICE_TEXT));
-    // Advice can own either a catalog key or the already-resolved shovel instruction.
+    // Advice can own either a catalog key or an already-resolved instruction.
     size_t length = 0;
     while (length < 128 && text[length]) ++length;
     return length < 128 ? controller_tutorial_advice({text, length}) : nullptr;

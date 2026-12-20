@@ -60,6 +60,10 @@ int main()
     const auto *food = controller_tutorial_instruction(U"[PLANT_FOOD_TUTORIAL_1]");
     const auto *shovel = controller_tutorial_instruction(U"[ADVICE_CLICK_SHOVEL]");
     require_tutorial(food && food->button == GAME_MENU_Y, "Plant Food uses inline Y");
+    require_tutorial(controller_tutorial_advice(U"Drag the Plant Food onto the plant") == food,
+                     "resolved Plant Food lesson uses the controller instruction");
+    require_tutorial(controller_tutorial_advice(controller_tutorial_plain_text(*food)) == food,
+                     "already-localized Plant Food lesson keeps its inline Y");
     require_tutorial(shovel && shovel->button == GAME_MENU_B && std::u32string_view(shovel->text).find(U"hold") != std::u32string_view::npos,
                      "shovel uses hold B");
     require_tutorial(controller_tutorial_advice(U"Those backwards plants are in the way!\r\nDrag the shovel onto a plant to remove it!") == shovel,
