@@ -20,6 +20,9 @@ typedef struct {
     int sun_before, food_before;
     int last_sun, last_food;
     uint64_t measured_board;
+    uint64_t observed_board;
+    int observed_phase;
+    unsigned observed_controls;
     float held_x, held_y;
     bool advance_ready;
     const char *screen;
@@ -207,6 +210,32 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
                                          : audit.sun_before - menu_read_int(cpu, board + 0x184);
         } else if (key == "sun") actual = menu_read_int(cpu, board + 0x184);
         else if (key == "phase") actual = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
+        else if (key == "cursor") actual = view.gameplay.show_cursor;
+        else if (key == "shovel") actual = view.gameplay.shovel_enabled;
+        else if (key == "seeds") actual = (int)view.gameplay.seed_count;
+        else if (key == "plants") {
+            if (view.gameplay.board != board || !map_call_entry(PLAY_PLANT_AT_CELL)) return false;
+            actual = 0;
+            for (unsigned row = 0; row < view.gameplay.rows; ++row) {
+                for (unsigned column = 0; column < view.gameplay.columns; ++column) {
+                    actual += gameplay_plant_at_cell(cpu, column, row) != 0;
+                }
+            }
+        }
+        else if (key == "prompt-b" || key == "prompt-menu") {
+            actual = 0;
+            for (unsigned i = 0; i < view.target_count; ++i) {
+                const auto &target = view.targets[i];
+                if (target.button != (key == "prompt-b" ? GAME_MENU_B : GAME_MENU_MENU)) continue;
+                // Native touch bounds may include a few pixels beyond the lawn surface.
+                // The overlay clamps the glyph to the visible control rectangle.
+                const auto &rect = target.hit_bounds;
+                actual = target.enabled && !target.hide_prompt && rect.w > 0 && rect.h > 0 &&
+                         rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= audit.surface->width &&
+                         rect.y + rect.h <= audit.surface->height &&
+                         (key != "prompt-b" || target.anchor == GAME_MENU_SHOVEL_PROMPT);
+            }
+        }
         else if (key == "column") actual = cursor.column;
         else if (key == "row") actual = cursor.row;
         else if (key == "seed") actual = (int)cursor.seed;
@@ -220,18 +249,18 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
                      menu_read_int(cpu, active + PLAY_CURSOR_POSITION + 4) >= 0;
         } else if (key == "ready") actual = (view.gameplay.seed_ready >> cursor.seed) & 1;
         else if (key == "conveyor") actual = view.gameplay.conveyor;
-        else if (key == "inline-y") {
+        else if (key == "inline-y" || key == "inline-b") {
             const auto &label = view.inline_label;
             const auto &rect = label.bounds;
-            actual = label.kind == GAME_MENU_INLINE_TUTORIAL_ADVICE && label.button == GAME_MENU_Y &&
+            actual = label.kind == GAME_MENU_INLINE_TUTORIAL_ADVICE &&
+                     label.button == (key == "inline-y" ? GAME_MENU_Y : GAME_MENU_B) &&
                      rect.w > 0 && rect.h > 0 && rect.x >= 0 && rect.y >= 0 &&
                      rect.x + rect.w <= audit.surface->width && rect.y + rect.h <= audit.surface->height;
         }
         else if (key == "plant") {
             if (view.gameplay.board != board || cursor.board != board || cursor.column < 0 || cursor.row < 0 ||
                 !map_call_entry(PLAY_PLANT_AT_CELL)) return false;
-            const unsigned long long cell[] = {(unsigned)cursor.column, (unsigned)cursor.row};
-            actual = menu_query(cpu, PLAY_PLANT_AT_CELL, cell, 2) != 0;
+            actual = gameplay_plant_at_cell(cpu, (unsigned)cursor.column, (unsigned)cursor.row) != 0;
         } else if (key == "offer" || key == "buy") {
             const auto food = map_hud_widget(cpu, "UIPlantfood");
             if (!menu_has_type(cpu, food, GAME_HUD_FOOD_TYPE)) return false;
@@ -268,12 +297,38 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
         audit->screen = screen;
         audit->stable = 0;
         printf("audit screen: %s\n", screen);
-        if (board && view->gameplay.board == board) {
-            const auto level = gameplay_board_level(audit->cpu, board);
-            printf("audit board: %.*s phase=%d food=%d sun=%d\n", (int)level.size(), level.empty() ? "" : level.data(),
-                   menu_read_int(audit->cpu, board + PLAY_BOARD_PHASE),
-                   menu_read_int(audit->cpu, board + PLAY_BOARD_FOOD_COUNT) & 255,
-                   menu_read_int(audit->cpu, board + 0x184));
+        fflush(stdout);
+    }
+    const int phase = board ? menu_read_int(audit->cpu, board + PLAY_BOARD_PHASE) : 0;
+    if (board && (audit->observed_board != board || audit->observed_phase != phase)) {
+        audit->observed_board = board;
+        audit->observed_phase = phase;
+        const auto level = gameplay_board_level(audit->cpu, board);
+        printf("audit board: %.*s phase=%d food=%d sun=%d\n", (int)level.size(), level.empty() ? "" : level.data(),
+               phase, menu_read_int(audit->cpu, board + PLAY_BOARD_FOOD_COUNT) & 255,
+               menu_read_int(audit->cpu, board + 0x184));
+        const auto sun = map_hud_widget(audit->cpu, "UISunBank");
+        const auto shovel = map_hud_widget(audit->cpu, "UIShovel");
+        const auto pause = menu_read_pointer(audit->cpu, board + PLAY_BOARD_PAUSE_REGISTRY);
+        const unsigned long long args[] = {pause};
+        printf("audit board controls: captured=%d sun=%d shovel=%d paused=%d\n",
+               view->gameplay.board == board, sun ? menu_read_int(audit->cpu, sun + PLAY_UI_SHOWN) & 1 : 0,
+               shovel ? menu_read_int(audit->cpu, shovel + PLAY_UI_SHOWN) & 1 : 0,
+               pause ? (int)menu_query(audit->cpu, PLAY_BOARD_ANY_PAUSED, args, 1) : 0);
+        fflush(stdout);
+    }
+    unsigned controls = unsigned(view->gameplay.show_cursor) | (unsigned(view->gameplay.shovel_enabled) << 1);
+    for (unsigned i = 0; i < view->target_count; ++i)
+        if (view->targets[i].enabled) controls |= 1u << (view->targets[i].button + 2);
+    if (view->gameplay.board && controls != audit->observed_controls) {
+        audit->observed_controls = controls;
+        printf("audit gameplay controls: cursor=%d shovel=%d targets=0x%x\n",
+               view->gameplay.show_cursor, view->gameplay.shovel_enabled, controls >> 2);
+        for (unsigned i = 0; i < view->target_count; ++i) {
+            const auto &target = view->targets[i];
+            printf("audit prompt: button=%u bounds=%.0f,%.0f,%.0f,%.0f hidden=%d anchor=%u\n",
+                   target.button, target.bounds.x, target.bounds.y, target.bounds.w, target.bounds.h,
+                   target.hide_prompt, target.anchor);
         }
         fflush(stdout);
     }

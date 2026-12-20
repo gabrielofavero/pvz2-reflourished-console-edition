@@ -12,12 +12,11 @@ enum {
 static const gameplay_advice_instruction *gameplay_tutorial_instruction(void *cpu, uint64_t advice)
 {
     if (!advice) return nullptr;
-    const auto *key = static_cast<const char32_t *>(startup_host_ptr(cpu, advice + PLAY_ADVICE_TEXT));
-    if (*key != U'[') return nullptr;
-    // Native advice owns a terminated catalog key; bound reads to the longest expected key.
+    const auto *text = static_cast<const char32_t *>(startup_host_ptr(cpu, advice + PLAY_ADVICE_TEXT));
+    // Advice can own either a catalog key or the already-resolved shovel instruction.
     size_t length = 0;
-    while (length < 128 && key[length]) ++length;
-    return length < 128 ? controller_tutorial_instruction({key, length}) : nullptr;
+    while (length < 128 && text[length]) ++length;
+    return length < 128 ? controller_tutorial_advice({text, length}) : nullptr;
 }
 
 static void gameplay_capture_tutorial_advice(void *cpu, game_menu_view *view)

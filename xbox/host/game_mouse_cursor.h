@@ -724,7 +724,7 @@ public:
     {
         unsigned available = 0;
         if (!ready_) return available;
-        for (const unsigned button : {GAME_MENU_A, GAME_MENU_X, GAME_MENU_Y})
+        for (const unsigned button : {GAME_MENU_A, GAME_MENU_B, GAME_MENU_X, GAME_MENU_Y})
             if (buttons_[button].texture && buttons_[button].width == 143 && buttons_[button].height == 151)
                 available |= 1u << button;
         return available;

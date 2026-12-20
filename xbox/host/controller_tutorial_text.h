@@ -9,6 +9,7 @@ struct gameplay_advice_instruction {
     std::u32string_view key;
     const char32_t *text;
     unsigned button;
+    std::u32string_view native_text;
 };
 
 static constexpr gameplay_advice_instruction controller_tutorial_instructions[] = {
@@ -22,9 +23,12 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
     {U"[ADVICE_PLANT_SUNFLOWER2]", U"Select Sunflower with LB or RB and plant at least 3 with {button}", GAME_MENU_A},
     {U"[ADVICE_PLANT_SUNFLOWER3]", U"Select Sunflower with LB or RB; plant at least 3 with {button}", GAME_MENU_A},
     {U"[ADVICE_PLANT_SUNFLOWER4]", U"Select Sunflower with LB or RB; plant at least 3 with {button}", GAME_MENU_A},
-    {U"[ADVICE_CLICK_SHOVEL]", U"Move to the plant and hold {button} to dig it up", GAME_MENU_B},
-    {U"[ADVICE_CLICK_PLANT]", U"Hold {button} to dig up the selected plant", GAME_MENU_B},
-    {U"[ADVICE_KEEP_DIGGING]", U"Move to each marked plant and hold {button}", GAME_MENU_B},
+    {U"[ADVICE_CLICK_SHOVEL]", U"Move to the plant and hold {button} to dig it up", GAME_MENU_B,
+     U"Those backwards plants are in the way!\r\nDrag the shovel onto a plant to remove it!"},
+    {U"[ADVICE_CLICK_PLANT]", U"Hold {button} to dig up the selected plant", GAME_MENU_B,
+     U"Drag the shovel onto a plant to remove it!"},
+    {U"[ADVICE_KEEP_DIGGING]", U"Move to each marked plant and hold {button}", GAME_MENU_B,
+     U"Keep using the shovel to make room\r\nfor some Wall-nuts!"},
     {U"[ADVICE_KEEP_DIGGING_2]", U"Move to each marked plant and hold {button}", GAME_MENU_B},
     {U"[PLANT_FOOD_TUTORIAL_1]", U"Move to the marked plant and press {button} to feed it", GAME_MENU_Y},
     {U"[PLANT_FOOD_TUTORIAL_2]", U"Press {button} on a plant to take out those zombies", GAME_MENU_Y},
@@ -151,6 +155,17 @@ static std::u32string controller_tutorial_plain_text(const gameplay_advice_instr
     if (at != std::u32string::npos && instruction.button < GAME_MENU_BUTTONS)
         text.replace(at, token.size(), buttons[instruction.button]);
     return text;
+}
+
+static const gameplay_advice_instruction *controller_tutorial_advice(std::u32string_view text)
+{
+    if (const auto *instruction = controller_tutorial_instruction(text)) return instruction;
+    // Shovel advice stores the resolved English catalog text instead of its resource key.
+    for (const auto &instruction : controller_tutorial_instructions)
+        if (!instruction.native_text.empty() &&
+            (instruction.native_text == text || controller_tutorial_plain_text(instruction) == text))
+            return &instruction;
+    return nullptr;
 }
 
 #endif

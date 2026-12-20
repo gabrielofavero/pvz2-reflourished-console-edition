@@ -31,8 +31,8 @@
     "id": "shovel",
     "profile": "tutorial3",
     "screen": "Player's House • Shovel",
-    "controller": "Move to a plant and hold B until the tile clears.",
-    "steps": "title:a:gameplay/tutorial3,gameplay/tutorial3:seek-plant:gameplay/tutorial3?plant=1,gameplay/tutorial3?plant=1:hold=b*90:gameplay/tutorial3?plant=0"
+    "controller": "Check the green lawn cursor, shovel B and Pause prompts during the intro. Navigate with D-pad and stick, release a short B hold without digging, then hold B to remove all three plants and enter normal gameplay.",
+    "steps": "title:a:gameplay/tutorial3?phase=4&cursor=1&shovel=1&prompt-b=1&prompt-menu=1,gameplay/tutorial3?phase=4&cursor=1&shovel=1&prompt-b=1&prompt-menu=1:wait:gameplay/tutorial3?plants=3&seeds=0&inline-b=1,gameplay/tutorial3?plants=3&seeds=0&inline-b=1:down:gameplay/tutorial3?row=1&cursor=1,gameplay/tutorial3?row=1&cursor=1:up:gameplay/tutorial3?row=0&cursor=1,gameplay/tutorial3?row=0&cursor=1:hold=stick-down*90:gameplay/tutorial3?row=4&cursor=1,gameplay/tutorial3?row=4&cursor=1:hold=stick-up*90:gameplay/tutorial3?row=0&cursor=1,gameplay/tutorial3?row=0&cursor=1:wait:gameplay/tutorial3,gameplay/tutorial3:seek-plant:gameplay/tutorial3?plant=1&plants=3,gameplay/tutorial3?plant=1&plants=3:hold=b*2:gameplay/tutorial3?plant=1&plants=3&cursor=1,gameplay/tutorial3?plant=1&plants=3&cursor=1:hold=b*90:gameplay/tutorial3?plant=0&plants=2,gameplay/tutorial3?plant=0&plants=2:seek-plant:gameplay/tutorial3?plant=1&plants=2,gameplay/tutorial3?plant=1&plants=2:hold=b*90:gameplay/tutorial3?plant=0&plants=1,gameplay/tutorial3?plant=0&plants=1:seek-plant:gameplay/tutorial3?plant=1&plants=1,gameplay/tutorial3?plant=1&plants=1:hold=b*90:gameplay/tutorial3?plant=0&plants=0,gameplay/tutorial3?plant=0&plants=0:wait:gameplay/tutorial3?phase=5&cursor=1"
   },
   {
     "id": "plant-food",

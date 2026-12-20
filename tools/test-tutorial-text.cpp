@@ -62,10 +62,22 @@ int main()
     require_tutorial(food && food->button == GAME_MENU_Y, "Plant Food uses inline Y");
     require_tutorial(shovel && shovel->button == GAME_MENU_B && std::u32string_view(shovel->text).find(U"hold") != std::u32string_view::npos,
                      "shovel uses hold B");
+    require_tutorial(controller_tutorial_advice(U"Those backwards plants are in the way!\r\nDrag the shovel onto a plant to remove it!") == shovel,
+                     "resolved shovel intro selects the controller instruction");
+    require_tutorial(controller_tutorial_advice(controller_tutorial_plain_text(*shovel)) == shovel,
+                     "already-localized shovel advice keeps its inline B");
+    const auto *removal = controller_tutorial_advice(U"Drag the shovel onto a plant to remove it!");
+    const auto *repeat = controller_tutorial_advice(U"Keep using the shovel to make room\r\nfor some Wall-nuts!");
+    require_tutorial(removal && removal->button == GAME_MENU_B,
+                     "resolved shovel removal uses B");
+    require_tutorial(repeat && repeat->button == GAME_MENU_B,
+                     "resolved repeated shovel advice uses B");
+    require_tutorial(!controller_tutorial_advice(U"Those backwards zombies are in the way!"),
+                     "unrelated resolved advice is preserved");
     const auto *narrative = controller_tutorial_instruction(U"[NARRATIVE_ESCAPEROOT_LOD_1]");
     require_tutorial(narrative && std::u32string_view(narrative->text).find(U"{NPC_ENTER:winnie}{SAY:winnie}") == 0,
                      "narration control tags preserved");
     HeapDestroy(startup.heap);
     startup.heap = nullptr;
-    printf("PASS: %zu controller text keys, guest UTF-32 ownership, glyph fallbacks, narrative tags and unrelated text\n", keys.size());
+    printf("PASS: %zu controller text keys, resolved shovel advice, guest UTF-32 ownership, glyph fallbacks, narrative tags and unrelated text\n", keys.size());
 }

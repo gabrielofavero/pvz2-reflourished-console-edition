@@ -88,6 +88,16 @@ Device Portal confirmed installation of the signed x64 APPX. The silent desktop 
 
 Device Portal confirmed installation of the signed x64 APPX as `PvZ2Reflourished_1c7sm03v380bp`, version `0.16.80.0`. The signed package is retained in `out/dev-xbox/`, with a deployment record in `controller-tutorial-text-deployment.json`. The guest DLL and memory image match the verified 0.16.79.0 package; this update changes the host's tutorial localization and rendering copy. The silent text/ABI fixture passed for all 116 entries, and the catalog comparison verified every key and narrative control tag against all six shipped catalogs.
 
+### PC UWP build 0.16.84.0 — shovel lesson
+
+The shovel intro now enables lawn input from `UIShovel` while its sun counter is hidden. It shows the green tile corners, Pause and shovel B badges, and an inline B in the hold-to-dig instruction. The advice matcher accepts the resolved English shovel text as well as catalog keys. Hidden seed banks no longer publish packet focus or LB/RB hints.
+
+Holding B during `tutorial3` performs the native shovel selection and drag release, so the lesson receives its selection event and advances after the three removals. Ordinary gameplay keeps its existing shovel path. Plant occupancy now uses the native shovel's plant-manager lookup and grid-coordinate ABI; the previous query selected a different entity category.
+
+The silent controller replay passed at 1920×1080 and 3840×2160, with 1,583 and 1,569 draw callbacks respectively and no guest faults or dispatch misses. It verified D-pad and stick navigation, visible cursor and button prompts, hidden packets during the intro, inline B bounds, a short B hold that leaves the plant intact, plant counts 3 → 2 → 1 → 0, and advancement from phase 4 to phase 5. Captures from the actual host overlay were inspected, including the hold indicator. A disposable copy of the Day 2 fixture, with tutorial event 2 marked complete, opened the native Day 3 lesson; the original player saves were preserved. The Day 2 seed-selection regression also passed, and the silent text fixture passed all 116 catalog keys plus resolved shovel advice.
+
+Windows registered `PvZ2Reflourished.DevPC_wns4bc77s9tde`, version `0.16.84.0`. The installed executable matched the built host. A process-muted UWP launch reached the main menu with 480 presented frames and no faults; the prior audio-session mute state was restored at exit. The retained PC package is `out/dev-pc-uwp/PvZ2Reflourished.appx`, with its version and executable hash in `shovel-controller-deployment.json`. Replay reports, PNG evidence and smoke telemetry are under `out/shovel-controller/`. Disposable profiles, generated probes, raw frames and superseded PC packages were removed. Xbox packaging and deployment were outside this run's scope.
+
 ### Remaining verification
 
 - Run the saved-profile routes with matching checkpoints. Start with Egypt Days 2, 3 and 5, including empty-tile and empty-stock checks, retry, the Plant Food offer and decline, disabled purchases, and each power's native gesture. Multi-touch powers still need investigation.

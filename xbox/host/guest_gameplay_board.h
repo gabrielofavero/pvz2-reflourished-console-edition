@@ -6,7 +6,8 @@
 
 enum {
     PLAY_BOARD_DIMENSIONS = 0xd8, PLAY_BOARD_PHASE = 0xe0, PLAY_BOARD_LEVEL = 0xe8,
-    PLAY_BOARD_FOOD_COUNT = 0x140, PLAY_PLANT_AT_CELL = 0x8fcd6c, PLAY_APPLY_FOOD_AT_POSITION = 0xc34e8c,
+    PLAY_BOARD_FOOD_COUNT = 0x140, PLAY_PLANT_AT_CELL = 0x9b9c18, PLAY_APPLY_FOOD_AT_POSITION = 0xc34e8c,
+    PLAY_PLANT_MANAGER = 0x256ad20,
     PLAY_BOARD_ACTIVE_CURSORS = 0x3f0, PLAY_BOARD_PENDING_CURSOR = 0x408,
     PLAY_BOARD_CAMERA = 0x460, PLAY_BOARD_PAUSE_REGISTRY = 0x6c8,
     PLAY_CAMPAIGN_INTRO = 4, PLAY_PLAYING_LEVEL = 5, PLAY_LEVEL_WON = 7,
@@ -22,6 +23,7 @@ enum {
     PLAY_PACKET_SKIN_FOCUS_SIZE = 0xe8, PLAY_PACKET_SKIN_FOCUS_POSITION = 0xf0,
     PLAY_CURSOR_EVENT = 0x760a98, PLAY_CURSOR_CANCEL = 0x760f6c, PLAY_BOARD_CLEANUP = 0xab6bb0,
     PLAY_CURSOR_PLANT = 0x2491a60, PLAY_CURSOR_POSITION = 0x08, PLAY_CURSOR_PICKUP = 0x10,
+    PLAY_CURSOR_SHOVEL = 0x24d8b60,
     PLAY_CURSOR_FINISHED = 0x20, PLAY_CURSOR_TOKEN = 0x30, PLAY_CURSOR_PLANT_IMAGE = 0x40,
     PLAY_CURSOR_PLACEMENT_ALLOWED = 0x10c6600,
     PLAY_PLANT_IMAGE_PARENT = 0x68, PLAY_PLANT_ROW_OFFSET = 0xd4,
@@ -201,6 +203,8 @@ static std::string_view gameplay_board_level(void *cpu, uint64_t board)
     return {reinterpret_cast<const char *>(level + 1), size_t(level[0] >> 1)};
 }
 
+static bool gameplay_hud_visible(void *cpu, uint64_t widget);
+
 static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t board,
                                    const int32_t *source, const int32_t *dest)
 {
@@ -217,6 +221,8 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
         const char *ready_widget;
         if (level == "egypt2" || level == "egypt3") ready_widget = "UIPlantfood";
         else if (level == "egypt4" || level == "egypt5") ready_widget = "UIPowerupHolder";
+        // The shovel lesson hides the sun counter until its pre-planted lawn is cleared.
+        else if (level == "tutorial3") ready_widget = "UIShovel";
         else if (level.size() > 8 && level.substr(0, 8) == "tutorial") ready_widget = "UISunBank";
         else if (level == "pirate3" || level == "pirate11" || level == "pirate20" ||
                  level == "cowboy1" || level == "future17" || level == "beach23" ||
@@ -244,7 +250,9 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
         memset(gameplay_native.slot_handles, 0, sizeof gameplay_native.slot_handles);
         memset(gameplay_native.slot_packets, 0, sizeof gameplay_native.slot_packets);
     }
-    unsigned count = bank ? *(const uint8_t *)startup_host_ptr(cpu, bank + PLAY_BANK_SIZE) : 0;
+    // Hidden banks retain visible packet flags while the shovel intro is running.
+    const bool bank_visible = bank && gameplay_hud_visible(cpu, bank);
+    unsigned count = bank_visible ? *(const uint8_t *)startup_host_ptr(cpu, bank + PLAY_BANK_SIZE) : 0;
     uint64_t children = 0;
     const unsigned size = bank ? map_vector_size(cpu, bank + PLAY_BANK_CHILDREN, 8, 64, &children) : 0;
     if (count > size) count = size;
@@ -387,13 +395,21 @@ static gameplay_cell_position gameplay_center_of_cell(unsigned column, unsigned 
                PLAY_GRID_TOP + (int)row * PLAY_GRID_CELL_H + PLAY_GRID_CELL_H / 2};
 }
 
+static uint64_t gameplay_plant_at_cell(void *cpu, unsigned column, unsigned row)
+{
+    // Use the same plant lookup as the native shovel, with a pointer to a grid coordinate.
+    const int32_t cell[] = {(int32_t)column, (int32_t)row};
+    const unsigned long long args[] = {menu_read_pointer(cpu, kGuestModules[2].base + PLAY_PLANT_MANAGER),
+                                       startup_guest_ptr(cpu, cell)};
+    return menu_query(cpu, PLAY_PLANT_AT_CELL, args, 2);
+}
+
 static bool gameplay_can_feed_cell(void *cpu, uint64_t board, int column, int row)
 {
     if (gameplay_native.board != board || column < 0 || row < 0 ||
         (unsigned)column >= gameplay_native.grid.columns || (unsigned)row >= gameplay_native.grid.rows ||
         !*(const uint8_t *)startup_host_ptr(cpu, board + PLAY_BOARD_FOOD_COUNT)) return false;
-    const unsigned long long cell_args[] = {(unsigned)column, (unsigned)row};
-    return map_call_entry(PLAY_APPLY_FOOD_AT_POSITION) && menu_query(cpu, PLAY_PLANT_AT_CELL, cell_args, 2);
+    return map_call_entry(PLAY_APPLY_FOOD_AT_POSITION) && gameplay_plant_at_cell(cpu, (unsigned)column, (unsigned)row);
 }
 
 static bool gameplay_feed_cell(void *cpu, unsigned column, unsigned row)
@@ -410,6 +426,28 @@ static bool gameplay_shovel_cell(void *cpu, uint64_t board, unsigned column, uns
     const uint64_t app = gameplay_lawn_app(cpu);
     if (gameplay_native.board != board || !app || menu_read_pointer(cpu, app + MENU_APP_BOARD) != board ||
         column >= gameplay_native.grid.columns || row >= gameplay_native.grid.rows) return true;
+    if (menu_read_int(cpu, board + PLAY_BOARD_PHASE) == PLAY_CAMPAIGN_INTRO &&
+        gameplay_board_level(cpu, board) == "tutorial3") {
+        // The lesson also waits for the shovel button's native selection event.
+        // Perform its drag with the controller token, then release on the selected plant.
+        const auto shovel = map_hud_widget(cpu, "UIShovel");
+        game_menu_rect bounds;
+        if (!shovel || !map_hud_bounds(cpu, shovel, &bounds, 0x5c1788)) return true;
+        const auto press = menu_read_pointer(cpu, menu_read_pointer(cpu, shovel) + PLAY_PACKET_EVENT);
+        const auto &grid = gameplay_native.grid;
+        if (!startup_has_code(press) || !gameplay_pointer_event(cpu, press, shovel, GAME_TOUCH_DOWN,
+            (int)(bounds.x + bounds.w * 0.5f - grid.board_x),
+            (int)(bounds.y + bounds.h * 0.5f - grid.board_y))) return false;
+        auto cursor = gameplay_active_controller_cursor(cpu, board);
+        const bool dragging = cursor != 0;
+        if (!cursor) cursor = menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR);
+        if (!menu_has_type(cpu, cursor, PLAY_CURSOR_SHOVEL)) return true;
+        const auto position = gameplay_center_of_cell(column, row);
+        const int x = (int)(position.x * grid.app_scale), y = (int)(position.y * grid.app_scale);
+        const auto event = map_call_entry(PLAY_CURSOR_EVENT);
+        return event && gameplay_pointer_event(cpu, event, cursor, dragging ? GAME_TOUCH_MOVE : GAME_TOUCH_DOWN, x, y) &&
+               gameplay_pointer_event(cpu, event, cursor, GAME_TOUCH_UP, x, y);
+    }
     const uint64_t plant = map_call_entry(PLAY_SHOVEL_PLANT_AT_POSITION);
     const uint64_t grid_item = map_call_entry(PLAY_SHOVEL_GRID_ITEM_AT_POSITION);
     if (!plant || !grid_item) return true;
