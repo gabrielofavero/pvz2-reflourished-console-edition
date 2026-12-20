@@ -2,7 +2,7 @@
 
 | Status | Plans |
 |---|---|
-| [To do](to-do/) | [Playable level and lifecycle](to-do/playable-level-and-lifecycle.md), [Sideloadable release](to-do/sideloadable-release.md), [UI Improvement Pack 1](to-do/ui-improvement-pack-1.md), [Controller tutorial coverage](to-do/controller-tutorial-coverage.md) |
+| [To do](to-do/) | [Playable level and lifecycle](to-do/playable-level-and-lifecycle.md), [Sideloadable release](to-do/sideloadable-release.md), [UI Improvement Pack 1](to-do/ui-improvement-pack-1.md), [Controller tutorial coverage](to-do/controller-tutorial-coverage.md), [Two-player local co-op](to-do/two-player-co-op.md) |
 | [In progress](in-progress/) | [Main menu controller](in-progress/main-menu-controller.md), [First game frame and title screen validation](in-progress/first-game-frame-and-title-screen.md) |
 | [Done](done/) | [Console bring-up, AOT, and native startup](done/console-bring-up-and-native-startup.md) |
 | [Cancelled](cancelled/) | Empty |

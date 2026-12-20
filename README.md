@@ -15,25 +15,26 @@ And in case you are wondering how this is being done, it's an adaptation of [Ref
 ## What you can expect (Once it's done!)
 
 - The full **Plants vs. Zombies 2: Reflourished** game
-- Controller-optimized interfaces so that you can navigate each page with a controller. Some interactions will feel more natural than others, because at the end of the day it's still a mobile game design and I can't simply make drastic design choices to the detriment of the original game design
-- Controller-friendly gameplay very much inspired by how **Replanted** and the Legacy console ports worked
-- Very minor new settings and interface layouts. Just the bare minimum to improve accessibility.
+- **Controller-optimized interfaces** so that you can navigate each page with a controller. Some interactions will feel more natural than others, because at the end of the day it's still a mobile game design and I can't simply make drastic design choices to the detriment of the original game design
+- **Controller-friendly gameplay** very much inspired by how Replanted and the Legacy console ports work
+- **2-player co-op:** It's a simplified version compared with PvZ1, but a second player can select plants and plant them alongside the main player
 
 ## What is NOT in the port
 
 - **Multilingual support:** I really wanted to have the same supported languages as the base PvZ2, but the Reflourished mod itself only supports EN-US. And it's not as easy as picking the translations from the base game, as from what I could gather there are more than 20,000 new dialogues just for this mod! As a non-native speaker, believe me when I say I'm sorry for that, but it's basically a project on its own and I just cannot commit to it. And yes, I considered porting the base PvZ2 instead just due to this, but Reflourished is, at the end of the day, the best offline experience.
-- **Co-op, versus and modes from Replanted:** Kind of a missed opportunity since it's a core feature of Replanted, but that would mean basically doing new segments of a recompiled mod of a game. It would expand the project scope to a level that wouldn't be healthy for a single dev to take on.
+- **New gameplay modes:** Reflourished already expands the game quite a lot, so I won't be making anything extra in terms of content (sorry, no versus).
+- **Keyboard support:** The goal here is to create a console experience. Keyboard and mouse are already supported by many other solutions; the Darwin project supports them by default, as does [Gardenless](https://pvzge.com/en/). I understand that some PC players would like to use both keyboard and controller and switch between them on the fly, but supporting both would take too much work: I'd need to prevent the control schemes from conflicting, update interface prompts on the fly, and account for co-op.
 - **4K rendering or upscaled textures:** The game's original textures are closer to 2K, and rendering at 4K would add little to no detail to them. I'd rather leave this as is than do some weird AI upscale that might or might not please people.
 
 ## How to Install
 
-Once the game is released, 3 builds will be available: Xbox UWP, Windows UWP and Windows Portable .zip. For Xbox, you simply open Dev Mode, open the Developer Portal in your browser and install the file. Windows UWP is even simpler: click on the file, install and play. Zip is as you would expect: extract and the .exe is right there.
+Once the game is released, three builds will be available: Xbox UWP, Windows UWP and Windows Portable .zip. For Xbox, you simply open Dev Mode, open the Developer Portal in your browser and install the file. Windows is even simpler: if UWP, just run it. If zip, extract it first.
 
 And yes, you can build the game yourself with the dev.ps1 script in the project root, buuut I'm not going to give much info on that as it's not the intended way to play and you'll probably be greeted with an (even) more unstable version of the game.
 
 ## Current status
 
-You can find the latest updates on the [Dev Journal](./docs/dev-journal.md), but to sum thing up, game is in a semi-playable stage. Some leves work great, others need adjustments. The goal is to fix as many things as I can before thinking on a closed beta.
+You can find the latest updates on the [Dev Journal](./docs/dev-journal.md), but to sum things up, the game is in a semi-playable stage. Some levels work great, others need adjustments. The goal is to fix as many things as I can before thinking about a closed beta.
 
 No ETA on a stable release.
 
@@ -41,4 +42,4 @@ No ETA on a stable release.
 
 As you might have noticed, at no time did I mention that you need to provide your own assets etc etc. That's because we have everything here. All of the parent projects, Darwin and the original Reflourished APK, include everything, so we are keeping the same strategy. Under the [EA policy for PvZ modding](https://help.ea.com/en/articles/plants-vs-zombies/mod-policy/), our project fits what is considered acceptable, but if for some reason we lose the ability to have assets here, I'll work on an importer version instead.
 
-And yes, this is an AI-assisted project, as most of these ports / recomps are. Doing my best to not be a slop port tho.
+And yes, this is an AI-assisted project, as most of these ports/recompilations are. Doing my best not to make this a slop port, though.
