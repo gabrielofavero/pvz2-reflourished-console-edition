@@ -22,7 +22,7 @@
 
 # Long-running automated audits
 
-- Follow [the compatibility audit plan](docs/plans/to-do/automated-compatibility-audit.md)
+- Follow [the compatibility audit plan](docs/plans/in-progress/automated-compatibility-audit.md)
   when implementing or running broad content, gameplay, or screen sweeps.
 - Expose audit start/status/report/cancel/resume through the `audit-game`
   function in `dev.ps1`. Once implemented, prefer that development entry point;

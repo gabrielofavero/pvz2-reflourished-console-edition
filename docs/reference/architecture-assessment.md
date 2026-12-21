@@ -180,7 +180,7 @@ Source: [Darwin game-version migration notes](https://raw.githubusercontent.com/
 
 ## Recommended next scope: bounded architecture evaluation
 
-Do not commit to the entire [automated compatibility audit roadmap](../plans/to-do/automated-compatibility-audit.md)
+Do not commit to the entire [automated compatibility audit roadmap](../plans/in-progress/automated-compatibility-audit.md)
 before establishing that the execution architecture is becoming reliable.
 Use only the minimum runner and reporting infrastructure needed to produce
 repeatable evidence for this evaluation.

@@ -19,6 +19,37 @@ $pvz2Dev.XboxOut = Join-Path $pvz2Dev.Root 'out\dev-xbox'
 $pvz2Dev.PcUwpOut = Join-Path $pvz2Dev.Root 'out\dev-pc-uwp'
 . (Join-Path $pvz2Dev.Root 'scripts\xbox-package-identity.ps1')
 
+function audit-game {
+    [CmdletBinding()]
+    param(
+        [ValidateSet('Start','Status','Report','Cancel','Resume')][string]$Action = 'Start',
+        [string]$RunId,
+        [ValidateSet('smoke','all-level-load','mechanics','full','self-test')][string]$Suite = 'smoke',
+        [string[]]$Case,
+        [ValidateSet('aot','jit')][string]$Backend = 'aot',
+        [int[]]$Seed = @(0),
+        [ValidateSet('1280x720','1920x1080','3840x2160')][string]$Surface = '1280x720',
+        [ValidateRange(1,32)][int]$Workers = 1,
+        [ValidateRange(1,86400)][int]$CaseTimeoutSeconds = 120,
+        [ValidateRange(1,86400)][int]$StageTimeoutSeconds = 60,
+        [ValidateRange(1,604800)][int]$TotalTimeoutSeconds = 600,
+        [ValidateRange(16,1048576)][int]$ArtifactBudgetMB = 2048,
+        [string]$RoutesFile,
+        [string]$ProfileRoot,
+        [string]$Obb,
+        [string]$StartupCdnArchive,
+        [string]$Probe,
+        [string]$GuestDir,
+        [string]$AngleDir,
+        [string]$ParentRunId
+    )
+    $arguments = @{}
+    foreach ($key in $PSBoundParameters.Keys) { $arguments[$key] = $PSBoundParameters[$key] }
+    $arguments.WorkRoot = $pvz2Dev.WorkRoot
+    $arguments.Msys2Root = $pvz2Dev.Msys2Root
+    & (Join-Path $pvz2Dev.Root 'scripts\compatibility-audit.ps1') @arguments
+}
+
 function run-pc {
     [CmdletBinding()]
     param()

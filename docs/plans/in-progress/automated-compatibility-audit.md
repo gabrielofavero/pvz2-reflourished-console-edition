@@ -1,6 +1,18 @@
 # Automated compatibility audit implementation plan
 
-Status: **To do — planning only.** Created December 20, 2026.
+Status: **In progress — Phase 0 implementation and acceptance validation.**
+Created December 20, 2026. Updated December 21, 2026.
+
+Phase 0 now has `scripts/compatibility-audit.ps1`, the `audit-game` development
+command, and a Python 3.10+ Windows supervisor. See the
+[build guide](../../building.md#detached-compatibility-audits) for its current
+supported scope and `tools/test-compatibility-audit.py` for silent failure
+injection. Broad suites, JIT, deterministic seed injection, concurrent workers,
+inventory and scenario setup remain later-phase work and report blocked.
+The smoke catalog currently verifies menu transitions and board entry;
+ordinary gameplay completion is not established by the default routes.
+Survival across the end of an AI turn requires a real run and subsequent-turn
+inspection; launcher-exit survival alone does not complete that acceptance.
 
 ## Goal
 
@@ -27,8 +39,9 @@ behavior, completion, and console verification in the coverage report.
 | [Build environment](../../../scripts/build-environment.ps1) | Resolve the configured work root and canonical assets; reuse disk-space accounting and normal caches. Do not introduce another hard-coded work-root resolver. |
 | [Development commands](../../../dev.ps1) | Add the public `audit-game` command alongside the existing build/play commands. Forward to the standalone audit script using the already resolved repository and work-root configuration. |
 
-The launcher, inventory, scenario setup API, structured scenario format, and
-completion integration below are proposed work, not existing capabilities.
+The Phase 0 launcher is implemented with the limits described above. Inventory,
+scenario setup API, structured scenario format, and completion integration
+below remain proposed work, not existing capabilities.
 Implementation must inspect the current code and preserve unrelated local edits.
 
 ## Architecture and scope

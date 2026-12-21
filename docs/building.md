@@ -211,6 +211,98 @@ The existing interactive commands remain available: dot-source `dev.ps1`, then
 run `build-pc-uwp` or `build-xbox`. They install by default; `-PackageOnly` builds
 without deployment. `build-pc` is the separate portable desktop host.
 
+## Detached compatibility audits
+
+Phase 0 provides a Windows PowerShell 5.1-compatible entry point and requires
+Python 3.10 or later (already required by setup). It never builds or deploys
+missing prerequisites. Dot-source from any directory; custom work roots use
+the same build configuration as the other development commands:
+
+```powershell
+. 'D:\Gabriel\Documentos\Coding\games\pvz2-reflourished-xbox\dev.ps1' -WorkRoot D:\snx
+audit-game -Suite smoke -ProfileRoot <checkpoint-root> -Obb <canonical-obb> `
+  -StartupCdnArchive <canonical-startup-archive>
+audit-game -Action Status -RunId <id>
+audit-game -Action Report -RunId <id>
+audit-game -Action Cancel -RunId <id>
+audit-game -Action Resume -RunId <id>
+```
+
+The standalone `scripts/compatibility-audit.ps1` supports the same parameters
+and structured receipt/status/report objects; `Run` is its internal supervisor
+action. Start and Resume launch a hidden independent Python process, with a
+startup handshake bounded to ten seconds. Closing the shell leaves the run
+active. The receipt always distinguishes confirmed, unconfirmed, and failed
+startup; launching successfully does not establish test success.
+
+Large input hashes and resume verification run in detached preparation, with
+heartbeat and byte progress in status. Cases start only after all hashes are
+frozen/verified. A same-size input change can therefore block a resumed run
+after its launch receipt; inspect status to distinguish launch from acceptance.
+An interruption before initial hashes finish requires a new run, because the
+original byte identities were not frozen yet.
+
+Every receipt contains absolute dot-source and standalone commands, the run
+path under `out/compatibility-audit/<id>`, and a manual AI resume prompt.
+Read `status.json`, `report.md` and `ai-handoff.md` on the next turn. There is
+no configured automatic AI completion callback. Verify survival across an AI
+turn on the first real replay; process detachment alone cannot prove that.
+
+The initial smoke suite imports `settings`, `title-news`, and `play` from the
+existing route catalog. `play` verifies board entry, not ordinary gameplay
+completion. Use `-RoutesFile` and `-Case @('id','id')` for targeted existing
+controller/gameplay routes with matching checkpoint profiles. Each case gets
+a disposable profile; original player data is read only. `-Probe`, `-GuestDir`,
+`-AngleDir`, `-Obb`, and `-StartupCdnArchive` override inputs. Saved asset paths
+are reused for a matching work root. A profile must contain `No_Backup/pp.dat`
+and either its startup archive or an explicit canonical archive override.
+
+Only the AOT backend, one worker, normal rate, and default seed policy `[0]`
+are implemented. That policy does not inject a deterministic native RNG seed.
+JIT, other seeds/concurrency, and `all-level-load`, `mechanics`, and `full`
+produce explicit blocked results until their later phases exist. Empty,
+manual, unknown, duplicate, and over-32-step route selections cannot pass.
+Surface, case/stage timeouts, total time, artifact budget and parent-run
+reference are configurable. The 2 GiB artifact default includes pinned
+binaries and live scratch: increase it explicitly for larger inputs. Disk
+preflight aggregates repository, work-root and TEMP budgets by volume and
+reserves space for necessary private OBB/profile copies.
+
+The supervisor freezes source/asset/fixture identities and pins host/guest
+binaries in owned run storage (hard links on the same volume, verified copies
+otherwise), holding read pins during execution. A source
+or input change requires a new run. Resume retries interrupted/cancelled/blocked
+attempts, preserves history, and skips completed tests. Each worker belongs to
+a Windows kill-on-close job, so supervisor death stops its descendants. Status
+recovers dead supervisor identities, truncated final events, and owned scratch
+under an exclusive run lock. Cancel requests a cooperative stop; a two-second
+grace period then closes only the owned job. Logs exceeding 8 MiB block further
+work and remain intact, with an explicit finding rather than silent truncation.
+
+Reports separate execution state from `pass`, `fail`, and `incomplete`.
+Supervisor exit codes are 0 pass, 2 completed with test failures, 3 blocked,
+4 cancelled, 5 interrupted (recovery), and 6 supervisor/management failure.
+Status and Report are nonwaiting snapshots and return management success even
+for failed tests. The PowerShell entry point throws on failed launch/preflight
+after emitting the structured failure object. Desktop routes do not establish
+full-game or packaged Xbox coverage; no Xbox build is produced by this command.
+
+Silent failure-injection checks (no game assets or audio) are available via
+`python tools/test-compatibility-audit.py`. They cover crash isolation, timeout,
+tree cleanup, cancellation, resume, interrupted event recovery, changed-input
+rejection, evidence limits, and fresh Windows PowerShell invocation outside
+the repository. Reports are retained under the normal audit output directory.
+On slow machines, run the complete integration pass detached rather than
+keeping a foreground shell or AI turn open:
+
+```powershell
+audit-game -Suite self-test -Case integration -CaseTimeoutSeconds 1200 `
+  -StageTimeoutSeconds 1200 -TotalTimeoutSeconds 1500
+```
+
+Its case evidence contains `validation.stderr.log` with individual unittest
+results, and the normal terminal status records the test process exit code.
+
 ## Outputs and cleanup
 
 Canonical downloaded inputs live under `<WorkRoot>/inputs/reflourished-1.5.0`.
