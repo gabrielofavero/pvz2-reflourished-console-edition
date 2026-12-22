@@ -1,0 +1,2 @@
+# Python 3.10+; the pinned game's pgsr data uses Zstandard frames.
+zstandard==0.23.0

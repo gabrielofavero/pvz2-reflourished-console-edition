@@ -3,10 +3,16 @@
 Each run is short and bounded. Keep durable reports; remove owned test scratch.
 """
 import json
+import ctypes
+from contextlib import ExitStack
+import importlib.util
+import io
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import tarfile
 import time
 import unittest
 from unittest.mock import patch
@@ -28,6 +34,184 @@ def wait_for(run, predicate, seconds=60):
 
 class AuditTests(unittest.TestCase):
     runs = []
+
+    def test_detached_triage_exports_reproducible_group(self):
+        run = self.start(['pass', 'fail'], CaseTimeoutSeconds=30, StageTimeoutSeconds=30)
+        state = wait_for(run, lambda s: s['state'] in audit.TERMINAL)
+        self.assertEqual(state['verdict'], 'fail')
+        triage = audit.read(run / 'triage.json')
+        self.assertEqual(len(triage['groups']), 1)
+        group = triage['groups'][0]
+        self.assertEqual(group['rerun']['case_ids'], ['fail'])
+        path = run / 'triage' / group['id'] / 'rerun.json'
+        request = audit.expand_rerun_request(dict(Root=str(ROOT), RerunManifest=str(path)))
+        self.assertEqual(request['Suite'], 'self-test')
+        self.assertEqual(request['Case'], ['fail'])
+        self.assertEqual(request['BaselineRunId'], run.name)
+        self.assertTrue((path.parent / 'hint-candidates.json').is_file())
+
+    def test_resource_sampling_and_private_attempt_environment(self):
+        run = self.start(['isolation', 'isolation-second'], CaseTimeoutSeconds=30, StageTimeoutSeconds=30,
+                         CaseMemoryBudgetMB=256)
+        status = wait_for(run, lambda s: s['state'] in audit.TERMINAL)
+        self.assertEqual(status['verdict'], 'pass')
+        attempts = audit.results(run)
+        self.assertEqual(len(attempts), 2)
+        for attempt in attempts:
+            resource = attempt['resources']
+            self.assertTrue(resource['final_sample'])
+            self.assertGreater(resource['peak_job_commit_bytes'], 0)
+            self.assertGreater(resource['write_bytes'], 0)
+            private = audit.read(run / attempt['evidence'] / 'isolation.json')
+            self.assertIn(run / 'scratch' / attempt['case_id'] / '1', Path(private['temp']).parents)
+            self.assertFalse(Path(private['temp']).exists())
+        performance = audit.read(run / 'performance.json')
+        self.assertEqual(performance['measured_attempts'], 2)
+        self.assertEqual(performance['case_memory_budget_mb'], 256)
+        self.assertGreater(performance['peak_job_commit_bytes'], 0)
+        self.assertFalse((run / 'scratch').exists())
+
+    def test_scratch_budget_counts_only_private_copies(self):
+        root = ROOT / 'out' / 'fixture-budget'
+        fixture = root / 'checkpoint'
+        canonical = root / audit.OBB_REL
+        startup = root / 'startup.tar'
+        paths = {fixture / 'No_Backup/pp.dat': 10, fixture / 'No_Backup/1.5.0.main.tar': 100,
+                 fixture / 'Android/data/save': 20, canonical: 1000, startup: 40}
+        cfg = dict(audit.DEFAULTS, Obb=str(canonical), StartupCdnArchive=str(startup))
+        manifest = dict(config=cfg, inputs=[dict(path=str(p), size=n) for p, n in paths.items()])
+        self.assertEqual(audit.scratch_requirement(manifest, dict(fixture=str(fixture))), 70)
+        cfg['Obb'] = str(root / 'renamed.obb')
+        manifest['inputs'].append(dict(path=cfg['Obb'], size=1000))
+        self.assertEqual(audit.scratch_requirement(manifest, dict(fixture=str(fixture))), 1070)
+
+    def test_disk_budget_aggregates_same_volume_and_remaining_headroom(self):
+        config = dict(audit.DEFAULTS, Root=str(ROOT), WorkRoot=str(ROOT / 'work'), ArtifactBudgetMB=16)
+        with patch.object(audit, 'tree_size', return_value=1024), \
+                patch.object(audit.tempfile, 'gettempdir', return_value=str(ROOT / 'tmp')), \
+                patch.object(audit.shutil, 'disk_usage', return_value=type('Disk', (), {'free': 10 * 1024**3})()):
+            value = audit.storage(config, extra=2048, run=ROOT / 'out')
+            self.assertEqual(len(value['volumes']), 1)
+            self.assertEqual(value['remaining_artifact_bytes'], 16 * 1024**2 - 1024)
+            self.assertEqual(next(iter(value['volumes'].values()))['required_free_bytes'],
+                             1024**3 + 512 * 1024**2 + 16 * 1024**2 - 1024)
+            with self.assertRaisesRegex(RuntimeError, 'Artifact budget insufficient'):
+                audit.storage(config, extra=16 * 1024**2, run=ROOT / 'out')
+
+
+    def test_detached_inventory_publishes_discovery_without_runtime_credit(self):
+        spec = importlib.util.spec_from_file_location('inventory_fixtures', ROOT / 'tools/test-content-inventory.py')
+        fixtures = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fixtures)
+        with tempfile.TemporaryDirectory(prefix='audit-inventory-', dir=ROOT / 'out') as directory, ExitStack() as cleanup:
+            owned = Path(directory)
+            obb, startup = owned / 'input.obb', owned / 'startup.tar'
+            data = fixtures.rton(dict(objects=[dict(objclass='LevelDefinition', objdata=dict(Name='fixture'))]))
+            obb.write_bytes(fixtures.rsb([('PACKAGES\\LEVELS\\FIXTURE.RTON', data)]))
+            with tarfile.open(startup, 'w') as archive:
+                member = tarfile.TarInfo('levels/fixture.rton')
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+            run = self.start(['inventory'], Suite='inventory', Obb=str(obb), StartupCdnArchive=str(startup),
+                CaseTimeoutSeconds=30, StageTimeoutSeconds=30)
+            def release_pins():
+                status = audit.read(run / 'status.json')
+                if status['state'] not in audit.TERMINAL:
+                    audit.atomic(run / 'cancel.json', dict(requested_utc=audit.utc()))
+                wait_for(run, lambda s: not process.alive(s.get('supervisor')), seconds=15)
+            cleanup.callback(release_pins)
+            status = wait_for(run, lambda s: s['state'] in audit.TERMINAL)
+            self.assertEqual(status['verdict'], 'pass', status)
+            coverage = audit.read(run / 'coverage.json')
+            self.assertEqual(coverage['execution_kind'], 'static-discovery')
+            self.assertEqual(coverage['discovered_levels'], 1)
+            self.assertEqual(coverage['verified_routes'], 0)
+            self.assertEqual(coverage['runtime_levels_attempted'], 0)
+            generated = audit.read(run / 'cases/inventory/1/inventory.json')
+            self.assertEqual(generated['coverage']['initialized_levels'], 0)
+            self.assertTrue(all(i['sha256'] for i in generated['inputs']))
+            self.assertIn('Static inventory', (run / 'report.md').read_text())
+            # Terminal publication precedes releasing the supervisor's input pins.
+            wait_for(run, lambda s: not process.alive(s.get('supervisor')))
+
+    def test_snapshot_retries_remove_conflict_and_preserves_old_reader(self):
+        with tempfile.TemporaryDirectory(prefix='audit-retry-', dir=ROOT / 'out') as directory:
+            path = Path(directory) / 'status.json'
+            audit.atomic(path, dict(state='running'))
+            replace = process.replace_snapshot
+            attempts = []
+            def conflict_then_replace(temporary, destination):
+                attempts.append(1)
+                if len(attempts) == 1:
+                    raise ctypes.WinError(1175)
+                return replace(temporary, destination)
+            with process.shared_open(path) as old, patch.object(process, 'replace_snapshot', side_effect=conflict_then_replace):
+                audit.atomic(path, dict(state='completed'))
+                self.assertEqual(json.loads(old.read())['state'], 'running')
+            self.assertEqual(audit.read(path)['state'], 'completed')
+            self.assertEqual(len(attempts), 2)
+            self.assertFalse(list(Path(directory).glob('*.tmp')))
+
+    def test_snapshot_reader_allows_atomic_replacement(self):
+        with tempfile.TemporaryDirectory(prefix='audit-snapshot-', dir=ROOT / 'out') as directory:
+            path = Path(directory) / 'status.json'
+            audit.atomic(path, dict(state='running'))
+            with process.shared_open(path) as old:
+                audit.atomic(path, dict(state='completed'))
+                self.assertEqual(json.loads(old.read())['state'], 'running')
+                self.assertEqual(audit.read(path)['state'], 'completed')
+
+    def test_artifact_budget_ignores_files_removed_during_sampling(self):
+        with tempfile.TemporaryDirectory(prefix='audit-sampling-', dir=ROOT / 'out') as directory:
+            root = Path(directory)
+            (root / 'retained').write_bytes(b'evidence')
+            (root / 'removed').write_bytes(b'scratch')
+            original = os.stat
+            def disappearing_file(path, *args, **kwargs):
+                if Path(path).name == 'removed':
+                    raise FileNotFoundError(path)
+                return original(path, *args, **kwargs)
+            with patch.object(audit.os, 'stat', side_effect=disappearing_file):
+                self.assertEqual(audit.tree_size(root), len(b'evidence'))
+
+    def test_published_worker_result_survives_supervisor_recovery(self):
+        run = self.start(['child'], CaseTimeoutSeconds=30, StageTimeoutSeconds=30)
+        status = wait_for(run, lambda s: (run / 'cases/child/1/child.json').exists())
+        # Simulate a result published just before the worker's finally cleanup.
+        audit.atomic(run / 'cases/child/1/worker.json', dict(outcome='passed', finding=None,
+            milestones=['verified-destination'], requested_levels=[]))
+        subprocess.run(['taskkill', '/PID', str(status['supervisor']['pid']), '/F'], stdout=subprocess.DEVNULL, check=True)
+        wait_for(run, lambda _: not process.alive(status['supervisor']))
+        recovered = audit.recover(run)
+        self.assertEqual(recovered['state'], 'interrupted')
+        self.assertEqual([r['outcome'] for r in audit.results(run)], ['passed'])
+        self.assertEqual(audit.results(run)[0]['milestones'], ['verified-destination'])
+        self.assertFalse((run / 'scratch').exists())
+
+    def test_angle_dependencies_are_frozen_and_pinned(self):
+        with tempfile.TemporaryDirectory(prefix='audit-angle-', dir=ROOT / 'out') as directory:
+            root = Path(directory)
+            for name in ('run', 'guest', 'angle', 'probe', 'fixture/No_Backup'):
+                (root / name).mkdir(parents=True)
+            for name in ('guest/pvz2_native.dll', 'guest/pvz2_guest.img', 'angle/libEGL.dll',
+                         'angle/libGLESv2.dll', 'angle/libc++.dll', 'probe/aotprobe.exe',
+                         'fixture/No_Backup/pp.dat', 'startup.tar', 'input.obb'):
+                (root / name).write_bytes(b'fixture')
+            catalog = root / 'routes.json'
+            audit.atomic(catalog, [dict(id='settings', steps='title:menu:settings')])
+            cfg = dict(audit.DEFAULTS, Root=str(ROOT), WorkRoot=str(root), Assets=str(root),
+                ProfileRoot=str(root / 'fixture'), Probe=str(root / 'probe/aotprobe.exe'),
+                GuestDir=str(root / 'guest'), AngleDir=str(root / 'angle'), RoutesFile=str(catalog),
+                Obb=str(root / 'input.obb'), StartupCdnArchive=str(root / 'startup.tar'), Case=['settings'])
+            cases, inputs = audit.prepare(root / 'run', cfg)
+            dependency = root / 'angle/libc++.dll'
+            self.assertIn(str(dependency), [item['path'] for item in inputs])
+            audit.pin_binaries(root / 'run', dict(config=cfg))
+            self.assertEqual((root / 'run/pinned/angle/libc++.dll').read_bytes(), dependency.read_bytes())
+            dependency.write_bytes(b'new-build')
+            self.assertEqual((root / 'run/pinned/angle/libc++.dll').read_bytes(), b'fixture')
+            with self.assertRaisesRegex(RuntimeError, 'Pinned artifact changed'):
+                audit.pin_binaries(root / 'run', dict(config=cfg))
 
     def start(self, cases, **overrides):
         cfg = dict(audit.DEFAULTS, Root=str(ROOT), WorkRoot=str(ROOT.anchor + 'audit-test-work'),
@@ -105,6 +289,46 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(result['status']['planned'], 0)
         with self.assertRaisesRegex(RuntimeError, 'Invalid/duplicate'):
             audit.prepare(self.runs[-1], dict(cfg, Suite='self-test', Case=[]))
+
+    def test_recovery_rechecks_state_after_lock_contention(self):
+        # A competing recovery finishes after our initial read. Waiting for its
+        # real Windows lock must not overwrite the now-terminal state or events.
+        with tempfile.TemporaryDirectory(prefix='audit-recovery-', dir=ROOT / 'out') as directory:
+            run = Path(directory)
+            audit.atomic(run / 'status.json', dict(state='running', supervisor=None))
+            audit.atomic(run / 'receipt.json', dict(process=None))
+            script = """
+import sys, time
+from pathlib import Path
+import compatibility_audit as audit
+import audit_process as process
+run = Path(sys.argv[1])
+with process.Lock(run / 'run.lock'):
+    (run / 'locked').touch()
+    deadline = time.monotonic() + 10
+    while not (run / 'recovering').exists():
+        if time.monotonic() > deadline:
+            raise RuntimeError('Recovery did not reach lock acquisition')
+        time.sleep(.02)
+    audit.atomic(run / 'status.json', dict(state='completed', supervisor=None))
+"""
+            child = subprocess.Popen([sys.executable, '-c', script, str(run)],
+                cwd=ROOT / 'tools', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                wait_for(run, lambda _: (run / 'locked').exists(), seconds=10)
+                real_lock = process.Lock
+                def acquire(*args, **kwargs):
+                    (run / 'recovering').touch()
+                    return real_lock(*args, **kwargs)
+                with patch.object(process, 'Lock', side_effect=acquire), patch.object(audit, 'append') as append:
+                    self.assertEqual(audit.recover(run)['state'], 'completed')
+                    append.assert_not_called()
+                self.assertEqual(child.wait(timeout=5), 0)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                child.communicate(timeout=5)
 
     def test_evidence_limit_is_explicit(self):
         run = self.start(['flood'], CaseTimeoutSeconds=20, StageTimeoutSeconds=20)

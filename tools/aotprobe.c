@@ -433,9 +433,56 @@ typedef struct {
 } guest_answers;
 
 static guest_answers *g_guest;
+static bool g_audit_enabled;
+static void *(*g_jit_lookup)(uint64_t);
+static void (*g_jit_close)(void);
+
+static bool guest_jit_prepare_target(uint64_t pc)
+{
+    if (!g_jit_lookup) return false;
+    void *fn = g_jit_lookup(pc);
+    if (fn) {
+        printf("audit jit lookup: 0x%llx\n", (unsigned long long)pc);
+        fflush(stdout);
+    }
+    return fn != NULL;
+}
+
+#define PVZ2_AUDIT_RESOLVE_CODE(pc) guest_jit_prepare_target(pc)
+
+/* Write the stop before raising the guest exception: a killed worker may
+ * never reach the final startup summary. PC/LR are guest addresses. */
+static void guest_audit_event(void *cpu, const char *kind, uint64_t pc,
+                              uint32_t service, const char *name)
+{
+    if (!g_audit_enabled) return;
+    printf("audit host: kind=%s pc=0x%llx lr=0x%llx svc=%u name=%s\n", kind,
+           (unsigned long long)pc, cpu_x(cpu)[30], service, name);
+    fflush(stdout);
+}
+
+#define PVZ2_AUDIT_HOST_EVENT(cpu, kind, svc, name) \
+    guest_audit_event(cpu, kind, *(uint64_t *)((char *)(cpu) + SNX_CPU_PC), svc, name)
+
+static unsigned long long audit_epoch_us;
+static unsigned long long audit_clock_us(void)
+{
+    LARGE_INTEGER counter, frequency;
+    QueryPerformanceCounter(&counter);
+    QueryPerformanceFrequency(&frequency);
+    return (unsigned long long)((double)counter.QuadPart * 1000000.0 / (double)frequency.QuadPart);
+}
+
+static void audit_phase(const char *stage)
+{
+    if (!g_audit_enabled) return;
+    printf("audit phase: elapsed_us=%llu stage=%s\n", audit_clock_us() - audit_epoch_us, stage);
+    fflush(stdout);
+}
 
 #include "../xbox/host/guest_audio.h"
 #define PVZ2_AUDIO_LOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
+#define PVZ2_AUDIT_KEEP_LOAD_PROGRESS 1
 #include "../xbox/host/guest_startup.h"
 #include "../xbox/host/angle_surface.h"
 #include "aotprobe-screen-audit.h"
@@ -443,6 +490,7 @@ static guest_answers *g_guest;
 static void desktop_draw_progress(void *context, const char *step, unsigned long long obb_bytes_read)
 {
     (void)context;
+    if (strncmp(step, "read ", 5)) audit_phase(step);
     printf("guest lifecycle: %s", step);
     if (obb_bytes_read) printf(" (OBB bytes read: %llu)", obb_bytes_read);
     putchar('\n');
@@ -500,6 +548,7 @@ static void guest_svc(void *cpu, uint32_t imm)
         unsigned int len = 0;
         if (!hook_lookup(site, &slot, &tramp, &len)) {
             if (g_guest) g_guest->hook_miss++;
+            guest_audit_event(cpu, "hook-failure", site, imm, "A64HookFunction");
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
             startup_hook_failure(imm, site, replacement);
 #endif
@@ -509,6 +558,7 @@ static void guest_svc(void *cpu, uint32_t imm)
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
         if (startup.result && (!startup_has_code(replacement) || !startup_has_code(tramp) ||
             (imm == HOOK_SVC_A64HOOKV && (!x[2] || x[3] < len)))) {
+            guest_audit_event(cpu, "hook-failure", replacement, imm, "A64HookFunction");
             startup_hook_failure(imm, site, replacement);
         }
 #endif
@@ -544,6 +594,7 @@ static void guest_svc(void *cpu, uint32_t imm)
 
 static void guest_undef(void *cpu, uint64_t pc, uint32_t w)
 {
+    guest_audit_event(cpu, "undefined", pc, w, "instruction");
     (void)cpu;
     (void)w;
     if (g_guest && !g_guest->undef_pc) g_guest->undef_pc = pc;
@@ -554,6 +605,7 @@ static void guest_undef(void *cpu, uint64_t pc, uint32_t w)
 
 static void guest_brk(void *cpu, uint64_t pc, uint32_t imm)
 {
+    guest_audit_event(cpu, "breakpoint", pc, imm, "instruction");
     (void)cpu;
     (void)imm;
     if (g_guest && !g_guest->brk_pc) g_guest->brk_pc = pc;
@@ -564,6 +616,15 @@ static void guest_brk(void *cpu, uint64_t pc, uint32_t imm)
 
 static void guest_miss(void *cpu, uint64_t pc)
 {
+    if (g_jit_lookup) {
+        void *fn = g_jit_lookup(pc);
+        if (fn) {
+            guest_audit_event(cpu, "jit-discovery", pc, 0, "dispatch");
+            ((void (*)(void *, uint64_t))fn)(cpu, pc);
+            return;
+        }
+    }
+    guest_audit_event(cpu, "dispatch-miss", pc, 0, "dispatch");
     if (g_guest && !g_guest->miss_pc) g_guest->miss_pc = pc;
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
     startup_stop();
@@ -586,8 +647,11 @@ static void guest_wfe(void *cpu) { (void)cpu; }
 static void guest_poll(void *cpu) { (void)cpu; }
 
 static int run_real_guest(const char *dll_path, const char *img_path, guest_answers *a,
-                          int check_startup, const char *route)
+                          int check_startup, const char *route, bool scenario = false, bool jit = false)
 {
+    g_audit_enabled = route != NULL;
+    audit_epoch_us = audit_clock_us();
+    audit_phase("probe entry");
     memset(a, 0, sizeof *a);
     g_guest = a;
 
@@ -736,14 +800,41 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
             a->hook_miss == 0 &&
             a->svc_missing == 0 && a->miss_pc == 0 && a->undef_pc == 0;
     if (!check_startup || !a->ok) return a->ok;
+    audit_phase("guest image and hook preflight complete");
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
+    if (jit) {
+        const wchar_t *bridge = _wgetenv(L"PVZ2_AUDIT_JIT_DLL");
+        const wchar_t *ranges = _wgetenv(L"PVZ2_AUDIT_JIT_RANGES");
+        HMODULE jit_module = bridge ? LoadLibraryW(bridge) : NULL;
+        typedef int (*open_jit)(const void *, uint64_t, size_t, void **, uint64_t, uint64_t,
+                               const uint64_t *, void *const *, size_t, const wchar_t *);
+        open_jit open = jit_module ? (open_jit)GetProcAddress(jit_module, "audit_jit_open") : NULL;
+        g_jit_lookup = jit_module ? (void *(*)(uint64_t))GetProcAddress(jit_module, "audit_jit_lookup") : NULL;
+        g_jit_close = jit_module ? (void (*)(void))GetProcAddress(jit_module, "audit_jit_close") : NULL;
+        if (!open || !g_jit_lookup || !g_jit_close || !ranges ||
+            !open(img.bytes, img.base, img.size, disp, lo, hi, d->addresses, d->functions, d->count, ranges)) {
+            printf("audit scenario blocked: JIT bridge or executable ranges rejected\n");
+            return 0;
+        }
+        printf("audit backend: jit exploration with AOT seed entries\n");
+        fflush(stdout);
+    }
     guest_answers stops = {0};
     HMODULE egl = NULL, gles = NULL;
     angle_surface surface = {0};
     guest_startup_video video = {0};
     screen_audit audit = {0};
+    audit.scenario = scenario;
     unsigned width = 1280, height = 720;
     if (route) {
+        const char *pacing = getenv("PVZ2_AUDIT_PACING");
+        if (pacing && strcmp(pacing, "normal") && strcmp(pacing, "unpaced")) {
+            fprintf(stderr, "aotprobe: invalid audit pacing mode\n");
+            return 0;
+        }
+        audit.unpaced = pacing && !strcmp(pacing, "unpaced");
+        printf("audit pacing: %s\n", audit.unpaced ? "unpaced" : "normal");
+        fflush(stdout);
         const auto *size = getenv("PVZ2_AUDIT_SURFACE");
         if (size && (sscanf_s(size, "%ux%u", &width, &height) != 2 ||
                      width < 640 || width > 3840 || height < 360 || height > 2160)) {
@@ -768,12 +859,14 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
         video.gles = gles;
         video.progress = desktop_draw_progress;
         if (route) {
+            audit_phase("ANGLE surface ready");
             audit.surface = &surface;
             audit.cpu = cpu;
             video.context = &audit;
             video.menu_present = audit_menu;
             video.input = audit_input;
             video.present = audit_present;
+            video.clock_us = audit_clock_us;
             video.web_link = audit_web_link;
             video.inline_glyphs = (1u << GAME_MENU_BUTTONS) - 1;
         }
@@ -783,10 +876,16 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
                                                     route ? _wgetenv(L"PVZ2_AUDIT_PACKAGE_ROOT") : NULL,
                                                     check_startup - 1, width, height,
                                                     gles ? &video : NULL);
+    if (route) {
+        audit_phase("guest teardown complete");
+        audit_perf_report(&audit);
+    }
     g_guest = NULL;
+    if (g_jit_close) g_jit_close();
     angle_surface_close(&surface);
     if (gles) FreeLibrary(gles);
     if (egl) FreeLibrary(egl);
+    audit_phase("surface teardown complete");
     printf("Nimble JNI version: 0x%x\n", result.nimble_jni_version);
     printf("guest threads: started=%u exited=%u worker stop entry=0x%llx\n",
            result.threads_started, result.threads_exited, result.worker_entry);
@@ -805,7 +904,7 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
     printf("startup stops: miss=0x%llx undef=0x%llx brk=0x%llx\n",
            stops.miss_pc, stops.undef_pc, stops.brk_pc);
     if (stops.hook_miss || result.fault) return 0;
-    if (route) return audit.done;
+    if (route) return audit.done == 1;
     if (check_startup == 4) return result.frames_drawn != 0;
     if (check_startup == 3) return result.will_finish_ok;
     return check_startup == 2 ? result.launch_ok : result.ok;
@@ -853,9 +952,33 @@ static int mode_guest(const char *dll_path, const char *img_path, int check_star
 int main(int argc, char **argv)
 {
 #if defined(HAVE_GUEST) && defined(SNX_GUEST_CTORS_BEFORE_JNI)
+    if (argc == 2 && !strcmp(argv[1], "audit-capabilities")) {
+        puts("phase6-pacing-v1");
+        return 0;
+    }
+    if (argc == 3 && !strcmp(argv[1], "jit-bridge-test")) {
+        HMODULE module = LoadLibraryA(argv[2]);
+        int (*test)(void) = module ? (int (*)(void))GetProcAddress(module, "audit_jit_selftest") : NULL;
+        if (!test || !test()) return 1;
+        puts("JIT BRIDGE PASS");
+        return 0;
+    }
+    if (argc == 5 && (!strcmp(argv[1], "jit-audit") || !strcmp(argv[1], "jit-scenario-v1"))) {
+        guest_answers answers;
+        return run_real_guest(argv[2], argv[3], &answers, 4, argv[4], !strcmp(argv[1], "jit-scenario-v1"), true) ? 0 : 1;
+    }
     if (argc == 5 && !strcmp(argv[1], "audit")) {
         guest_answers answers;
         return run_real_guest(argv[2], argv[3], &answers, 4, argv[4]) ? 0 : 1;
+    }
+    if (argc == 5 && !strcmp(argv[1], "scenario-v1")) {
+        guest_answers answers;
+        return run_real_guest(argv[2], argv[3], &answers, 4, argv[4], true) ? 0 : 1;
+    }
+    if (argc == 3 && !strcmp(argv[1], "validate-scenario-v1")) {
+        screen_audit audit = {0};
+        audit.scenario = true;
+        return audit_parse(&audit, argv[2]) ? 0 : 2;
     }
 #endif
     if (argc == 4 && !strcmp(argv[1], "probe")) return mode_probe(argv[2], argv[3]);
@@ -867,6 +990,6 @@ int main(int argc, char **argv)
     fprintf(stderr,
             "usage: aotprobe probe <probe.dll> <probe.img>\n"
             "       aotprobe guest|startup|launch|lifecycle|draw <pvz2_native.dll> <pvz2_guest.img>\n"
-            "       aotprobe audit <pvz2_native.dll> <pvz2_guest.img> <screen:button:screen,...>\n");
+            "       aotprobe audit|scenario-v1 <pvz2_native.dll> <pvz2_guest.img> <screen:button:screen,...>\n");
     return 2;
 }

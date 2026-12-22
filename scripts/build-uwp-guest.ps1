@@ -12,9 +12,9 @@ $translatorDir = Join-Path $config.WorkRoot 'dev-xbox-translator'
 $receipt = Join-Path $guestDir 'pvz2-build.json'
 $generated = @('snx_offsets.h', 'aot_probe_pcs.h', 'guest_pcs.h', 'guest_stub_symbols.h', 'hook_table.h')
 $paths = @($PSCommandPath, $Layout, (Join-Path $config.Root 'build-lock.json'))
-foreach ($relative in @('scripts\build-translator.ps1', 'scripts\build-guest.ps1', 'scripts\build-aot-probe.ps1',
+foreach ($relative in @('scripts\build-translator.ps1', 'scripts\build-guest.ps1', 'scripts\guest-headers.ps1', 'scripts\build-aot-probe.ps1',
     'tools\snxtl\main.c', 'tools\snxtl\CMakeLists.txt', 'patches\scarletnx\0001-portable-windows-aot.patch', 'tools\build-hooks.py', 'tools\elf-image.py',
-    'tools\verify-aot-coverage.py', 'tools\test-elf-image.py', 'tools\abi_offsets.c', 'tools\aotprobe.c', 'tools\aotprobe-screen-audit.h',
+    'tools\verify-aot-coverage.py', 'tools\aot_audit.py', 'tools\test-elf-image.py', 'tools\abi_offsets.c', 'tools\aotprobe.c', 'tools\aotprobe-screen-audit.h',
     'deps\reflourished-darwin\data\hooks-1.5.0.json', 'xbox\aot\startup-coverage-1.5.0.json',
     'deps\reflourished-darwin\runtime\win\x64\scarletnx\scarletnx.patch')) { $paths += Join-Path $config.Root $relative }
 $paths += Get-ChildItem -LiteralPath (Join-Path $config.Root 'tools\probe-guest') -File | Select-Object -ExpandProperty FullName

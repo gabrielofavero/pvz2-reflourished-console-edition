@@ -2,18 +2,27 @@
 # SPDX-License-Identifier: MIT
 [CmdletBinding()]
 param(
-    [ValidateSet('Start','Run','Status','Cancel','Resume','Report')][string]$Action = 'Start',
+    [ValidateSet('Start','Run','Status','Cancel','Resume','Report','Triage','Gate')][string]$Action = 'Start',
     [string]$RunId,
-    [ValidateSet('smoke','all-level-load','mechanics','full','self-test')][string]$Suite = 'smoke',
+    [ValidateSet('smoke','inventory','scenario','all-level-load','all-level-play','mechanics','full','xbox','self-test')][string]$Suite = 'smoke',
     [string[]]$Case,
+    [switch]$PlanOnly,
+    [switch]$SkipIfBusy,
     [string]$WorkRoot,
     [string]$Msys2Root,
     [ValidateSet('aot','jit')][string]$Backend = 'aot',
     [int[]]$Seed = @(0),
-    [ValidateSet('1280x720','1920x1080','3840x2160')][string]$Surface = '1280x720',
+    [ValidateRange(0,2147483647)][int]$ExplorationSeed = 0,
+    [ValidateRange(0,64)][int]$GeneratedCases = 8,
+    [ValidateRange(0,16)][int]$ExplorationCases = 4,
+    [ValidateSet('640x360','1280x720','1920x1080','3840x2160')][string]$Surface = '1280x720',
+    [ValidateSet('normal','unpaced')][string]$Pacing = 'normal',
+    [ValidateRange(0,1048576)][int]$CaseMemoryBudgetMB = 0,
     [ValidateRange(1,32)][int]$Workers = 1,
     [ValidateRange(1,86400)][int]$CaseTimeoutSeconds = 120,
     [ValidateRange(1,86400)][int]$StageTimeoutSeconds = 60,
+    [ValidateRange(1,86400)][int]$DiscoveryTimeoutSeconds = 1800,
+    [ValidateRange(1,86400)][int]$GameplayIdleTimeoutSeconds = 180,
     [ValidateRange(1,604800)][int]$TotalTimeoutSeconds = 600,
     [ValidateRange(16,1048576)][int]$ArtifactBudgetMB = 2048,
     [string]$RoutesFile,
@@ -22,8 +31,19 @@ param(
     [string]$StartupCdnArchive,
     [string]$Probe,
     [string]$GuestDir,
+    [string]$JitDir,
+    [string]$AotIdentity,
     [string]$AngleDir,
-    [string]$ParentRunId
+    [string]$InventoryDependencies,
+    [string]$InventoryFile,
+    [string]$XboxPackage,
+    [string]$ConsoleIp,
+    [string]$XboxObservations,
+    [string]$AfterRunId,
+    [string]$ParentRunId,
+    [string]$BaselineRunId,
+    [string]$RerunManifest,
+    [ValidateRange(1,86400)][int]$GateMaxSeconds
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'build-environment.ps1')
@@ -35,11 +55,13 @@ if ($LASTEXITCODE) { throw 'Compatibility audits require Python 3.10 or later; n
 $request = @{}
 foreach ($key in $PSBoundParameters.Keys) { $request[$key] = $PSBoundParameters[$key] }
 $request.Action = $Action
+if ($PSBoundParameters.ContainsKey('PlanOnly')) { $request.PlanOnly = [bool]$PlanOnly }
+if ($PSBoundParameters.ContainsKey('SkipIfBusy')) { $request.SkipIfBusy = [bool]$SkipIfBusy }
 $request.Root = $configuration.Root
 $request.WorkRoot = $configuration.WorkRoot
 $request.Assets = $configuration.Assets
 $savedPath = Join-Path $configuration.Root 'out\build-config.json'
-if (Test-Path -LiteralPath $savedPath) {
+if (-not $RerunManifest -and (Test-Path -LiteralPath $savedPath)) {
     $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
     if ($saved.WorkRoot -eq $configuration.WorkRoot) {
         foreach ($name in @('Obb','StartupCdnArchive')) {

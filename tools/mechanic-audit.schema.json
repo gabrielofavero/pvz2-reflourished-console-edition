@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mechanic audit catalog v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "requirements",
+    "claims",
+    "scenario_routes",
+    "unlocked_screen_routes",
+    "exploration_routes",
+    "confirmation_routes",
+    "combinations",
+    "direct_tutorial_routes",
+    "direct_level_overrides",
+    "manual_requirements"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "requirements": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/requirement"
+      }
+    },
+    "claims": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/route-reference"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "$ref": "#/$defs/claim"
+        }
+      }
+    },
+    "combinations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/combination"
+      }
+    },
+    "confirmation_routes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/route-reference"
+      }
+    },
+    "scenario_routes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    },
+    "unlocked_screen_routes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    },
+    "exploration_routes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    },
+    "direct_tutorial_routes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    },
+    "direct_level_overrides": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-z0-9_-]{1,64}$"
+      }
+    },
+    "manual_requirements": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/route-reference"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "route-reference": {
+      "type": "string",
+      "pattern": "^(tutorial|confirmation|screen|scenario)/[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "tier": {
+      "enum": [
+        "construction",
+        "activation",
+        "behavior",
+        "transition"
+      ]
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "requirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "behavior",
+        "tier",
+        "gap"
+      ],
+      "properties": {
+        "family": {
+          "$ref": "#/$defs/id"
+        },
+        "behavior": {
+          "$ref": "#/$defs/text"
+        },
+        "tier": {
+          "$ref": "#/$defs/tier"
+        },
+        "gap": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requirement",
+        "tier",
+        "milestone",
+        "description",
+        "features"
+      ],
+      "properties": {
+        "requirement": {
+          "$ref": "#/$defs/id"
+        },
+        "tier": {
+          "$ref": "#/$defs/tier"
+        },
+        "milestone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 95
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        },
+        "features": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        }
+      }
+    },
+    "combination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "suffix",
+        "requirement",
+        "tier",
+        "description"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "source": {
+          "$ref": "#/$defs/route-reference"
+        },
+        "suffix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4095
+        },
+        "requirement": {
+          "$ref": "#/$defs/id"
+        },
+        "tier": {
+          "$ref": "#/$defs/tier"
+        },
+        "description": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    }
+  }
+}

@@ -41,8 +41,13 @@ enum {
     MENU_EDITOR_RELEASE = 0x69b830, MENU_CONFIRM_RELEASE = 0x10de658,
     MENU_EDITOR_KEYBOARD_DONE = 0x69ad20, MENU_EDITOR_VALIDATE = 0x69b838,
     MENU_EDIT_WIDGET_DISMISS_RETURN = 0x165f6c0,
-    // libRFLib.so 1.5.0-R02; BASE's delegates are at different addresses.
-    MENU_R02_SKIP_NO = 0x3bb980, MENU_R02_SKIP_YES = 0x3b8340,
+    // The desktop audit builder selects the verified cached BASE variant by
+    // library hash. The standard R02 host keeps its existing delegate offsets.
+#ifdef PVZ2_AUDIT_RFLIB_BASE
+    MENU_RFLIB_SKIP_NO = 0x3bac04, MENU_RFLIB_SKIP_YES = 0x3b75c4,
+#else
+    MENU_RFLIB_SKIP_NO = 0x3bb980, MENU_RFLIB_SKIP_YES = 0x3b8340,
+#endif
     MENU_SCROLL_SET_OFFSET = 0x1692b44,
     MENU_SCROLL_CONTENT = 0xc8, MENU_SCROLL_OFFSET = 0x150, MENU_SCROLL_MINIMUM = 0x1c4,
     MENU_SCROLL_MAXIMUM = 0x1cc, MENU_SCROLL_AXES = 0x1d4,
@@ -917,7 +922,18 @@ static void menu_capture_confirmation(void *cpu, game_menu_view *view, const int
     const uint64_t negative_pc = menu_confirm_handler(cpu, buttons, left);
     const uint64_t positive_pc = menu_confirm_handler(cpu, buttons, right);
     const uint64_t pvz2 = kGuestModules[2].base, rfl = kGuestModules[3].base;
-    const bool skip_base_game = negative_pc == rfl + MENU_R02_SKIP_NO && positive_pc == rfl + MENU_R02_SKIP_YES;
+    bool skip_base_game = negative_pc == rfl + MENU_RFLIB_SKIP_NO && positive_pc == rfl + MENU_RFLIB_SKIP_YES;
+#ifdef PVZ2_AUDIT_RFLIB_BASE
+    if (skip_base_game) {
+        static const uint8_t no_code[] = {0x68, 0x15, 0x00, 0xb0, 0x08, 0x01, 0x47, 0xf9,
+            0x09, 0xec, 0x86, 0x52, 0x29, 0x4b, 0xa0, 0x72};
+        static const uint8_t yes_code[] = {0xff, 0xc3, 0x01, 0xd1, 0xfe, 0x13, 0x00, 0xf9,
+            0xfa, 0x67, 0x03, 0xa9, 0xf8, 0x5f, 0x04, 0xa9};
+        skip_base_game = startup_has_code(negative_pc) && startup_has_code(positive_pc) &&
+            !memcmp(startup_host_ptr(cpu, negative_pc), no_code, sizeof no_code) &&
+            !memcmp(startup_host_ptr(cpu, positive_pc), yes_code, sizeof yes_code);
+    }
+#endif
     const bool delete_profile = negative_pc == pvz2 + 0x69b6d0 && positive_pc == pvz2 + 0x69b820;
     if (!skip_base_game && !delete_profile) return;
     view->screen = skip_base_game ? "skip-base-game" : "delete-confirmation";

@@ -257,10 +257,11 @@ a disposable profile; original player data is read only. `-Probe`, `-GuestDir`,
 are reused for a matching work root. A profile must contain `No_Backup/pp.dat`
 and either its startup archive or an explicit canonical archive override.
 
-Only the AOT backend, one worker, normal rate, and default seed policy `[0]`
-are implemented. That policy does not inject a deterministic native RNG seed.
-JIT, other seeds/concurrency, and `all-level-load`, `mechanics`, and `full`
-produce explicit blocked results until their later phases exist. Empty,
+The AOT acceptance backend and explicit desktop JIT discovery backend use one
+worker, normal pacing by default, and seed policy `[0]`. The seed policy
+retains the native game's uncontrolled RNG.
+Native RNG seed injection, concurrency, and `full` remain later-phase
+work. The `all-level-load`, `all-level-play`, and `mechanics` suites are available. Empty,
 manual, unknown, duplicate, and over-32-step route selections cannot pass.
 Surface, case/stage timeouts, total time, artifact budget and parent-run
 reference are configurable. The 2 GiB artifact default includes pinned
@@ -269,8 +270,10 @@ preflight aggregates repository, work-root and TEMP budgets by volume and
 reserves space for necessary private OBB/profile copies.
 
 The supervisor freezes source/asset/fixture identities and pins host/guest
-binaries in owned run storage (hard links on the same volume, verified copies
-otherwise), holding read pins during execution. A source
+binaries as independent hash-verified copies in owned run storage, holding
+read pins during execution. A preflight runs the silent guest guard and hook
+self-test once before replaying cases. A rejected pair blocks the run and
+preserves `probe-preflight.stdout.log` and `probe-preflight.stderr.log`. A source
 or input change requires a new run. Resume retries interrupted/cancelled/blocked
 attempts, preserves history, and skips completed tests. Each worker belongs to
 a Windows kill-on-close job, so supervisor death stops its descendants. Status
@@ -289,7 +292,8 @@ full-game or packaged Xbox coverage; no Xbox build is produced by this command.
 
 Silent failure-injection checks (no game assets or audio) are available via
 `python tools/test-compatibility-audit.py`. They cover crash isolation, timeout,
-tree cleanup, cancellation, resume, interrupted event recovery, changed-input
+tree cleanup, cancellation, resume, interrupted event recovery (including
+Windows lock-release contention and concurrent recovery), changed-input
 rejection, evidence limits, and fresh Windows PowerShell invocation outside
 the repository. Reports are retained under the normal audit output directory.
 On slow machines, run the complete integration pass detached rather than
@@ -302,6 +306,277 @@ audit-game -Suite self-test -Case integration -CaseTimeoutSeconds 1200 `
 
 Its case evidence contains `validation.stderr.log` with individual unittest
 results, and the normal terminal status records the test process exit code.
+Keep repository sources unchanged until this integration run finishes: its
+nested test runs deliberately reject source fingerprint changes. Recovery
+waits up to three seconds for a departing supervisor's lock and rereads the
+state under that lock before changing results or removing owned scratch.
+Snapshot readers share deletion and writers use Windows `ReplaceFileW` for
+existing snapshots so concurrent status reads do not block publication. The
+reader retries transient missing snapshots, and publication retries sharing
+errors including Windows error 1175 without discarding the prior result. The
+runner freezes and pins all DLLs beside the configured ANGLE libraries,
+including their C++ runtime dependencies.
+Repository fingerprint checks invoke Git with no console so a detached resume
+does not inherit console-control events from its launching environment.
+
+### Static content inventory
+
+`tools/content_inventory.py` reads the canonical OBB and startup tar directly;
+it does not extract archives or change profiles. It supports the pinned RSB v4,
+pgsr Zstandard/stored data and RTON v1 formats. Install its small reader dependency
+in an ignored project directory:
+
+```powershell
+python -m pip install --target out/content-inventory-deps -r tools/content-inventory-requirements.txt
+. ./dev.ps1
+audit-game -Suite inventory -Obb '<canonical OBB>' -StartupCdnArchive '<canonical startup tar>' `
+  -CaseTimeoutSeconds 1200 -StageTimeoutSeconds 300 -TotalTimeoutSeconds 3600
+python tools/test-content-inventory.py
+```
+
+Use the normal receipt's `Status`, `Report`, `Cancel`, and `Resume` commands.
+This suite runs detached through the same supervisor as smoke audits, freezes
+archive/dependency hashes, reads the canonical inputs in place, and persists
+progress during extraction and feature mapping. `-InventoryDependencies`
+overrides the default `out/content-inventory-deps` package directory; the required
+reader version is checked without installing it implicitly. Missing inputs
+or dependencies produce a blocked preflight, without building the game.
+
+The case evidence contains `inventory.json`, `inventory-summary.json` and
+`inventory-report.md`, linked from the main run report. Extraction errors make
+the discovery task fail while retaining its usable records and findings.
+Runtime routes and levels verified remain zero even when discovery succeeds.
+Cancellation/timeout and hard-kill recovery remove temporary publication files;
+resumption retries unfinished discovery in a fresh attempt with the same frozen
+inputs. A completed discovery attempt is retained rather than recomputed.
+`tools/content_inventory.py` remains a synchronous library/CLI for small,
+bounded fixtures; use the supervised suite for canonical assets.
+
+The versioned output contract is `tools/content-inventory.schema.json` (v2,
+with v1 report compatibility). Each effective file has provenance
+and a digest; startup members override matching `packages/` paths from the OBB.
+The inventory includes level load case IDs, referenced definitions, class-based
+feature candidates, overrides, duplicates, extraction errors and unresolved
+references. Comment-like objects without a class remain visible as unclassified
+findings. Unknown encodings and duplicate object keys are extraction errors.
+RTON resource references are supported as both values and object keys; key
+references participate in dependency resolution and feature discovery. Identical
+duplicate values are decoded and logged with their offsets. Conflicting values
+remain extraction errors, since native duplicate-key semantics are unverified.
+Map nodes, level transitions, quest definitions, and scheduled level-of-the-day
+records supply explicit entry references. Hidden/disabled flags and schedule
+timestamps are evidence only. No live clock or service is queried. Entries
+without a reference or verified reachability stay unknown, and unavailable
+level files have stable blocked discovery case IDs. The module and feature
+matrix includes individual plant, zombie, grid-item and effect-object aliases
+with unmapped candidates retained. Typed entity string fields and object UIDs
+participate in reference resolution where their namespace is known.
+
+### Desktop scenario setup (Phase 2)
+
+`audit-game -Suite scenario` uses `scripts/scenario-audit.json` and the
+versioned scenario/fixture contract `tools/scenario-audit.schema.json`.
+Use `-RoutesFile` for another scenario catalog. A scenario has a fixture and
+ordered stages with a source assertion, action, destination assertion and
+optional bounded repeat. `legacy_route` imports existing controller route
+strings with their original native predicates. Expanded routes must fit the
+probe's 32-step and 4,095-byte limits; invalid routes fail preflight.
+
+```powershell
+. ./dev.ps1
+./scripts/build-audit-probe.ps1
+audit-game -Suite scenario -InventoryFile '<inventory.json from a canonical run>' `
+  -ProfileRoot '<tutorial day-two checkpoint root>' -Obb '<canonical OBB>' `
+  -StartupCdnArchive '<canonical startup tar>' -CaseTimeoutSeconds 180 `
+  -StageTimeoutSeconds 120 -TotalTimeoutSeconds 3600 -ArtifactBudgetMB 4096
+python tools/test-scenario-catalog.py -q
+```
+
+The probe must be rebuilt explicitly with `scenario-v1` support.
+`build-audit-probe.ps1` reuses the existing guest cache and regenerates the
+probe's private headers from that guest's symbols, stubs, and baked hook table.
+It publishes the desktop executable only after its silent guest self-test
+passes. This avoids using repository-generated headers from a different
+translation. No new Xbox package is needed for this development control path.
+`validate-scenario-v1` checks the compiled route without starting the guest.
+
+Direct entry accepts unique decoded level IDs from the inventory, verifies its
+OBB/startup hashes against the frozen audit inputs, and issues a single native
+level transition on the main game thread after observing a stable title or
+world-map state. The adapter pins the libPVZ2 build ID and entry prologue;
+the supervisor records the precise guest image, DLL and probe SHA256 hashes.
+An initialization assertion requires the requested board ID, positive native
+board dimensions and captured narration, plant chooser or gameplay UI. A
+tutorial scenario can instead declare `?ui=tutorial-choice/play-through` and
+verify phase-four board identity and native dialog focus before taking the
+controller action into gameplay. A different initialized board fails
+immediately. Missing or ambiguous IDs are
+blocked before guest execution. A load request with no qualifying native UI
+within the budget times out. Controller routes retain their own assertions.
+
+Fixtures are disposable copies of explicit checkpoints or fresh empty save
+directories with the canonical startup archive. The default catalog includes
+representative direct-entry candidates, a day-two controller-entry regression,
+and a fresh onboarding/first-play route. A replay checkpoint can declare
+`expected_saved_level`; the worker verifies the decoded save field before
+launch and retains only level and tutorial-flag progression evidence from its
+disposable save before and after the scenario. The day-two replay fixture
+requires `tutorial2` and directly enters `tutorial1`; the separate normal
+title entry proves that the checkpoint starts Tutorial 2. Fresh first-play
+uses the native onboarding controller route and asserts the opening `intro1`
+board with initialized 9-by-5 geometry, an intro phase, 50 sun and zero Plant
+Food. Its `expected_created_level` also requires an absent initial save and a
+newly decoded save with that level and empty tutorial flags. A constrained
+checkpoint can declare `setup.resources.require` for native sun and Plant
+Food preconditions; the route must assert the same quantities. Unlocked
+checkpoint generation requires verified native progression after Skip Base
+Game and remains a setup dependency. Generic completion flag
+semantics and arbitrary seed, loadout, progression, tutorial, resource and
+environment overrides remain explicit setup dependencies.
+Every direct entry is tagged as assistance; using a checkpoint does not prove
+its first-play or replay status. The report counts direct requests and initialized
+level IDs separately from controller destinations, and grants no gameplay
+completion coverage for an initialized board alone.
+All runtime milestones remain `not-run`, reachability stays `unknown`, and
+class tags grant no behavior coverage. String-based entity references and
+numeric resource RTIDs still need semantic resolution. Keep generated metadata
+under ignored `out/`; do not commit game assets or profile data.
+
+### Inventory-driven level sweeps (Phase 3)
+
+`all-level-load` generates one case for each effective level definition and each
+unavailable level file. It starts with the representative boards and then
+attempts every remaining uniquely addressable level. Ambiguous or unsafe IDs,
+missing definitions and fixture dependencies are preserved in coverage and
+recorded as case-local blocks. The loader uses the existing native entry path.
+A crash or stage timeout does not prevent later independent cases.
+
+```powershell
+. ./dev.ps1
+./scripts/build-audit-probe.ps1
+audit-game -Suite all-level-load -ProfileRoot '<day-two checkpoint>' `
+  -Obb '<canonical OBB>' -StartupCdnArchive '<canonical startup tar>'
+```
+
+Without `-InventoryFile`, discovery runs first in the same detached supervisor.
+The generated inventory is published and hashed before the supervisor freezes
+its complete runtime case plan. Extraction errors remain findings and do not
+suppress individually usable definitions. Supply an existing canonical
+`-InventoryFile` to reuse its exact denominator. `-Case` selects stable inventory
+case IDs, shown in `routes.json` and `coverage.json`. All other cases remain
+outside that targeted run's execution and the full inventory denominator is
+retained. The sweep defaults to a three-hundred-second per-level limit, a
+240-second stage limit, a 30-minute discovery limit, a seven-day total attempt
+budget and a 16 GiB artifact budget. Resume continues unfinished cases using
+identical frozen inputs. The discovery case is retried if no complete inventory
+was published. A completed run with unaddressable records reports incomplete
+coverage.
+
+`all-level-play` uses the same inventory cases and adds an `exercise` stage.
+It observes intro and chooser state, chooses enabled packets, traverses the lawn
+through the controller adapter, verifies native placement eligibility and
+observes accepted placement, resource changes and removal of previously planted
+cells. The existing controller's hover collection handles pickups. The conveyor
+policy requires the native conveyor bank, and special-mode candidates require
+an authored objective policy after initialization. Known prompts use bounded
+controller actions. Unknown prompts, unavailable controls and action limits
+produce explicit blocked or timed-out stages. The controller policy also attempts
+pause/resume, natural win/reward/exit and native defeat/retry transitions. A
+transition to another board records the observed successor ID. A successor's
+intended identity still requires authored evidence. No outcome is forced.
+
+```powershell
+audit-game -Suite all-level-play -InventoryFile '<inventory.json>' `
+  -ProfileRoot '<day-two checkpoint>' -Obb '<canonical OBB>' `
+  -StartupCdnArchive '<canonical startup tar>' -Case '<stable level case ID>' `
+  -CaseTimeoutSeconds 900 -StageTimeoutSeconds 240 -GameplayIdleTimeoutSeconds 180
+```
+
+The per-case deadline, discovery limit, dialog/chooser/transition idle limit and
+active gameplay idle limit are independent. `checkpoints.json` retains the
+pending native condition, reached assertions and last meaningful observations.
+Raw input pulses and rendering cannot reset the gameplay idle deadline. Native
+board state changes, accepted placement and resource/entity changes can. A
+stage timeout identifies missing expected progress and is distinct from a guest
+fault. The default native RNG is uncontrolled; controller choices follow a
+fixed policy. Metrics distinguish attempted and initialized IDs, accepted play,
+natural wins, losses and verified transition milestones. Objective/wave counters,
+full save/reload persistence and special objectives require further verified
+native instrumentation and fixture scenarios. Existing controller routes plus
+new authored pause, negative input and confirmation-decline routes provide
+separate acceptance candidates.
+
+### Mechanic, UI and interaction coverage (Phase 4)
+
+`audit-game -Suite mechanics` uses `scripts/mechanic-audit.json` and the
+versioned `tools/mechanic-audit.schema.json` contract. It imports the existing
+screen, tutorial, confirmation and structured scenario catalogs by route ID.
+The tutorial checkpoint root is the **parent** of `day2`, `tutorial3`,
+`egypt2`, and the other named lesson fixtures. Missing checkpoints and manual
+screen routes remain explicit case-local dependencies. The suite also attempts
+selected lessons by verified native level entry from the day-two checkpoint,
+retaining the original native lesson assertions and marking entry as assisted.
+A missing expected prompt or placement precondition yields an incomplete case.
+
+The suite requires the exact canonical `-InventoryFile`. It retains every
+inventory feature and every authored behavior requirement, including features
+without a mapped or addressable level. Feature links require a matching native
+level context and exact reached assertion or native gameplay event. Construction,
+activation, transition and consequence evidence are distinct. An accepted plant
+placement does not establish the individual plant species or its attack effect.
+Partial attempts and failed confirmations remain visible. Repeated confirmation
+routes use the same fixture and inputs to flag inconsistent outcomes. Ordinary
+and conveyor gameplay use the Phase 3 native controller policy and real outcomes.
+Reward pickup, wave/objective counters, character-specific abilities, complete
+save/reload persistence, console lifecycle and co-op remain explicitly tracked
+until native telemetry or the applicable fixture is available.
+
+```powershell
+. ./dev.ps1
+audit-game -Suite mechanics -InventoryFile '<canonical v2 inventory.json>' `
+  -ProfileRoot out/tutorial-fixtures -Obb '<canonical OBB>' `
+  -StartupCdnArchive '<canonical startup tar>' -ExplorationSeed 0
+```
+
+`-GeneratedCases` caps inventory-prioritized ordinary/conveyor candidates
+(default 8, maximum 64). `-ExplorationCases` caps seeded reversible UI paths
+(default 4, maximum 16). `-ExplorationSeed` determines controller path and
+candidate tie-breaking; native RNG stays uncontrolled. UI exploration joins
+validated title-to-title paths only, preserving context-sensitive Back behavior.
+The runner checks each actual native destination before continuing. The planned
+route/seed and actual checkpoints provide the replay trace. Authored combinations
+cover planting followed by pause/resume and repeated native restart. All routes
+run at normal rate. `-Case` selects stable IDs from `routes.json`; unselected
+cases and the complete inventory denominator remain visible in coverage.
+
+Use `-PlanOnly` for a bounded static plan and gap report without launching the
+guest. It does not award native coverage. With an existing long audit active,
+`-AfterRunId <run-id>` queues the detached mechanic, scenario, or smoke supervisor until that run is
+terminal and its process has exited. The queue freezes the authored catalog,
+controller plan and control scripts, reuses verified predecessor input hashes
+where available, and independently verifies every recorded runtime input hash
+before launching. Use the predecessor's retained `pinned/guest`, `pinned/probe`
+and `pinned/angle` directories for its exact translated guest and probe. The
+queued run retains its own original source fingerprint and frozen controls even
+if later work edits the repository. A missing or changed pinned input blocks
+execution. The runtime budget starts after predecessor release. Status, cancel
+and resume work through the same durable receipt, and no automatic AI resumption
+is implied.
+
+```powershell
+audit-game -Suite mechanics -InventoryFile '<canonical v2 inventory.json>' `
+  -ProfileRoot out/tutorial-fixtures -Obb '<canonical OBB>' `
+  -StartupCdnArchive '<canonical startup tar>' -AfterRunId '<active run-id>' `
+  -GuestDir '<active run>/pinned/guest' -Probe '<active run>/pinned/probe/aotprobe.exe' `
+  -AngleDir '<active run>/pinned/angle'
+python tools/test-mechanic-catalog.py -q
+```
+
+`coverage.json` contains one entry per feature and behavior requirement,
+including explicit evidence and gap status, candidate/selected case outcomes,
+family denominators, and inconsistent confirmation groups. The brief report
+summarizes these counts and links the durable evidence. Unavailable level
+record discovery and packaged Xbox certification remain separate obligations.
 
 ## Outputs and cleanup
 
@@ -366,3 +641,245 @@ builds also execute the R02 sorting regression, even when reusing a cached
 guest, and stop before packaging if any of its 99 sorting and layout cases fail. See
 [crash preflight](reference/crash-preflight.md) for the gameplay dispatch failure,
 the coverage checks, and saved-profile replay acceptance.
+
+### AOT completeness and JIT discovery
+
+The developer probe emits immediate native stop records with the service number,
+PC, caller LR, current route context and final hook count. Unsupported services,
+undefined instructions, breakpoints, unhandled hook requests and AOT dispatch
+misses fail their case. Offline service records retain the intentionally empty
+Android broadcast, Google Play, cloud account, reminders, Synergy and
+Crashlytics behavior. The partial records identify Android log formatting and
+the baked-trampoline `mprotect` path. These partial and offline observations are
+visible in evidence without causing an automatic case failure. Other services
+retain their real implementations or the existing unsupported-call stop.
+
+| Service area | Implementation and remaining audit obligations |
+|---|---|
+| Files, directories, random, math, compression | Host-backed implementations in `guest_storage.h`, `guest_stdio.h`, `guest_math.h`, and `guest_zlib.h`; verify real reads, writes, EOF, error and persistence paths. |
+| Graphics, input, audio | ANGLE and the shared controller adapter; the desktop audio sink is silent. Xbox presentation, audio and lifecycle need packaged acceptance. |
+| Threads and JNI | Native callbacks and host thread state are implemented for recognized calls; unexpected JNI slots and unsupported service calls stop execution. Signal dispositions and Android log formatting are partial. |
+| Network and platform accounts | Recognized offline operations return the documented unavailable/empty state. Real supported HTTP and socket paths still require explicit behavior tests. |
+| Inline hooks and executable protection | Baked slot/trampoline operations validate dispatch coverage. Executable protection is emulated only for recognized baked trampoline storage; other requests stop. |
+
+Build the desktop-only probe and lazy translation bridge against the existing
+pinned guest and translator. The bridge is never packaged or loaded by the AOT
+acceptance lane. It uses the same controller adapter, native host and baked
+image, starting from the existing AOT seed entries and invoking ScarletNX's
+instrumented JIT for missing destinations. A JIT lookup during native callback
+validation is recorded separately from a dispatch that actually executed.
+
+```powershell
+./scripts/build-audit-probe.ps1
+./scripts/build-audit-jit.ps1
+python tools/aot_audit.py identity D:/snx/dev-xbox-guest out/guest-identity.json
+. ./dev.ps1
+audit-game -Suite scenario -Case menu-entry -Backend jit `
+  -ProfileRoot out/tutorial-fixtures -AotIdentity out/guest-identity.json `
+  -CaseTimeoutSeconds 900 -StageTimeoutSeconds 600 -TotalTimeoutSeconds 3600
+```
+
+Use the configured work root in these examples. New guest builds generate
+`aot-identity.json` automatically. Older cached images can reconstruct an
+identity by verifying every executable segment against the image bytes; the
+report labels this reconstruction because the older build receipt lacks full
+library hashes. A mismatched guest or missing JIT bridge blocks preflight.
+Use `-AfterRunId` to queue behind an existing supervisor. JIT success grants
+JIT exploratory evidence and requires a separate AOT replay for acceptance.
+
+Collect persisted attempt logs with their exact guest identity, merge JIT and
+AOT discoveries, and select findings for review. Offsets are accepted only in
+aligned, file-backed executable ranges. An unmapped stop remains visible.
+
+```powershell
+python tools/aot_audit.py collect out/compatibility-audit/<run-id> out/guest-identity.json out/native-findings.json
+python tools/aot_audit.py merge out/merged-findings.json out/native-findings.json out/other-findings.json
+python tools/aot_audit.py review out/merged-findings.json out/reviewed-hints --select 1 4
+```
+
+For manual upstream desktop captures, run `jit-snapshot <LibDir> <snapshot.json>`
+before launching the instrumented desktop runtime with `TL_X64_MISS_LOG` set,
+using the same libraries and isolated test data. Use
+`jit-collect <snapshot.json> <LibDir> <runtime.log> <miss.log> <case-id> <findings.json>`
+afterward. The collector checks unchanged library hashes and unique matching
+load geometry, rejects ambiguous ranges, and attributes discoveries to the
+provided case ID. The manual capture is discovery evidence.
+
+`build-guest.ps1 -Hints <reviewed-hints>` checks the reviewed library SHA256s
+against the actual baked library bytes, validates the hint files and includes
+all reviewed offsets in the mandatory static dispatch-entry gate. Unmodified
+upstream JIT libraries and baked AOT variants can have different hashes. A
+reviewed hint must match the translation inputs. Historical raw hint files
+require the explicit `-AllowUnverifiedHints` switch. Re-run the original case
+through `audit-game -Backend aot` using the rebuilt guest and matched probe to
+verify behavior. Keep structural scanner fixes and isolated native regressions
+for newly discovered patterns.
+
+### Audit performance and resource budgets
+
+Phase 6 records job accounting and sampled system and GPU resources in
+`performance.json`, `cases/<case-id>/<attempt>/resources.json`, and the
+incremental status and results. The Windows job measures peak private commit,
+user/kernel CPU seconds and logical I/O transfer counters for the worker and
+its descendants. Optional WDDM counters sample matching job PIDs, including
+GPU engine utilization (sum of engine percentages), dedicated memory and
+shared memory. Unsupported counters and absent instances remain explicit.
+Sampled peaks and throughput cover case execution time; queue and input
+preparation wall time are included separately in the run report.
+
+Use `-CaseMemoryBudgetMB` to enforce a Windows job commit limit; zero keeps
+measurement enabled without a job commit ceiling. `-ArtifactBudgetMB`
+includes pinned binaries, retained reports/logs, and temporary scratch.
+The runner checks the remaining budget against actual disk headroom on the
+repository, work-root and TEMP volumes and reserves private OBB, archive and
+profile copies before starting each case. Attempt-specific TEMP, TMP,
+LOCALAPPDATA and APPDATA are removed with the disposable profile. Canonical
+OBB inputs using the configured expansion path are read directly. Reports
+retain explicit evidence-budget failures, including logs that exceed the cap.
+
+The Phase 6 desktop probe records monotonic startup and teardown milestones
+and cumulative frame input, queue, draw, capture, swap, pacing, OBB reads and
+decompression counters. `-Surface 640x360` provides a modest rendering surface
+for measurement. The 720p, 1080p and 4K surfaces remain available for their
+respective coverage. `-Pacing unpaced` is an explicit bounded scenario/smoke
+experiment that removes the desktop present sleep while retaining real clocks,
+rendering, controller callbacks and native simulation. It requires a Phase 6
+probe. Normal pacing remains the default; compare the selected native outcomes
+before using the experiment for a broader purpose.
+
+```powershell
+./scripts/build-audit-probe.ps1 -OutputName aotprobe-phase6.exe
+. ./dev.ps1
+# Use matching fixture, inventory, archive, and probe paths for each run.
+audit-game -Suite scenario -Case ordinary,menu-board-entry,pause-resume `
+  -Surface 640x360 -Pacing normal -CaseMemoryBudgetMB 4096 `
+  -Probe '<work-root>/dev-xbox-probe/aotprobe-phase6.exe' `
+  -ProfileRoot '<checkpoint>' -InventoryFile '<inventory.json>' `
+  -StartupCdnArchive '<canonical startup tar>'
+```
+
+Run a matched `-Pacing unpaced` experiment at the same surface after the normal
+reference finishes. For a rendering-size comparison, vary only `-Surface`
+with normal pacing. `-AfterRunId` serializes routes behind existing work.
+
+```powershell
+python tools/audit_performance.py out/compatibility-audit/<normal-id> out/compatibility-audit/<experiment-id> --out out/performance-comparison.json
+```
+
+The comparison requires completed runs with the same frozen source, inputs,
+case definitions and execution policy. Both attempts must pass and retain
+matching native milestones and progression evidence to report representative
+behavioral equivalence. All concurrent guest execution remains gated on actual
+CPU, memory, GPU, storage and cross-process isolation measurements.
+
+### Full compatibility campaign and repeatable failure triage
+
+Use the completed canonical inventory as the full campaign's denominator. The
+profile root for `full` and `mechanics` contains the named checkpoint folders
+(`day2`, `egypt3`, and others). One load-plus-play case per inventory definition
+records initialization and gameplay milestones independently; the authored
+mechanic, UI, tutorial, transition and replay catalog runs alongside it. An
+unsupported special policy or missing checkpoint remains a reported gap.
+
+```powershell
+. ./dev.ps1
+audit-game -Suite full -PlanOnly -InventoryFile '<inventory.json>' -ProfileRoot out/tutorial-fixtures
+audit-game -Suite full -InventoryFile '<inventory.json>' -ProfileRoot out/tutorial-fixtures `
+  -Probe '<matching desktop probe>' -GuestDir '<matching guest>' `
+  -AotIdentity '<guest identity.json>' -StartupCdnArchive '<canonical startup tar>' `
+  -CaseMemoryBudgetMB 4096 -ArtifactBudgetMB 16384 -TotalTimeoutSeconds 604800
+```
+
+Use `-AfterRunId` to serialize the campaign behind another audit. `PlanOnly`
+validates the static plan and reports its complete denominator. Actual runtime
+coverage is established only by recorded milestones and outcomes. `report.md`
+links `coverage.json`, `results.json`, `performance.json`, and `triage.json`.
+The latter groups repeated stop signatures by backend, verified module hash,
+location and service, while preserving distinct case assertions and context.
+Entry-context addresses cannot establish a dispatch miss. Terminal groups
+export `triage/<finding-id>/rerun.json` with up to five reproducible samples
+and `hint-candidates.json` for explicit review through `tools/aot_audit.py`.
+
+```powershell
+audit-game -Action Triage -RunId '<terminal-run-id>'
+audit-game -RerunManifest 'out/compatibility-audit/<run-id>/triage/<finding-id>/rerun.json' `
+  -GuestDir '<rebuilt guest dir>' -Probe '<matching probe>' -AotIdentity '<matching identity>'
+audit-game -Action Triage -RunId '<new-run-id>' -BaselineRunId '<previous-terminal-run-id>'
+```
+
+A rerun freezes a fresh attempt, retains the original selected case definitions
+and compares context against its parent. Known/new/fixed/inconclusive findings
+require matching case and input context. Changed artifacts are recorded, and
+verified fixes require fresh successful attempts. A historical interrupted
+report can be triaged with `-AotIdentity` when the identity matches its frozen
+binaries. Other faults remain visible as unmapped or entry context.
+
+### Smoke gate and optional packaging check
+
+Default `smoke` now includes settings round trip, controller board entry,
+pause/resume, and ordinary native gameplay through a natural outcome and
+transition. Supply the disposable `day2` checkpoint and matching inventory.
+Explicit legacy `-Case settings,play` or `-RoutesFile` selections retain the
+previous controller-only behavior. The measured threshold must be calibrated
+on a reliable, uninterrupted normal-rate AOT smoke run. Use the same source,
+probe, guest binaries and archive inputs for the gate.
+
+```powershell
+audit-game -Suite smoke -ProfileRoot out/tutorial-fixtures/day2 -InventoryFile '<inventory.json>' `
+  -Probe '<matching probe>' -GuestDir '<guest dir>' -StartupCdnArchive '<canonical startup tar>'
+audit-game -Action Gate -RunId '<passed smoke run>' -GateMaxSeconds <measured-ceiling>
+build-xbox -SmokeRunId '<passed smoke run>' -SmokeMaxSeconds <measured-ceiling>
+```
+
+The gate reports exit 2 for verified test/time-ceiling failures and exit 3 for
+incomplete evidence or mismatched artifacts. Optional packaging gating checks
+the actual candidate guest and assets before packaging. Existing static/native
+build gates remain mandatory. The measured smoke gate awaits runtime calibration
+before becoming mandatory.
+
+### Packaged Xbox acceptance
+
+The `xbox` suite freezes the selected signed APPX hash, checks installed package
+family and version through Device Portal, and reads live telemetry using
+`xbox-run.ps1`. It leaves the installed game and current system audio settings
+undisturbed. Run it with the retained package and configured console reachable:
+
+```powershell
+audit-game -Suite xbox -XboxPackage '<signed Xbox APPX>' -ConsoleIp xbox
+```
+
+The captured `console-assessment.json` and `console-live.json` link observed
+startup, presentation, memory and input activity to the verified package.
+Gameplay, transitions, controller consequences and lifecycle still require
+representative real hardware observations. An optional `-XboxObservations`
+JSON supplies those manual observations in an explicit matching-package file:
+
+```json
+{
+  "schema": 1,
+  "family": "PvZ2Reflourished_1c7sm03v380bp",
+  "version": "<installed version>",
+  "package_sha256": "<verified package hash>",
+  "checks": {
+    "input": {"outcome": "passed", "evidence": "<actual controller behavior>"},
+    "gameplay": {"outcome": "passed", "evidence": "<actual gameplay case>"},
+    "transition": {"outcome": "passed", "evidence": "<actual level/reward transition>"},
+    "lifecycle": {"outcome": "passed", "evidence": "<actual suspend/resume observation>"}
+  }
+}
+```
+
+The runner reports manual evidence separately and requires matched identity.
+A telemetry-only observation leaves game/lifecycle acceptance incomplete.
+
+### Recurring local execution
+
+The standalone `scripts/compatibility-audit.ps1` works from a local Task
+Scheduler or CI job with explicit canonical inputs. Add `-SkipIfBusy` to
+serialize scheduled starts and skip a launch while an audit supervisor is live.
+The command returns a durable receipt, and the supervisor continues after the
+scheduler invocation exits. A busy skip grants zero runtime credit. Configure
+Task Scheduler with the workspace's absolute script path and the desired
+schedule; no recurring task is registered by default. Missing assets, graphics
+or fixture prerequisites remain explicit blocked results. The manual handoff
+prompt remains available until a verified local AI completion integration exists.

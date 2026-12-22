@@ -22,16 +22,25 @@ $pvz2Dev.PcUwpOut = Join-Path $pvz2Dev.Root 'out\dev-pc-uwp'
 function audit-game {
     [CmdletBinding()]
     param(
-        [ValidateSet('Start','Status','Report','Cancel','Resume')][string]$Action = 'Start',
+        [ValidateSet('Start','Status','Report','Cancel','Resume','Triage','Gate')][string]$Action = 'Start',
         [string]$RunId,
-        [ValidateSet('smoke','all-level-load','mechanics','full','self-test')][string]$Suite = 'smoke',
+        [ValidateSet('smoke','inventory','scenario','all-level-load','all-level-play','mechanics','full','xbox','self-test')][string]$Suite = 'smoke',
         [string[]]$Case,
+        [switch]$PlanOnly,
+        [switch]$SkipIfBusy,
         [ValidateSet('aot','jit')][string]$Backend = 'aot',
         [int[]]$Seed = @(0),
-        [ValidateSet('1280x720','1920x1080','3840x2160')][string]$Surface = '1280x720',
+        [ValidateRange(0,2147483647)][int]$ExplorationSeed = 0,
+        [ValidateRange(0,64)][int]$GeneratedCases = 8,
+        [ValidateRange(0,16)][int]$ExplorationCases = 4,
+        [ValidateSet('640x360','1280x720','1920x1080','3840x2160')][string]$Surface = '1280x720',
+        [ValidateSet('normal','unpaced')][string]$Pacing = 'normal',
+        [ValidateRange(0,1048576)][int]$CaseMemoryBudgetMB = 0,
         [ValidateRange(1,32)][int]$Workers = 1,
         [ValidateRange(1,86400)][int]$CaseTimeoutSeconds = 120,
         [ValidateRange(1,86400)][int]$StageTimeoutSeconds = 60,
+        [ValidateRange(1,86400)][int]$DiscoveryTimeoutSeconds = 1800,
+        [ValidateRange(1,86400)][int]$GameplayIdleTimeoutSeconds = 180,
         [ValidateRange(1,604800)][int]$TotalTimeoutSeconds = 600,
         [ValidateRange(16,1048576)][int]$ArtifactBudgetMB = 2048,
         [string]$RoutesFile,
@@ -40,8 +49,19 @@ function audit-game {
         [string]$StartupCdnArchive,
         [string]$Probe,
         [string]$GuestDir,
+        [string]$JitDir,
+        [string]$AotIdentity,
         [string]$AngleDir,
-        [string]$ParentRunId
+        [string]$InventoryDependencies,
+        [string]$InventoryFile,
+        [string]$XboxPackage,
+        [string]$ConsoleIp,
+        [string]$XboxObservations,
+        [string]$AfterRunId,
+        [string]$ParentRunId,
+        [string]$BaselineRunId,
+        [string]$RerunManifest,
+        [ValidateRange(1,86400)][int]$GateMaxSeconds
     )
     $arguments = @{}
     foreach ($key in $PSBoundParameters.Keys) { $arguments[$key] = $PSBoundParameters[$key] }
@@ -212,6 +232,8 @@ function build-xbox {
         [string]$AngleDir,
         [string]$Obb,
         [string]$StartupCdnArchive,
+        [string]$SmokeRunId,
+        [ValidateRange(1,86400)][int]$SmokeMaxSeconds,
         [switch]$PackageOnly
     )
 
@@ -226,6 +248,8 @@ function build-pc-uwp {
         [string]$AngleDir,
         [string]$Obb,
         [string]$StartupCdnArchive,
+        [string]$SmokeRunId,
+        [ValidateRange(1,86400)][int]$SmokeMaxSeconds,
         [switch]$PackageOnly
     )
 
@@ -241,11 +265,14 @@ function Build-DevUwp {
         [string]$AngleDir = (Join-Path $pvz2Dev.Root 'out\uwp-angle\angle\out\uwp-x64'),
         [string]$Obb,
         [string]$StartupCdnArchive,
+        [string]$SmokeRunId,
+        [int]$SmokeMaxSeconds,
         [switch]$PcUwp,
         [switch]$PackageOnly
     )
 
     $ErrorActionPreference = 'Stop'
+    if ([bool]$SmokeRunId -ne [bool]$SmokeMaxSeconds) { throw 'Supply both SmokeRunId and SmokeMaxSeconds to enable the measured smoke gate.' }
     $scripts = Join-Path $pvz2Dev.Root 'scripts'
     $setupArgs = @{ Mode = 'Full'; WorkRoot = $pvz2Dev.WorkRoot; Msys2Root = $pvz2Dev.Msys2Root }
     if ($Obb) { $setupArgs.Obb = $Obb }
@@ -313,14 +340,16 @@ function Build-DevUwp {
             }
         }
         Build-DevUwpPackage -Scripts $scripts -OutDir $outDir -ConsoleIp $ConsoleIp -Version $Version `
-            -Layout $Layout -Hooks $hooks -Zlib $zlib -Obb $Obb -StartupCdnArchive $StartupCdnArchive -AngleDir $AngleDir -PcUwp:$PcUwp -PackageOnly:$PackageOnly
+            -Layout $Layout -Hooks $hooks -Zlib $zlib -Obb $Obb -StartupCdnArchive $StartupCdnArchive -AngleDir $AngleDir `
+            -SmokeRunId $SmokeRunId -SmokeMaxSeconds $SmokeMaxSeconds -PcUwp:$PcUwp -PackageOnly:$PackageOnly
     } finally {
         $outputLock.Dispose()
     }
 }
 
 function Build-DevUwpPackage {
-    param($Scripts, $OutDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir, [switch]$PcUwp, [switch]$PackageOnly)
+    param($Scripts, $OutDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir,
+        [string]$SmokeRunId, [int]$SmokeMaxSeconds, [switch]$PcUwp, [switch]$PackageOnly)
 
     $pendingDir = Join-Path $outDir 'pending'
     $tools = @{ Msys2Root = $pvz2Dev.Msys2Root; WorkRoot = $pvz2Dev.WorkRoot }
@@ -333,6 +362,10 @@ function Build-DevUwpPackage {
         (Join-Path $guestDir 'pvz2_guest.img') (Join-Path $guestDir 'symbols.json') $Layout `
         --out (Join-Path $outDir 'switch-audit.json')
     if ($LASTEXITCODE -ne 0) { throw 'Compact switch preflight could not complete' }
+    if ($SmokeRunId) {
+        audit-game -Action Gate -RunId $SmokeRunId -GateMaxSeconds $SmokeMaxSeconds `
+            -GuestDir $guestDir -Obb $Obb -StartupCdnArchive $StartupCdnArchive | Out-Host
+    }
 
     if (-not $Version) {
         $Version = Get-NextDevUwpVersion -ConsoleIp $ConsoleIp -ReadXbox:(-not $PcUwp)

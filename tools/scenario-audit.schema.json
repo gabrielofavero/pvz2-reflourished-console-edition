@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Desktop compatibility audit scenario catalog v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "fixture_schema", "fixtures", "scenarios"],
+  "properties": {
+    "schema": {"const": 1},
+    "fixture_schema": {"const": 1},
+    "fixtures": {
+      "type": "object", "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/id"},
+      "additionalProperties": {"$ref": "#/$defs/fixture"}
+    },
+    "scenarios": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/scenario"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
+    "fixture": {
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["checkpoint", "fresh", "first-play", "replay", "unlocked", "constrained"]},
+        "checkpoint": {"type": "string", "pattern": "^(\\.|[a-z0-9]+(-[a-z0-9]+)*)$"},
+        "dependency": {"type": "string", "minLength": 1},
+        "expected_saved_level": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}$"},
+        "expected_created_level": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}$"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "fresh"}}}, "then": {"not": {"required": ["checkpoint"]}}},
+        {"if": {"required": ["expected_saved_level"]}, "then": {"required": ["checkpoint"]}},
+        {"if": {"required": ["expected_created_level"]}, "then": {"properties": {"kind": {"const": "fresh"}}}},
+        {"if": {"properties": {"kind": {"const": "first-play"}}}, "then": {"required": ["dependency"]}},
+        {"if": {"properties": {"kind": {"const": "unlocked"}}}, "then": {"required": ["dependency"]}},
+        {"if": {"properties": {"kind": {"enum": ["replay", "constrained"]}}}, "then": {"anyOf": [{"required": ["dependency"]}, {"required": ["checkpoint", "expected_saved_level"]}]}}
+      ]
+    },
+    "scenario": {
+      "type": "object", "additionalProperties": false, "required": ["id", "fixture"],
+      "oneOf": [{"required": ["stages"]}, {"required": ["legacy_route"]}],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "fixture": {"$ref": "#/$defs/id"},
+        "description": {"type": "string"},
+        "legacy_route": {"type": "string", "minLength": 1, "maxLength": 4095},
+        "setup": {"type": "object", "additionalProperties": false, "properties": {
+          "seed": {}, "loadout": {}, "progression": {}, "tutorial": {}, "resources": {}, "environment": {}
+        }},
+        "stages": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/stage"}}
+      }
+    },
+    "stage": {
+      "type": "object", "additionalProperties": false, "required": ["from", "action", "assert"],
+      "properties": {
+        "from": {"type": "string", "minLength": 1, "maxLength": 95},
+        "assert": {"type": "string", "minLength": 1, "maxLength": 95},
+        "repeat": {"type": "integer", "minimum": 1, "maximum": 32},
+        "action": {
+          "type": "object", "additionalProperties": false, "required": ["type", "value"],
+          "properties": {"type": {"enum": ["controller", "load-level", "exercise"]}, "value": {"type": "string", "minLength": 1, "maxLength": 95}}
+        }
+      }
+    }
+  }
+}

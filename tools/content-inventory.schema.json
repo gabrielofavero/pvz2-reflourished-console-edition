@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Static compatibility content inventory v1",
+  "type": "object",
+  "required": ["schema_version", "generated_utc", "inputs", "documents", "levels", "features", "coverage", "findings", "overrides", "unresolved_references", "gaps"],
+  "properties": {
+    "schema_version": {"enum": [1, 2]},
+    "generated_utc": {"type": "string", "format": "date-time"},
+    "inputs": {"type": "array", "minItems": 2, "items": {
+      "type": "object", "required": ["role", "path", "size", "sha256"],
+      "properties": {"role": {"enum": ["obb", "startup"]}, "path": {"type": "string"}, "size": {"type": "integer", "minimum": 0}, "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}}
+    }},
+    "documents": {"type": "array", "items": {"type": "object", "required": ["path", "source", "objects", "extraction_error"]}},
+    "levels": {"type": "array", "items": {
+      "type": "object", "required": ["level_id", "case_id", "object", "source", "metadata", "feature_candidates", "reachability", "initialization", "gameplay", "completion"],
+      "properties": {
+        "level_id": {"type": "string"}, "case_id": {"type": "string", "pattern": "^level-load-[0-9a-f]{16}$"},
+        "reachability": {"const": "unknown"}, "initialization": {"const": "not-run"}, "gameplay": {"const": "not-run"}, "completion": {"const": "not-run"},
+        "entry_obligation": {"const": "blocked-pending-scenario-setup"},
+        "reference_status": {"enum": ["referenced", "no-known-entry-reference"]},
+        "entry_classification": {"enum": ["event-dependent-candidate", "map-referenced", "other-reference", "unknown"]},
+        "discovery_evidence": {"type": "array"}, "modules": {"type": "array"}
+      }
+    }},
+    "features": {"type": "array", "items": {
+      "type": "object", "required": ["name", "classification", "runtime_verified", "cases"],
+      "properties": {"name": {"type": "string"}, "classification": {"const": "candidate"}, "runtime_verified": {"const": false}, "cases": {"type": "array", "items": {"type": "string"}}}
+    }},
+    "coverage": {"type": "object", "required": ["effective_files", "decoded_files", "level_records", "unknown_reachability", "attempted_levels", "initialized_levels", "played_levels", "completed_levels", "verified_features"],
+      "properties": {"attempted_levels": {"const": 0}, "initialized_levels": {"const": 0}, "played_levels": {"const": 0}, "completed_levels": {"const": 0}, "verified_features": {"const": 0}}
+    },
+    "findings": {"type": "array", "items": {"type": "object", "required": ["kind"]}},
+    "overrides": {"type": "array"}, "unresolved_references": {"type": "array"}, "gaps": {"type": "array", "items": {"type": "string"}},
+    "worlds": {"type": "array", "items": {"type": "object", "required": ["name", "object", "map_flags", "level_nodes", "reachability", "exclusions"]}},
+    "event_entries": {"type": "array"}, "entry_links": {"type": "array"}, "module_types": {"type": "array"},
+    "unavailable_levels": {"type": "array", "items": {"type": "object", "required": ["path", "source", "reason", "case_id", "obligation"]}},
+    "exclusions": {"type": "array"}, "exclusion_policy": {"type": "string"}
+  },
+  "if": {"properties": {"schema_version": {"const": 2}}},
+  "then": {"required": ["worlds", "event_entries", "entry_links", "module_types", "unavailable_levels", "exclusions", "exclusion_policy"],
+    "properties": {"levels": {"items": {"required": ["entry_obligation", "reference_status", "entry_classification", "discovery_evidence", "modules"]}}}}
+}

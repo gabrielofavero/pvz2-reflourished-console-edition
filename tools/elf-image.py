@@ -40,6 +40,7 @@ image_base + i, so the host places that byte at host address mem + image_base + 
 why the app sets mem = arena - image_base.
 """
 import json
+import hashlib
 import os
 import struct
 import sys
@@ -784,7 +785,9 @@ def main(argv):
     report = {
         "base": image_base,
         "span": len(image),
+        "image_sha256": hashlib.sha256(image).hexdigest(),
         "libraries": [{"path": l["path"], "base": l["base"], "span": l["span"],
+                       "sha256": hashlib.sha256(l["elf"].data).hexdigest(),
                        "segments": l["segments"]} for l in libs],
         "relocations": sum(counts.values()),
         "by_type": {RELOC_NAMES.get(k, "type_%d" % k): v

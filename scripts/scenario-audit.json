@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "fixture_schema": 1,
+  "fixtures": {
+    "checkpoint": {"kind": "checkpoint", "checkpoint": "."},
+    "first-play": {"kind": "fresh", "expected_created_level": "intro1"},
+    "replay": {"kind": "replay", "checkpoint": ".", "expected_saved_level": "tutorial2"},
+    "unlocked": {"kind": "unlocked", "dependency": "Verified native unlocked-world progression and checkpoint generation required"},
+    "food-offer": {"kind": "checkpoint", "checkpoint": "egypt3"},
+    "constrained": {"kind": "constrained", "checkpoint": ".", "expected_saved_level": "tutorial2"}
+  },
+  "scenarios": [
+    {"id": "ordinary", "fixture": "checkpoint", "stages": [{"from": "title", "action": {"type": "load-level", "value": "egypt6"}, "assert": "initialized/egypt6"}]},
+    {"id": "tutorial", "fixture": "checkpoint", "stages": [{"from": "title", "action": {"type": "load-level", "value": "tutorial1"}, "assert": "initialized/tutorial1?ui=tutorial-choice/play-through"}, {"from": "initialized/tutorial1?ui=tutorial-choice/play-through", "action": {"type": "controller", "value": "a"}, "assert": "gameplay/tutorial1?row=0"}]},
+    {"id": "conveyor", "fixture": "checkpoint", "stages": [{"from": "title", "action": {"type": "load-level", "value": "egypt8"}, "assert": "initialized/egypt8"}]},
+    {"id": "boss", "fixture": "checkpoint", "stages": [{"from": "title", "action": {"type": "load-level", "value": "egypt25"}, "assert": "initialized/egypt25"}]},
+    {"id": "special-objective", "fixture": "checkpoint", "stages": [{"from": "title", "action": {"type": "load-level", "value": "egypt18"}, "assert": "initialized/egypt18"}]},
+    {"id": "menu-entry", "fixture": "checkpoint", "legacy_route": "title:menu:settings,settings:b:title"},
+    {"id": "menu-board-entry", "fixture": "checkpoint", "legacy_route": "title:a:gameplay/tutorial2?seed=0"},
+    {"id": "fresh-first-play", "fixture": "first-play", "legacy_route": "keyboard:commit=Audit:welcome/name?focus=verified,welcome/name?focus=verified:down:welcome/privacy?focus=verified,welcome/privacy?focus=verified:down:welcome/agreement?focus=verified,welcome/agreement?focus=verified:down:welcome/accept?focus=verified,welcome/accept?focus=verified:a:skip-base-game/yes?focus=verified,skip-base-game/yes?focus=verified:left:skip-base-game/no?focus=verified,skip-base-game/no?focus=verified:a:onboarding-complete,onboarding-complete:profile-return:title,title:a:board/intro1?intro-board=1&sun=50&food=0"},
+    {"id": "replay", "fixture": "replay", "stages": [{"from": "title", "action": {"type": "load-level", "value": "tutorial1"}, "assert": "initialized/tutorial1?ui=tutorial-choice/play-through"}]},
+    {"id": "unlocked", "fixture": "unlocked", "legacy_route": "title:a:world-map"},
+    {"id": "pause-resume", "fixture": "constrained", "setup": {"resources": {"require": {"sun": 50, "food": 0}}}, "legacy_route": "title:a:gameplay/tutorial2?phase=5&sun=50&food=0,gameplay/tutorial2?phase=5&sun=50&food=0:menu:pause/resume,pause/resume:menu:gameplay/tutorial2?phase=5"},
+    {"id": "unavailable-seed", "fixture": "constrained", "setup": {"resources": {"require": {"sun": 50, "food": 0}}}, "legacy_route": "title:a:gameplay/tutorial2?phase=5&sun=50&food=0&seed=0,gameplay/tutorial2?phase=5&sun=50&food=0&seed=0:wait:gameplay/tutorial2?seed=0&ready=0&plant=0,gameplay/tutorial2?seed=0&ready=0&plant=0:ignore=a:gameplay/tutorial2?seed=0&ready=0&plant=0"},
+    {"id": "decline-exit", "fixture": "checkpoint", "legacy_route": "title:a:gameplay/tutorial2,gameplay/tutorial2:menu:pause/resume,pause/resume:left:pause/restart,pause/restart:left:pause,pause:hold=a:pause-confirmation/cancel,pause-confirmation/cancel:ignore=b:pause-confirmation/cancel,pause-confirmation/cancel:ignore=x:pause-confirmation/cancel,pause-confirmation/cancel:stick-right:pause-confirmation/exit,pause-confirmation/exit:left:pause-confirmation/cancel,pause-confirmation/cancel:a:pause,pause:menu:gameplay/tutorial2"},
+    {"id": "decline-restart", "fixture": "checkpoint", "legacy_route": "title:a:gameplay/tutorial2,gameplay/tutorial2:menu:pause/resume,pause/resume:left:pause/restart,pause/restart:hold=a:pause-confirmation/cancel,pause-confirmation/cancel:right:pause-confirmation/restart,pause-confirmation/restart:ignore=b:pause-confirmation/restart,pause-confirmation/restart:stick-left:pause-confirmation/cancel,pause-confirmation/cancel:a:pause/restart,pause/restart:b:gameplay/tutorial2"},
+    {"id": "exit-reentry", "fixture": "checkpoint", "description": "Verify the day-two exit-to-title and native re-entry path when available.", "legacy_route": "title:a:gameplay/tutorial2,gameplay/tutorial2:menu:pause/resume,pause/resume:left:pause/restart,pause/restart:left:pause/exit-menu,pause/exit-menu:a:pause-confirmation/cancel,pause-confirmation/cancel:right:pause-confirmation/exit,pause-confirmation/exit:a:title,title:a:gameplay/tutorial2"},
+    {"id": "invalid-placement", "fixture": "constrained", "setup": {"resources": {"require": {"sun": 50, "food": 0}}}, "description": "On the opening tutorial board require a ready Sunflower with no legal placement preview, then verify the failed action leaves the cell and stock unchanged.", "legacy_route": "title:a:gameplay/tutorial2?phase=5&sun=50&food=0&seed=0,gameplay/tutorial2?phase=5&sun=50&food=0&seed=0:rb:gameplay/tutorial2?seed=1&ready=1&preview=0&plant=0&sun=50,gameplay/tutorial2?seed=1&ready=1&preview=0&plant=0&sun=50:ignore=a:gameplay/tutorial2?seed=1&ready=1&preview=0&plant=0&sun=50"},
+    {"id": "decline-food-offer", "fixture": "food-offer", "description": "Use the existing Egypt 3 fixture and release a short Plant Food hold before the purchase threshold.", "legacy_route": "title:a:level-select,level-select:a:narration/egypt3,narration/egypt3:advance:gameplay/egypt3?buy=1&offer=0,gameplay/egypt3?buy=1&offer=0:hold=y*20:gameplay/egypt3?offer=0&food-wheel=0&spent-food=0"},
+    {"id": "ordinary-play", "fixture": "checkpoint", "stages": [{"from": "title", "action": {"type": "load-level", "value": "egypt6"}, "assert": "initialized/egypt6"}, {"from": "initialized/egypt6", "action": {"type": "exercise", "value": "ordinary"}, "assert": "transition/egypt6"}]},
+    {"id": "conveyor-play", "fixture": "checkpoint", "stages": [{"from": "title", "action": {"type": "load-level", "value": "egypt8"}, "assert": "initialized/egypt8"}, {"from": "initialized/egypt8", "action": {"type": "exercise", "value": "conveyor"}, "assert": "transition/egypt8"}]},
+    {"id": "constrained", "fixture": "constrained", "setup": {"resources": {"require": {"sun": 50, "food": 0}}}, "legacy_route": "title:a:gameplay/tutorial2?phase=5&seed=0&sun=50&food=0"}
+  ]
+}

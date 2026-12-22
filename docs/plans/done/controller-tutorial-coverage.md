@@ -119,3 +119,19 @@ PC version `0.16.85.0` was installed as `PvZ2Reflourished.DevPC_wns4bc77s9tde`; 
 3. Make each touch-gesture instruction describe the action the controller performs. Check button labels, wrapping and legibility at 1080p and 4K, including native text when no inline image is available. Check the shipped locale catalogs and any locale overrides the port provides.
 4. Cross-reference additional quest and event files against world maps and schedules. The static scan covered 4,398 merged level resource paths. Native code, dynamic tutorials, and inactive event variants still need route verification. Deduplicate variants by their module and required gesture before replaying first-entry and repeat paths.
 5. On Xbox, verify a first-play prompt, a retry and an ordinary level with the same HUD action. Record the APPX version and native progress evidence alongside the screen audit. Use an isolated, silent replay for every desktop route.
+
+### Phase 4 durable mechanic integration
+
+The mechanic audit imports `scripts/tutorial-audit-routes.json` by stable route
+ID and retains the existing checkpoint definitions and native assertions.
+`audit-game -Suite mechanics -ProfileRoot out/tutorial-fixtures -InventoryFile
+<canonical-inventory.json>` runs these routes with the same disposable profiles
+and records exact reached predicates. The selected assisted variants enter
+matching native levels from the day-two checkpoint; their original tutorial
+preconditions still apply. A missing lesson state or checkpoint remains an
+explicit gap. Planting, stock changes, railcart occupancy, cannon advice,
+launcher aim and other native consequences have separately labeled evidence.
+Activation or power expiry alone does not establish projectile damage. The
+mechanic coverage report includes gaps for tutorial, board, menu and entity
+features, and the separate co-op and Xbox lifecycle obligations. See the
+[Phase 4 audit runner](../../building.md#mechanic-ui-and-interaction-coverage-phase-4).

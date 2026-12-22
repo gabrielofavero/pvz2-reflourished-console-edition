@@ -11,7 +11,9 @@ param(
     [switch]$InstalledVersion,
     [switch]$Deploy,
     [switch]$Launch,
-    [switch]$Report
+    [switch]$Report,
+    [string]$ReportPath,
+    [switch]$QuietReport
 )
 
 $ErrorActionPreference = "Stop"
@@ -132,8 +134,9 @@ if ($Report) {
     }
     if (-not $body) { throw "no TCP report from the console on port 27500" }
     $body | ConvertFrom-Json | Out-Null
-    $outDir = Join-Path $root "out\console"
+    if (-not $ReportPath) { $ReportPath = Join-Path $root 'out\console\phase0-report.json' }
+    $outDir = Split-Path -Parent ([IO.Path]::GetFullPath($ReportPath))
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
-    Set-Content -LiteralPath (Join-Path $outDir "phase0-report.json") -Value $body
-    $body | Out-Host
+    Set-Content -LiteralPath $ReportPath -Value $body -Encoding utf8
+    if (-not $QuietReport) { $body | Out-Host }
 }

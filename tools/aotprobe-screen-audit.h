@@ -4,9 +4,11 @@
 
 typedef struct {
     char from[96], to[96], text[25];
+    char level[65];
+    char policy[12];
     unsigned buttons, row_id, hold_frames;
     float x, y;
-    bool keyboard, link, wait, advance, unchanged, scan_lawn, disable_pad;
+    bool keyboard, link, wait, advance, unchanged, scan_lawn, disable_pad, profile_return;
 } audit_step;
 
 typedef struct {
@@ -25,10 +27,120 @@ typedef struct {
     unsigned observed_controls;
     float held_x, held_y;
     bool advance_ready;
+    // Development-only state for bounded, controller-driven board exercise.
+    const char *policy_stage;
+    unsigned policy_button, policy_cooldown, policy_inputs, chooser_count;
+    unsigned policy_chooser_moves, policy_dialog_actions, policy_sample_frames;
+    uint32_t policy_plants[GAME_PLAY_LANES];
+    int policy_sun, policy_food, policy_column, policy_row;
+    uint64_t policy_board;
+    bool policy_active, policy_placed_pending, policy_played, policy_won, policy_lost;
+    bool policy_pause_requested, policy_paused, policy_resumed, policy_retry_requested;
+    bool policy_scan_up;
+
+    bool unpaced;
+    unsigned measured_frames;
+    unsigned long long frame_input_us, frame_queue_us, frame_draw_us, frame_capture_us;
+    unsigned long long frame_swap_us, frame_pace_us, frame_obb_bytes, frame_obb_us, frame_decompress_us;
+
     const char *screen;
     int settings_fps, sent, done;
-    bool dismiss_keyboard, unexpected_transition;
+    bool dismiss_keyboard, unexpected_transition, scenario;
 } screen_audit;
+
+static bool audit_level_entry_matches(void *cpu, uint64_t entry)
+{
+    static const uint8_t prologue[] = {0xff, 0x03, 0x02, 0xd1, 0xf9, 0x1b, 0x00, 0xf9,
+        0xf8, 0x5f, 0x04, 0xa9, 0xf6, 0x57, 0x05, 0xa9};
+    if (!memcmp(startup_host_ptr(cpu, entry), prologue, sizeof prologue)) return true;
+    // Baked hooks replace the original entry with ADRP/LDR/CBNZ/B/BR;
+    // validate the original ABI at its recorded trampoline and the entry's
+    // actual dispatch instructions against the matching generated hook table.
+    for (unsigned i = 0; i < HOOK_SITES_COUNT; ++i) {
+        if (kHookSites[i] != entry) continue;
+        const uint64_t slot = kHookSlots[i], trampoline = kHookTramps[i];
+        if (kHookLens[i] < sizeof prologue || !startup_has_code(trampoline) ||
+            memcmp(startup_host_ptr(cpu, trampoline), prologue, sizeof prologue)) return false;
+        const int64_t pages = (int64_t)(slot >> 12) - (int64_t)(entry >> 12);
+        const int64_t branch = (int64_t)trampoline - (int64_t)(entry + 12);
+        if (pages < -(1ll << 20) || pages >= (1ll << 20) ||
+            branch < -(1ll << 27) || branch >= (1ll << 27) || (branch & 3) || (slot & 7)) return false;
+        const uint32_t immediate = (uint32_t)pages & 0x1fffff;
+        const uint32_t dispatch[] = {
+            0x90000010u | ((immediate & 3) << 29) | ((immediate >> 2) << 5),
+            0xf9400210u | ((uint32_t)(slot & 0xfff) / 8 << 10),
+            0xb5000050u,
+            0x14000000u | ((uint32_t)(branch / 4) & 0x3ffffff),
+            0xd61f0200u
+        };
+        if (memcmp(startup_host_ptr(cpu, entry), dispatch, sizeof dispatch)) return false;
+        const uint64_t replacement = menu_read_pointer(cpu, slot);
+        return !replacement || startup_has_code(replacement);
+    }
+    return false;
+}
+
+static bool audit_level_rejected(const char *reason)
+{
+    printf("audit scenario blocked: %s\n", reason);
+    fflush(stdout);
+    return false;
+}
+
+// The normal map launch tail call at libPVZ2+0x7aaf1c and the native
+// development command at +0x11cccac share this transition routine.
+// x0: transition manager, x1: const libc++ string&, w2: entry mode.
+// Only the desktop probe can request it, between native frames.
+static bool audit_request_level(screen_audit &audit, const char *level)
+{
+    void *cpu = audit.cpu;
+    if (!audit.scenario || !startup_menu_layout_supported(cpu) ||
+        startup_current_thread(cpu) != &startup.main_thread)
+        return audit_level_rejected("unsupported guest layout or game thread");
+    const uint64_t base = kGuestModules[2].base;
+    const uint64_t entry = map_call_entry(0xcad7cc);
+    const uint64_t app = gameplay_lawn_app(cpu);
+    if (!entry || !audit_level_entry_matches(cpu, entry))
+        return audit_level_rejected("translated level transition or its baked ABI does not match");
+    if (!app || menu_read_pointer(cpu, app + MENU_APP_BOARD))
+        return audit_level_rejected("level transition requires an initialized application without a live board");
+    const uint64_t slot = menu_read_pointer(cpu, base + 0x2512458);
+    const uint64_t manager = slot ? menu_read_pointer(cpu, slot) : 0;
+    if (!manager || !menu_read_pointer(cpu, manager + 8))
+        return audit_level_rejected("native transition manager is not initialized");
+    const size_t length = strlen(level);
+    alignas(8) uint8_t short_name[24] = {};
+    const uint64_t long_name[] = {((length + 16) & ~15ull) | 1, length, startup_guest_ptr(cpu, level)};
+    if (length < 23) {
+        short_name[0] = (uint8_t)(length * 2);
+        memcpy(short_name + 1, level, length);
+    }
+    const unsigned long long args[] = {manager, startup_guest_ptr(cpu,
+        length < 23 ? (const void *)short_name : (const void *)long_name), 0};
+    printf("audit stage: load/%s (waiting for native board and UI)\n", level);
+    printf("audit scenario requested: %s\n", level);
+    audit_phase("scenario native request");
+    fflush(stdout);
+    if (startup_guest_callback_parallel(cpu, entry, args, 3)) {
+        // The request reached guest code. A case-specific callback fault must
+        // fail this case, while independent levels remain eligible to run.
+        printf("audit scenario rejected: native level transition callback faulted\n");
+        fflush(stdout);
+        return false;
+    }
+    return true;
+}
+
+static std::string_view audit_board_level(void *cpu, uint64_t board)
+{
+    if (!board) return {};
+    const auto *value = (const uint8_t *)startup_host_ptr(cpu, board + PLAY_BOARD_LEVEL);
+    if (!(value[0] & 1)) return gameplay_board_level(cpu, board);
+    const uint64_t length = menu_read_pointer(cpu, board + PLAY_BOARD_LEVEL + 8);
+    const uint64_t address = menu_read_pointer(cpu, board + PLAY_BOARD_LEVEL + 16);
+    if (!address || length > 64) return {};
+    return {static_cast<const char *>(startup_host_ptr(cpu, address)), (size_t)length};
+}
 
 static bool audit_parse_action(audit_step *step, const char *action)
 {
@@ -135,7 +247,32 @@ static int audit_parse(screen_audit *audit, const char *spec)
             }
         }
         if (step->unchanged) button += 7;
-        if (!audit_parse_action(step, button) || (step->keyboard && strcmp(token, "keyboard"))) return 0;
+        if (audit->scenario && !strncmp(button, "load=", 5)) {
+            const char *level = button + 5;
+            const size_t length = strlen(level);
+            const std::string_view destination(to);
+            const auto query = destination.find('?');
+            const auto name = destination.substr(0, query);
+            if (!length || length >= sizeof step->level || hold || step->unchanged || row ||
+                strspn(level, "abcdefghijklmnopqrstuvwxyz0123456789_-") != length ||
+                (strcmp(token, "title") && strcmp(token, "world-map")) ||
+                name.substr(0, 12) != "initialized/" || name.substr(12) != level ||
+                (query != std::string_view::npos && destination.substr(query + 1) != "ui=tutorial-choice/play-through")) return 0;
+            strcpy_s(step->level, sizeof step->level, level);
+        } else if (audit->scenario && !strncmp(button, "exercise=", 9)) {
+            const char *policy = button + 9;
+            const std::string_view source(token), destination(to);
+            if (hold || step->unchanged || row || audit->count == 0 ||
+                source.substr(0, 12) != "initialized/" || destination.substr(0, 11) != "transition/" ||
+                source.substr(12) != destination.substr(11) ||
+                strcmp(audit->steps[audit->count - 1].level, token + 12) ||
+                (strcmp(policy, "ordinary") && strcmp(policy, "conveyor") && strcmp(policy, "special"))) return 0;
+            strcpy_s(step->policy, sizeof step->policy, policy);
+        } else if (audit->scenario && !strcmp(button, "profile-return")) {
+            if (hold || step->unchanged || row || strcmp(token, "onboarding-complete") || strcmp(to, "title")) return 0;
+            step->profile_return = true;
+            step->buttons = 1u << GAME_MENU_B;
+        } else if (!audit_parse_action(step, button) || (step->keyboard && strcmp(token, "keyboard"))) return 0;
         if ((hold || step->unchanged) && (step->keyboard || step->link || step->wait || step->advance || step->scan_lawn)) return 0;
         const bool same = strcmp(token, to) == 0;
         if (same != (step->link || step->unchanged)) return 0;
@@ -151,6 +288,8 @@ static int audit_parse(screen_audit *audit, const char *spec)
 
 static int audit_target_available(const game_menu_view *view, uint64_t selected, const audit_step *step)
 {
+    if (step->level[0]) return view->owner && !view->modal && !view->gameplay.board;
+    if (step->profile_return && view->screen && !strcmp(view->screen, "title")) return true;
     if (step->keyboard || step->unchanged || step->wait) return true;
     if (step->scan_lawn) return view->gameplay.board && map_call_entry(PLAY_PLANT_AT_CELL);
     if (step->buttons >= GAME_MENU_UP || step->x || step->y) return view->input_owner != 0;
@@ -180,12 +319,39 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
     const auto predicate = spec.find('?');
     const auto name = spec.substr(0, predicate);
     const auto separator = name.find('/');
+    if (audit.scenario && spec == "onboarding-complete")
+        return view.owner && view.input_owner && (!strcmp(screen, "title") || !strcmp(screen, "profiles"));
+    if (audit.scenario && name.substr(0, separator) == "initialized") {
+        if (!board || separator == std::string_view::npos ||
+            name.substr(separator + 1) != audit_board_level(cpu, board)) return false;
+        const int columns = menu_read_int(cpu, board + PLAY_BOARD_DIMENSIONS);
+        const int rows = menu_read_int(cpu, board + PLAY_BOARD_DIMENSIONS + 4);
+        if (columns <= 0 || rows <= 0 || !view.input_owner) return false;
+        if (predicate != std::string_view::npos) {
+            // A live native tutorial-choice dialog is an initialized board
+            // with a required first-play decision, not active gameplay.
+            return spec.substr(predicate + 1) == "ui=tutorial-choice/play-through" &&
+                !strcmp(screen, "tutorial-choice") && focus && !strcmp(focus, "play-through") &&
+                view.modal && menu_read_int(cpu, board + PLAY_BOARD_PHASE) == PLAY_CAMPAIGN_INTRO;
+        }
+        return (!strcmp(screen, "gameplay") && view.gameplay.board == board) ||
+            !strcmp(screen, "plant-select") || !strcmp(screen, "narration") ||
+            (!strcmp(screen, "tutorial-choice") && view.modal && focus && !strcmp(focus, "play-through") &&
+             menu_read_int(cpu, board + PLAY_BOARD_PHASE) == PLAY_CAMPAIGN_INTRO);
+    }
     if (name.substr(0, separator) != screen) return false;
     if (separator != std::string_view::npos) {
         const auto label = name.substr(separator + 1);
         if (focus ? label != focus : !board || label != gameplay_board_level(cpu, board)) return false;
     }
     if (predicate == std::string_view::npos) return true;
+    // Explicit native focus assertions use the existing short native-predicate
+    // settling window. Require the selected control itself to be actionable;
+    // ordinary imported routes keep their existing screen/focus behavior.
+    if (audit.scenario && spec.substr(predicate + 1) == "focus=verified") {
+        return separator != std::string_view::npos && focus && view.owner && view.input_owner &&
+            view.focus.selected < GAME_MENU_FOCUS_SLOTS && view.focus.nodes[view.focus.selected].target.enabled;
+    }
     if (!board) return false;
 
     const auto &cursor = startup.gameplay_controller;
@@ -210,6 +376,17 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
         }
         int actual;
         if (key == "food") actual = menu_read_int(cpu, board + PLAY_BOARD_FOOD_COUNT) & 255;
+        else if (audit.scenario && key == "intro-board") {
+            // The fresh profile begins with intro1 before ordinary tutorial
+            // gameplay or a controller-owned chooser exists. Require the
+            // actual opening board, initialized geometry and an observed
+            // native intro phase; this milestone makes no gameplay claim.
+            const int phase = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
+            actual = !strcmp(screen, "board") && audit_board_level(cpu, board) == "intro1" &&
+                menu_read_int(cpu, board + PLAY_BOARD_DIMENSIONS) == 9 &&
+                menu_read_int(cpu, board + PLAY_BOARD_DIMENSIONS + 4) == 5 &&
+                (phase == 3 || phase == 6 || phase == 13);
+        }
         else if (key == "spent-food" || key == "spent-sun") {
             if (audit.measured_board != board) return false;
             actual = key == "spent-food" ? audit.food_before - (menu_read_int(cpu, board + PLAY_BOARD_FOOD_COUNT) & 255)
@@ -290,6 +467,220 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
     return false;
 }
 
+static bool audit_button_enabled(const game_menu_view &view, unsigned button)
+{
+    for (unsigned i = 0; i < view.target_count; ++i)
+        if (view.targets[i].button == button && view.targets[i].enabled) return true;
+    return false;
+}
+
+static void audit_policy_stage(screen_audit &audit, const char *stage)
+{
+    if (audit.policy_stage && !strcmp(audit.policy_stage, stage)) return;
+    audit.policy_stage = stage;
+    printf("audit stage: %s\n", stage);
+    fflush(stdout);
+}
+
+static void audit_policy_block(screen_audit &audit, const char *reason)
+{
+    printf("audit policy blocked: %s\n", reason);
+    fflush(stdout);
+    audit.done = -1;
+}
+
+static void audit_policy_played(screen_audit &audit, const char *level)
+{
+    if (audit.policy_played) return;
+    audit.policy_played = true;
+    printf("audit played: %s\n", level);
+}
+
+// This policy uses the same physical-controller adapter as ordinary play.
+// Readiness and placement come from native queries already used by the host.
+// All successful actions are observed back through the board, never inferred
+// from frame count or from issuing a controller input.
+static void audit_exercise(screen_audit &audit, const audit_step &step, const game_menu_view &view,
+                           const char *screen, const char *focus, uint64_t board, int phase)
+{
+    const char *level = step.from + 12;
+    const auto actual = audit_board_level(audit.cpu, board);
+    audit.policy_button = 0;
+    if (audit.policy_cooldown) --audit.policy_cooldown;
+    if (!audit.policy_board) {
+        if (!board || actual != level) return audit_policy_block(audit, "Initialized board disappeared before exercise");
+        audit.policy_board = board;
+        audit.policy_sun = menu_read_int(audit.cpu, board + 0x184);
+        audit.policy_food = menu_read_int(audit.cpu, board + PLAY_BOARD_FOOD_COUNT) & 255;
+        audit_policy_stage(audit, "intro: waiting for recognized dialogue, chooser or active board");
+        if (!strcmp(step.policy, "special"))
+            return audit_policy_block(audit, "Special-mode gameplay requires an authored objective policy");
+    }
+    if (audit.policy_won && ((!board && (!strcmp(screen, "world-map") || !strcmp(screen, "title"))) ||
+            (board && !actual.empty() && actual != level && view.input_owner &&
+             (!strcmp(screen, "gameplay") || !strcmp(screen, "narration") || !strcmp(screen, "plant-select") ||
+              !strcmp(screen, "tutorial-choice")) && menu_read_int(audit.cpu, board + PLAY_BOARD_DIMENSIONS) > 0 &&
+             menu_read_int(audit.cpu, board + PLAY_BOARD_DIMENSIONS + 4) > 0))) {
+        printf("audit progress: natural win exit=%s next=%.*s\n", screen, (int)actual.size(), actual.empty() ? "" : actual.data());
+        printf("audit reached: %s\n", step.to);
+        audit_phase("route milestone reached");
+        fflush(stdout);
+        audit.done = 1;
+        return;
+    }
+    if (audit.policy_retry_requested && strcmp(screen, "level-defeat")) {
+        if (board && actual == level && (board != audit.policy_board || phase != PLAY_PLAYING_LEVEL) &&
+            (!strcmp(screen, "narration") || !strcmp(screen, "plant-select") || !strcmp(screen, "gameplay"))) {
+            printf("audit progress: native loss retry entered %s phase=%d\n", level, phase);
+            printf("audit reached: %s\n", step.to);
+            audit_phase("route milestone reached");
+            fflush(stdout);
+            audit.done = 1;
+            return;
+        }
+    }
+    if (audit.policy_won && !strcmp(screen, "level-award")) {
+        audit_policy_stage(audit, "reward: waiting for award acceptance and exit");
+        if (audit_button_enabled(view, GAME_MENU_A)) audit.policy_button = 1u << GAME_MENU_A;
+    } else if (board && actual == level && (phase == PLAY_LEVEL_WON || view.gameplay.level_won)) {
+        if (!audit.policy_won) {
+            printf("audit won: %s\n", level);
+            audit.policy_won = true;
+        }
+        audit_policy_stage(audit, "reward: waiting for native reward pickup and exit");
+        if (view.gameplay.reward) audit.policy_button = 1u << GAME_MENU_A;
+    } else if (!strcmp(screen, "level-defeat") && board && actual == level) {
+        if (!audit.policy_lost) {
+            printf("audit lost: %s\n", level);
+            audit.policy_lost = true;
+        }
+        audit_policy_stage(audit, "outcome: waiting for native loss retry");
+        if (!audit.policy_retry_requested && focus && !strcmp(focus, "retry") &&
+            view.focus.nodes[view.focus.selected].target.enabled) {
+            audit.policy_button = 1u << GAME_MENU_A;
+        } else if (focus && strcmp(focus, "retry") && !audit.policy_retry_requested) {
+            return audit_policy_block(audit, "Defeat dialog has no verified Retry focus");
+        }
+    } else if (!strcmp(screen, "pause") && audit.policy_pause_requested && !audit.policy_resumed) {
+        if (!audit.policy_paused) {
+            audit.policy_paused = true;
+            printf("audit progress: native pause dialog observed\n");
+        }
+        audit_policy_stage(audit, "pause: waiting for native resume");
+        if (audit_button_enabled(view, GAME_MENU_MENU)) audit.policy_button = 1u << GAME_MENU_MENU;
+    } else if (!strcmp(screen, "narration") || !strcmp(screen, "tutorial-choice")) {
+        audit_policy_stage(audit, "intro: waiting for recognized dialogue to finish");
+        if (audit_button_enabled(view, GAME_MENU_A) ||
+            (!strcmp(screen, "tutorial-choice") && focus && !strcmp(focus, "play-through") &&
+             view.focus.nodes[view.focus.selected].target.enabled))
+            audit.policy_button = 1u << GAME_MENU_A;
+        if (audit.policy_dialog_actions >= 32)
+            return audit_policy_block(audit, "Dialogue budget exhausted; native prompt did not advance");
+    } else if (!strcmp(screen, "plant-select")) {
+        audit_policy_stage(audit, "chooser: waiting for valid selection and Rock action");
+        if (view.chooser_slot_offer || view.chooser_plant_details)
+            return audit_policy_block(audit, "Chooser offer or details require an explicit scenario");
+        uint64_t bank;
+        const unsigned slots = map_vector_size(audit.cpu, view.owner + CHOOSER_BANK, CHOOSER_CARD_SIZE, 32, &bank);
+        unsigned filled = 0;
+        for (unsigned i = 0; i < slots; ++i) {
+            const int state = menu_read_int(audit.cpu, bank + i * CHOOSER_CARD_SIZE + CHOOSER_CARD_STATE);
+            filled += state == CHOOSER_SLOT_ARRIVING || state == CHOOSER_SLOT_PLANT;
+        }
+        if (filled != audit.chooser_count) {
+            audit.chooser_count = filled;
+            printf("audit progress: chooser filled=%u slots=%u\n", filled, slots);
+        }
+        if (audit_button_enabled(view, GAME_MENU_X)) audit.policy_button = 1u << GAME_MENU_X;
+        else if (view.row_count && view.rows[0].action.enabled) audit.policy_button = 1u << GAME_MENU_A;
+        else audit.policy_button = audit.policy_chooser_moves % 8 == 7 ? GAME_MENU_DOWN : GAME_MENU_RIGHT;
+        if (audit.policy_chooser_moves >= 64)
+            return audit_policy_block(audit, "Chooser navigation budget exhausted");
+    } else if (!strcmp(screen, "gameplay") && board && actual == level && phase == PLAY_PLAYING_LEVEL) {
+        const auto &play = view.gameplay;
+        if (audit.policy_paused && !audit.policy_resumed) {
+            audit.policy_resumed = true;
+            printf("audit progress: native active board resumed\n");
+        }
+        if (!audit.policy_active) {
+            audit.policy_active = true;
+            audit.policy_sun = menu_read_int(audit.cpu, board + 0x184);
+            audit.policy_food = menu_read_int(audit.cpu, board + PLAY_BOARD_FOOD_COUNT) & 255;
+            printf("audit progress: active board phase=%d conveyor=%d\n", phase, play.conveyor);
+        }
+        audit_policy_stage(audit, "gameplay: waiting for accepted planting, resources or natural outcome");
+        if (play.conveyor != !strcmp(step.policy, "conveyor"))
+            return audit_policy_block(audit, "Native seed bank does not match inventory policy");
+        if (play.tool_active || play.power_active || play.aiming_plant)
+            return audit_policy_block(audit, "Native special tool or aiming mode requires authored actions");
+        const int sun = menu_read_int(audit.cpu, board + 0x184);
+        const int food = menu_read_int(audit.cpu, board + PLAY_BOARD_FOOD_COUNT) & 255;
+        if (sun != audit.policy_sun || food != audit.policy_food) {
+            printf("audit progress: resources sun=%d food=%d\n", sun, food);
+            audit.policy_sun = sun;
+            audit.policy_food = food;
+        }
+        if (audit.policy_placed_pending && audit.policy_cooldown == 0) {
+            if (gameplay_plant_at_cell(audit.cpu, audit.policy_column, audit.policy_row)) {
+                printf("audit progress: accepted plant cell=%d,%d\n", audit.policy_column, audit.policy_row);
+                audit.policy_plants[audit.policy_row] |= 1u << audit.policy_column;
+                audit_policy_played(audit, level);
+            }
+            audit.policy_placed_pending = false;
+        }
+        // Only inspect previously verified occupied cells. A disappearance
+        // proves an entity-state change but does not identify its cause.
+        if (++audit.policy_sample_frames >= 60) {
+            audit.policy_sample_frames = 0;
+            for (unsigned row = 0; row < play.rows && row < GAME_PLAY_LANES; ++row) {
+                for (unsigned column = 0; column < play.columns && column < 32; ++column) {
+                    const uint32_t mask = 1u << column;
+                    if ((audit.policy_plants[row] & mask) && !gameplay_plant_at_cell(audit.cpu, column, row)) {
+                        audit.policy_plants[row] &= ~mask;
+                        printf("audit progress: previously planted cell now empty=%u,%u\n", column, row);
+                    }
+                }
+            }
+        }
+        if (audit.policy_played && !audit.policy_pause_requested && audit_button_enabled(view, GAME_MENU_MENU)) {
+            audit.policy_button = 1u << GAME_MENU_MENU;
+        } else if (play.seed_count && play.seed_ready && !audit.policy_cooldown) {
+            const auto &cursor = startup.gameplay_controller;
+            const unsigned seed = gameplay_seed_index(cursor, play);
+            if (!(play.seed_ready & (1u << seed))) audit.policy_button = 1u << GAME_MENU_RB;
+            else if (cursor.column >= 0 && cursor.row >= 0 &&
+                     cursor.column < (int)play.columns && cursor.row < (int)play.rows &&
+                     !gameplay_plant_at_cell(audit.cpu, cursor.column, cursor.row)) {
+                const uint64_t preview = gameplay_active_controller_cursor(audit.cpu, board);
+                if (preview && preview == gameplay_native.cursor && gameplay_native.preview &&
+                    cursor.preview_column == cursor.column && cursor.preview_row == cursor.row &&
+                    gameplay_seed_placement_allowed(audit.cpu, preview))
+                    audit.policy_button = 1u << GAME_MENU_A;
+            }
+        }
+        // Scan the entire lawn for legal empty cells and pickups, including when
+        // packets are cooling down. The ordinary host collects on cursor hover.
+        if (!audit.policy_button && !audit.policy_cooldown) {
+            const auto &cursor = startup.gameplay_controller;
+            const int end = (cursor.row & 1) ? 0 : (int)play.columns - 1;
+            if (cursor.column < 0) audit.policy_button = GAME_MENU_RIGHT;
+            else if (cursor.column != end) audit.policy_button = (cursor.row & 1) ? GAME_MENU_LEFT : GAME_MENU_RIGHT;
+            else {
+                if (cursor.row == 0) audit.policy_scan_up = false;
+                else if (cursor.row + 1 == (int)play.rows) audit.policy_scan_up = true;
+                audit.policy_button = audit.policy_scan_up ? GAME_MENU_UP : GAME_MENU_DOWN;
+            }
+        }
+    } else if (!strcmp(screen, "game-dialog") || !strcmp(screen, "purchase-confirmation") ||
+               !strcmp(screen, "pause-confirmation")) {
+        return audit_policy_block(audit, "Unrecognized or purchase prompt requires an authored scenario");
+    } else {
+        audit_policy_stage(audit, "transition: waiting for recognized native board or UI");
+    }
+    if (audit.policy_inputs >= 10000) audit_policy_block(audit, "Controller input budget exhausted");
+    fflush(stdout);
+}
+
 static void audit_menu(void *context, const game_menu_view *view, uint64_t selected, int active)
 {
     (void)active;
@@ -316,7 +707,7 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
     if (board && (audit->observed_board != board || audit->observed_phase != phase)) {
         audit->observed_board = board;
         audit->observed_phase = phase;
-        const auto level = gameplay_board_level(audit->cpu, board);
+        const auto level = audit->scenario ? audit_board_level(audit->cpu, board) : gameplay_board_level(audit->cpu, board);
         printf("audit board: %.*s phase=%d food=%d sun=%d\n", (int)level.size(), level.empty() ? "" : level.data(),
                phase, menu_read_int(audit->cpu, board + PLAY_BOARD_FOOD_COUNT) & 255,
                menu_read_int(audit->cpu, board + 0x184));
@@ -346,6 +737,21 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
         fflush(stdout);
     }
     const audit_step *step = &audit->steps[audit->next];
+    if (step->policy[0]) {
+        audit_exercise(*audit, *step, *view, screen, focus, board, phase);
+        return;
+    }
+    if (audit->sent && step->level[0] && board &&
+        (!strcmp(screen, "gameplay") || !strcmp(screen, "plant-select") || !strcmp(screen, "narration") ||
+         !strcmp(screen, "tutorial-choice"))) {
+        const auto actual = audit_board_level(audit->cpu, board);
+        if (!actual.empty() && actual != step->level) {
+            printf("audit scenario rejected: expected %s, actual %.*s\n", step->level, (int)actual.size(), actual.data());
+            fflush(stdout);
+            audit->done = -1;
+            return;
+        }
+    }
     const bool source = audit_screen_matches(*audit, *view, screen, focus, board, step->from);
     if (!audit->sent && source && board && view->gameplay.board == board &&
         (strstr(step->to, "spent-sun=") || strstr(step->to, "spent-food="))) {
@@ -403,6 +809,7 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
     queue->menu_pad.time = (double)GetTickCount64() / 1000.0;
     queue->menu_pad.buttons = 0;
     queue->menu_pad.x = queue->menu_pad.y = 0;
+    if (audit->done) return;
     if (audit->dismiss_keyboard && !queue->count) {
         *keyboard = GAME_KEYBOARD_HIDDEN;
         audit->dismiss_keyboard = false;
@@ -429,6 +836,27 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
     }
     audit->row_cooldown = 0;
     const audit_step *step = &audit->steps[audit->next];
+    if (step->policy[0]) {
+        if (audit->policy_cooldown || !audit->policy_button) return;
+        const auto button = audit->policy_button;
+        queue->menu_pad.buttons = button;
+        audit->policy_cooldown = 12;
+        ++audit->policy_inputs;
+        if (!strcmp(audit->screen, "plant-select")) ++audit->policy_chooser_moves;
+        if (!strcmp(audit->screen, "narration") || !strcmp(audit->screen, "tutorial-choice")) ++audit->policy_dialog_actions;
+        if (!strcmp(audit->screen, "level-defeat")) audit->policy_retry_requested = true;
+        if (!strcmp(audit->screen, "gameplay")) {
+            if (button == (1u << GAME_MENU_MENU)) audit->policy_pause_requested = true;
+            if (button == (1u << GAME_MENU_A)) {
+                audit->policy_column = startup.gameplay_controller.column;
+                audit->policy_row = startup.gameplay_controller.row;
+                audit->policy_placed_pending = true;
+            }
+        }
+        printf("audit input: screen=%s button=0x%x\n", audit->screen, button);
+        fflush(stdout);
+        return;
+    }
     if (audit->advance_cooldown) --audit->advance_cooldown;
     if (step->disable_pad && audit->sent) queue->menu_pad.enabled = 0;
     const bool native_route = strchr(step->from, '?') || strchr(step->to, '?');
@@ -441,6 +869,7 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
     }
     if (audit->sent) {
         printf("audit reached: %s\n", step->to);
+        audit_phase("route milestone reached");
         if (++audit->next == audit->count) audit->done = 1;
         audit->sent = 0;
     } else {
@@ -458,6 +887,10 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
             audit->dismiss_keyboard = true;
         }
         printf("audit action: %s -> %s\n", step->from, step->to);
+        if (step->level[0] && !audit_request_level(*audit, step->level)) {
+            audit->done = -1;
+            return;
+        }
         if (step->disable_pad) queue->menu_pad.enabled = 0;
         if (step->link) audit->expected_link = audit->web_requests + 1;
         if (step->hold_frames) {
@@ -468,6 +901,8 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
         }
         if (step->advance) audit->advance_cooldown = 12;
         queue->menu_pad.buttons = step->buttons;
+        if (step->profile_return && audit->screen && !strcmp(audit->screen, "title"))
+            queue->menu_pad.buttons = 0;
         queue->menu_pad.x = step->x;
         queue->menu_pad.y = step->y;
         const unsigned contact = step->buttons & ((1u << GAME_MENU_A) | (1u << GAME_MENU_RS));
@@ -494,14 +929,35 @@ static int audit_web_link(void *context, const char *url, int launch)
     return 1;
 }
 
+static void audit_perf_report(const screen_audit *audit)
+{
+    printf("audit perf: frames=%u input_us=%llu queue_us=%llu draw_us=%llu capture_us=%llu "
+           "swap_us=%llu pace_us=%llu obb_bytes=%llu obb_read_us=%llu decompress_us=%llu\n",
+           audit->measured_frames, audit->frame_input_us, audit->frame_queue_us, audit->frame_draw_us,
+           audit->frame_capture_us, audit->frame_swap_us, audit->frame_pace_us, audit->frame_obb_bytes,
+           audit->frame_obb_us, audit->frame_decompress_us);
+    fflush(stdout);
+}
+
 static int audit_present(void *context, unsigned frames, unsigned target_fps, const game_frame_timing *timing)
 {
-    (void)timing;
-    (void)frames;
     screen_audit *audit = (screen_audit *)context;
     audit->target_fps = target_fps;
+    audit->measured_frames = frames;
+    audit->frame_input_us += timing->input_us;
+    audit->frame_queue_us += timing->queue_us;
+    audit->frame_draw_us += timing->draw_us;
+    audit->frame_capture_us += timing->capture_us;
+    audit->frame_obb_bytes = timing->obb_bytes_read;
+    audit->frame_obb_us = timing->obb_read_us;
+    audit->frame_decompress_us = timing->decompress_us;
+    const unsigned long long swap_start = audit_clock_us();
     if (!audit->surface->swap(audit->surface->display, audit->surface->surface)) return -1;
-    Sleep(12);
+    const unsigned long long pace_start = audit_clock_us();
+    audit->frame_swap_us += pace_start - swap_start;
+    if (!audit->unpaced) Sleep(12);
+    audit->frame_pace_us += audit_clock_us() - pace_start;
+    if (frames % 120 == 0 || audit->done) audit_perf_report(audit);
     return !audit->done;
 }
 

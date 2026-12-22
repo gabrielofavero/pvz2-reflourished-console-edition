@@ -625,6 +625,16 @@ typedef struct {
 
 static guest_startup_state startup;
 
+#ifndef PVZ2_AUDIT_HOST_EVENT
+#define PVZ2_AUDIT_HOST_EVENT(cpu, kind, service, name) ((void)0)
+#endif
+#ifndef PVZ2_AUDIT_RESOLVE_CODE
+#define PVZ2_AUDIT_RESOLVE_CODE(pc) false
+#endif
+#ifndef PVZ2_AUDIT_KEEP_LOAD_PROGRESS
+#define PVZ2_AUDIT_KEEP_LOAD_PROGRESS 0
+#endif
+
 static const char *startup_service_name(int imm)
 {
     if (imm < 0) return "none";
@@ -670,7 +680,7 @@ static void startup_stop(void)
 static int startup_has_code(unsigned long long pc)
 {
     return pc >= startup.code_lo && pc < startup.code_hi && !(pc & 3) &&
-           startup.dispatch[(pc - startup.code_lo) >> 2] != NULL;
+           (startup.dispatch[(pc - startup.code_lo) >> 2] != NULL || PVZ2_AUDIT_RESOLVE_CODE(pc));
 }
 
 static uint64_t startup_unix_ticks(void)
@@ -1145,6 +1155,7 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
     if ((slot == JNI_CALL_STATIC_VOID_METHOD || slot == JNI_CALL_STATIC_VOID_METHOD_V) &&
         x[1] == CLASS_NIMBLE_UTILITY && x[2] == METHOD_NIMBLE_REGISTER_RECEIVER) {
         /* The offline startup host has no Android broadcast source. */
+        PVZ2_AUDIT_HOST_EVENT(cpu, "offline", STARTUP_JNI_BASE + slot, "Nimble.registerReceiver");
         return 1;
     }
     if (slot >= JNI_NEW_OBJECT && slot <= JNI_NEW_OBJECT_A &&
@@ -1251,6 +1262,7 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
             if ((class_handle == CLASS_PLAY_CONNECT || class_handle == CLASS_PLAY_ACHIEVEMENTS ||
                  class_handle == CLASS_PLAY_LEADERBOARD) &&
                 (slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V)) {
+                PVZ2_AUDIT_HOST_EVENT(cpu, "offline", STARTUP_JNI_BASE + slot, name);
                 return 1; /* Google Play services are offline on Xbox. */
             }
             if ((slot == JNI_CALL_VOID_METHOD || slot == JNI_CALL_VOID_METHOD_V) &&
@@ -1258,6 +1270,7 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
                 const unsigned long long entry = startup.native_pc[NATIVE_CLOUD_AUTH_STATUS];
                 if (!startup_has_code(entry)) return 0;
                 /* Report the offline account state through the game's native callback. */
+                PVZ2_AUDIT_HOST_EVENT(cpu, "offline", STARTUP_JNI_BASE + slot, name);
                 const unsigned long long args[] = {startup.env, x[1], 0};
                 if (startup_guest_callback(cpu, entry, args, 3)) startup_stop();
                 return 1;
@@ -1266,6 +1279,7 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
                 class_handle == CLASS_NOTIFICATION &&
                 !strcmp(strchr(kGameMethods[i].signature, ')') + 1, "V")) {
                 /* Android reminder mutations are offline on Xbox. */
+                PVZ2_AUDIT_HOST_EVENT(cpu, "offline", STARTUP_JNI_BASE + slot, name);
                 return 1;
             }
             if ((slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V) &&
@@ -1414,6 +1428,7 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
     if ((slot == JNI_CALL_BOOLEAN_METHOD || slot == JNI_CALL_BOOLEAN_METHOD_V) &&
         x[1] == CLASS_NIMBLE_ISYNERGY && x[2] == METHOD_SYNERGY_DATA_AVAILABLE) {
         x[0] = 0; /* The offline environment has no Synergy data. */
+        PVZ2_AUDIT_HOST_EVENT(cpu, "offline", STARTUP_JNI_BASE + slot, "Synergy.dataAvailable");
         return 1;
     }
     if ((slot == JNI_CALL_OBJECT_METHOD || slot == JNI_CALL_OBJECT_METHOD_V) &&
@@ -1980,7 +1995,7 @@ static int startup_storage_svc(void *cpu, const char *name, unsigned long long *
                 startup.result->obb_bytes_read += bytes;
                 // During gameplay, the frame report carries these counters. Avoid writing
                 // the JSON report synchronously from a guest resource read on any thread.
-                if (!startup.frame_telemetry && (!before || (before >> 22) != (startup.result->obb_bytes_read >> 22)) &&
+                if ((!startup.frame_telemetry || PVZ2_AUDIT_KEEP_LOAD_PROGRESS) && (!before || (before >> 22) != (startup.result->obb_bytes_read >> 22)) &&
                     startup.video && startup.video->progress)
                     startup.video->progress(startup.video->context, "read main expansion file",
                                             startup.result->obb_bytes_read);
@@ -2073,6 +2088,7 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
     if (name && !strcmp(name, "dlopen") && x[0] &&
         !strcmp((const char *)startup_host_ptr(cpu, x[0]), "libcrashlytics.so")) {
         x[0] = 0; /* The host has no Android Crashlytics library. */
+        PVZ2_AUDIT_HOST_EVENT(cpu, "offline", imm, "dlopen.libcrashlytics.so");
         return;
     }
     if (name && startup_maps(cpu, name, x)) return;
@@ -2100,6 +2116,7 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
         const char *text = x[2] ? (const char *)startup_host_ptr(cpu, x[2]) : "";
         char message[256];
         /* Keep printf templates verbatim until the AArch64 variadic bridge is available. */
+        PVZ2_AUDIT_HOST_EVENT(cpu, "partial", imm, "Android.log.formatting");
         snprintf(message, sizeof message, "Android [%d/%.32s] %.200s\n", (int32_t)x[0], tag, text);
         OutputDebugStringA(message);
         x[0] = 1;
@@ -2174,6 +2191,7 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
          * The precompiled code and baked hook trampolines already execute. */
         if (x[0] >= mod->base && x[0] < end && !(x[0] & 4095) &&
             x[1] <= end - x[0] && x[2] == 7) {
+            PVZ2_AUDIT_HOST_EVENT(cpu, "partial", imm, "mprotect.bakedTrampoline");
             x[0] = 0;
             return;
         }
@@ -3021,6 +3039,7 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
         if (x[0] == 178) { /* AArch64 gettid */
             x[0] = startup_current_thread(cpu)->id;
         } else {
+            PVZ2_AUDIT_HOST_EVENT(cpu, "unsupported", imm, "syscall.ENOSYS");
             startup_set_errno(cpu, 38); /* ENOSYS */
             x[0] = UINT64_MAX;
         }
@@ -3068,6 +3087,7 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
                  x[0], x[1], x[2], x[3], x[30]);
     }
     startup.result->unhandled_svc = (int)imm;
+    PVZ2_AUDIT_HOST_EVENT(cpu, "unsupported", imm, startup_service_name((int)imm));
     startup_stop();
 }
 

@@ -1,0 +1,991 @@
+{
+  "schema": 1,
+  "requirements": {
+    "plant-placement": {
+      "family": "plants",
+      "behavior": "Legal placement and resource debit",
+      "tier": "behavior",
+      "gap": "No native accepted placement with a legal-cell precondition"
+    },
+    "plant-invalid-placement": {
+      "family": "plants",
+      "behavior": "Illegal placement and unavailable packet",
+      "tier": "behavior",
+      "gap": "No verified rejected placement with unchanged cell and resources"
+    },
+    "plant-attack-support": {
+      "family": "plants",
+      "behavior": "Attack, projectile hit or support effect",
+      "tier": "behavior",
+      "gap": "Native target, projectile or support-effect telemetry required"
+    },
+    "plant-damage-death": {
+      "family": "plants",
+      "behavior": "Damage and death",
+      "tier": "behavior",
+      "gap": "Native damage attribution and death telemetry required"
+    },
+    "plant-shovel": {
+      "family": "plants",
+      "behavior": "Shovel removes a plant once",
+      "tier": "behavior",
+      "gap": "Shovel lesson checkpoint and native cell-removal assertion required"
+    },
+    "plant-food": {
+      "family": "plants",
+      "behavior": "Plant Food application and debit",
+      "tier": "behavior",
+      "gap": "Native spend or lesson acknowledgment required"
+    },
+    "plant-food-effect": {
+      "family": "plants",
+      "behavior": "Plant Food ability effect",
+      "tier": "behavior",
+      "gap": "Native damage, support or transformation consequence required"
+    },
+    "plant-manual": {
+      "family": "plants",
+      "behavior": "Manual plant activation or aiming",
+      "tier": "activation",
+      "gap": "Native activation acknowledgment, aim or resource debit required"
+    },
+    "plant-upgrade": {
+      "family": "plants",
+      "behavior": "Upgrades and transformations",
+      "tier": "behavior",
+      "gap": "Verified upgrade and transformation predicates required"
+    },
+    "zombie-spawn": {
+      "family": "zombies-bosses",
+      "behavior": "Zombie construction and spawn",
+      "tier": "construction",
+      "gap": "Verified zombie identity and spawn telemetry required"
+    },
+    "zombie-movement": {
+      "family": "zombies-bosses",
+      "behavior": "Zombie movement and attack",
+      "tier": "behavior",
+      "gap": "Native zombie position and attack telemetry required"
+    },
+    "zombie-damage-death": {
+      "family": "zombies-bosses",
+      "behavior": "Zombie damage and death",
+      "tier": "behavior",
+      "gap": "Native hit, health and death counters required"
+    },
+    "zombie-ability": {
+      "family": "zombies-bosses",
+      "behavior": "Zombie abilities and status effects",
+      "tier": "behavior",
+      "gap": "Entity-specific ability and state predicates required"
+    },
+    "boss-phase": {
+      "family": "zombies-bosses",
+      "behavior": "Boss phases and summons",
+      "tier": "behavior",
+      "gap": "Verified phase progression and summon telemetry required"
+    },
+    "board-railcart": {
+      "family": "board",
+      "behavior": "Railcart movement with occupied tile",
+      "tier": "behavior",
+      "gap": "Native source/destination occupancy transition required"
+    },
+    "board-launcher": {
+      "family": "board",
+      "behavior": "Launcher aiming or activation",
+      "tier": "activation",
+      "gap": "Verified launcher aim or native tutorial acknowledgment required"
+    },
+    "board-launcher-hit": {
+      "family": "board",
+      "behavior": "Launcher shot impact",
+      "tier": "behavior",
+      "gap": "Native projectile or hit consequence required"
+    },
+    "board-water": {
+      "family": "board",
+      "behavior": "Water, tides and aquatic restrictions",
+      "tier": "behavior",
+      "gap": "Native tide/grid state and compatible environment predicate required"
+    },
+    "board-ice": {
+      "family": "board",
+      "behavior": "Ice, freezing and thaw",
+      "tier": "behavior",
+      "gap": "Native freezing and thaw consequence required"
+    },
+    "board-portals": {
+      "family": "board",
+      "behavior": "Portal transport",
+      "tier": "behavior",
+      "gap": "Native transport and destination identity required"
+    },
+    "board-power-tiles": {
+      "family": "board",
+      "behavior": "Power tile propagation",
+      "tier": "behavior",
+      "gap": "Native tile activation and propagated effect required"
+    },
+    "board-conveyor": {
+      "family": "board",
+      "behavior": "Conveyor packet placement",
+      "tier": "behavior",
+      "gap": "Native conveyor state and accepted planting required"
+    },
+    "board-cauldron": {
+      "family": "board",
+      "behavior": "Cauldron stock consumption and lesson acknowledgment",
+      "tier": "behavior",
+      "gap": "Cauldron checkpoint and native stock/advice transition required"
+    },
+    "board-mirror": {
+      "family": "board",
+      "behavior": "Mirror gesture acknowledgment",
+      "tier": "activation",
+      "gap": "Native mirror advice or movement acknowledgment required"
+    },
+    "board-other": {
+      "family": "board",
+      "behavior": "Other discovered board modules",
+      "tier": "behavior",
+      "gap": "See per-feature inventory obligations for module-specific predicates"
+    },
+    "mode-ordinary": {
+      "family": "modes-objectives",
+      "behavior": "Natural ordinary-board outcome",
+      "tier": "behavior",
+      "gap": "Native win/loss with independent gameplay evidence required"
+    },
+    "mode-timed-survival": {
+      "family": "modes-objectives",
+      "behavior": "Timed or survival objective",
+      "tier": "behavior",
+      "gap": "Native timer/wave and outcome predicates required"
+    },
+    "mode-last-stand": {
+      "family": "modes-objectives",
+      "behavior": "Last Stand preparation and start",
+      "tier": "behavior",
+      "gap": "Verified Last Stand start, resource and wave predicates required"
+    },
+    "mode-vasebreaker": {
+      "family": "modes-objectives",
+      "behavior": "Vase break accepted",
+      "tier": "activation",
+      "gap": "Verified vase tutorial acknowledgment or native grid-object destruction required"
+    },
+    "mode-izombie": {
+      "family": "modes-objectives",
+      "behavior": "I, Zombie placement and objective",
+      "tier": "behavior",
+      "gap": "Verified zombie packet and native objective predicates required"
+    },
+    "mode-special-objective": {
+      "family": "modes-objectives",
+      "behavior": "Special objective completion/failure",
+      "tier": "behavior",
+      "gap": "Mode-specific native objective counters required"
+    },
+    "ui-profile": {
+      "family": "menus",
+      "behavior": "Profile navigation and confirmation",
+      "tier": "transition",
+      "gap": "Verified profile focus, cancel and return routes required"
+    },
+    "ui-settings": {
+      "family": "menus",
+      "behavior": "Settings and news navigation",
+      "tier": "transition",
+      "gap": "Verified settings, changes and return routes required"
+    },
+    "ui-map": {
+      "family": "menus",
+      "behavior": "World map and level entry",
+      "tier": "transition",
+      "gap": "Verified unlocked map checkpoint required"
+    },
+    "ui-quests": {
+      "family": "menus",
+      "behavior": "Quest and event navigation",
+      "tier": "transition",
+      "gap": "Verified quest tabs and event fixture required"
+    },
+    "ui-almanac": {
+      "family": "menus",
+      "behavior": "Almanac tabs and return",
+      "tier": "transition",
+      "gap": "Verified unlocked map checkpoint required"
+    },
+    "ui-store": {
+      "family": "menus",
+      "behavior": "Store and dialogs",
+      "tier": "transition",
+      "gap": "Verified unlocked store fixture required"
+    },
+    "ui-garden": {
+      "family": "menus",
+      "behavior": "Zen Garden and slot offers",
+      "tier": "transition",
+      "gap": "Verified Zen Garden checkpoint and route required"
+    },
+    "ui-arcade": {
+      "family": "menus",
+      "behavior": "Arcade mode entry and return",
+      "tier": "transition",
+      "gap": "Verified unlocked arcade checkpoint and route required"
+    },
+    "ui-dialog": {
+      "family": "menus",
+      "behavior": "Dialog confirmation, cancellation and disabled inputs",
+      "tier": "transition",
+      "gap": "Verified confirmation/cancel route required"
+    },
+    "ui-empty-disabled": {
+      "family": "menus",
+      "behavior": "Empty or disabled UI controls",
+      "tier": "behavior",
+      "gap": "Native empty/disabled precondition and unchanged destination required"
+    },
+    "ui-state-exploration": {
+      "family": "menus",
+      "behavior": "Seeded controller state transitions",
+      "tier": "transition",
+      "gap": "Generated route must reach all native state assertions"
+    },
+    "tutorial-first-play": {
+      "family": "tutorial-input",
+      "behavior": "First-play or tutorial choice",
+      "tier": "transition",
+      "gap": "Fresh profile or tutorial-choice checkpoint required"
+    },
+    "tutorial-replay": {
+      "family": "tutorial-input",
+      "behavior": "Replay entry from a progressed checkpoint",
+      "tier": "transition",
+      "gap": "Verified progressed checkpoint and native replay entry required"
+    },
+    "tutorial-action": {
+      "family": "tutorial-input",
+      "behavior": "Action-gated tutorial acceptance",
+      "tier": "behavior",
+      "gap": "Required native action and subsequent lesson state must be observed"
+    },
+    "tutorial-gesture": {
+      "family": "tutorial-input",
+      "behavior": "Held or moved controller gesture",
+      "tier": "activation",
+      "gap": "Native action/gesture acknowledgment required"
+    },
+    "tutorial-focus": {
+      "family": "tutorial-input",
+      "behavior": "Controller focus and input transitions",
+      "tier": "transition",
+      "gap": "Verified native focus/selection route required"
+    },
+    "tutorial-unavailable": {
+      "family": "tutorial-input",
+      "behavior": "Unavailable resource and empty stock rejection",
+      "tier": "behavior",
+      "gap": "Native precondition and unchanged resource/cell required"
+    },
+    "tutorial-pickup": {
+      "family": "tutorial-input",
+      "behavior": "Collectable pickup tutorial",
+      "tier": "behavior",
+      "gap": "Native pickup lesson acknowledgment required"
+    },
+    "life-pause-resume": {
+      "family": "lifecycle",
+      "behavior": "Native pause and resume",
+      "tier": "transition",
+      "gap": "Native pause and same-board return required"
+    },
+    "life-retry": {
+      "family": "lifecycle",
+      "behavior": "Native restart or loss retry",
+      "tier": "transition",
+      "gap": "Verified retry and re-entry required"
+    },
+    "life-repeated-retry": {
+      "family": "lifecycle",
+      "behavior": "Repeated retries",
+      "tier": "transition",
+      "gap": "Verified repeated restart route required"
+    },
+    "life-exit-entry": {
+      "family": "lifecycle",
+      "behavior": "Exit and re-entry",
+      "tier": "transition",
+      "gap": "Verified exit target and re-entry required"
+    },
+    "life-reward": {
+      "family": "lifecycle",
+      "behavior": "Reward pickup or award acknowledgment",
+      "tier": "behavior",
+      "gap": "Native reward pickup, award consumption or persistence predicate required"
+    },
+    "life-chained": {
+      "family": "lifecycle",
+      "behavior": "Expected chained-level entry",
+      "tier": "transition",
+      "gap": "Authored successor ID and native transition required"
+    },
+    "life-save-reload": {
+      "family": "lifecycle",
+      "behavior": "Save and reload persistence",
+      "tier": "behavior",
+      "gap": "Verified Save and Exit fixture, process restart and native persistence predicates required"
+    },
+    "life-surface": {
+      "family": "lifecycle",
+      "behavior": "Surface recreation",
+      "tier": "transition",
+      "gap": "Packaged target lifecycle instrumentation and reproduction required"
+    },
+    "life-suspend": {
+      "family": "lifecycle",
+      "behavior": "Suspend/resume",
+      "tier": "transition",
+      "gap": "Packaged target suspend/resume evidence required"
+    },
+    "life-coop": {
+      "family": "lifecycle",
+      "behavior": "Co-op concurrent input",
+      "tier": "behavior",
+      "gap": "Depends on separate two-player co-op implementation"
+    },
+    "life-win-exit": {
+      "family": "lifecycle",
+      "behavior": "Natural win and verified board exit",
+      "tier": "transition",
+      "gap": "Native real win and subsequent recognized exit destination required"
+    }
+  },
+  "claims": {
+    "tutorial/play-through": [
+      {
+        "requirement": "tutorial-first-play",
+        "tier": "transition",
+        "milestone": "gameplay/tutorial1?row=0",
+        "description": "Native Play Through choice enters tutorial1",
+        "features": [
+          "TutorialLevel1Properties"
+        ]
+      },
+      {
+        "requirement": "plant-placement",
+        "tier": "behavior",
+        "milestone": "gameplay/tutorial1?row=2&plant=1",
+        "description": "Previously empty selected cell contains a plant",
+        "features": [
+          "TutorialLevel1Properties"
+        ]
+      }
+    ],
+    "tutorial/skip-over": [
+      {
+        "requirement": "tutorial-first-play",
+        "tier": "transition",
+        "milestone": "world-map",
+        "description": "Explicit Skip Over choice reaches the world map",
+        "features": []
+      }
+    ],
+    "tutorial/sunflower": [
+      {
+        "requirement": "tutorial-focus",
+        "tier": "transition",
+        "milestone": "gameplay/tutorial2?row=1",
+        "description": "Selection cycles between two packets and moves to next lane",
+        "features": [
+          "TutorialLevel2Properties"
+        ]
+      }
+    ],
+    "tutorial/sunflower-plant": [
+      {
+        "requirement": "plant-placement",
+        "tier": "behavior",
+        "milestone": "gameplay/tutorial2?plant=1&spent-sun=50",
+        "description": "Native legal tile changes to occupied and sun decreases by 50",
+        "features": [
+          "TutorialLevel2Properties"
+        ]
+      }
+    ],
+    "tutorial/shovel": [
+      {
+        "requirement": "plant-shovel",
+        "tier": "behavior",
+        "milestone": "gameplay/tutorial3?plant=0&plants=0",
+        "description": "All three required occupied cells were removed",
+        "features": [
+          "TutorialLevel3Properties"
+        ]
+      },
+      {
+        "requirement": "tutorial-action",
+        "tier": "behavior",
+        "milestone": "gameplay/tutorial3?phase=5&cursor=1",
+        "description": "Shovel lesson enters active phase after required removals",
+        "features": [
+          "TutorialLevel3Properties"
+        ]
+      }
+    ],
+    "tutorial/plant-food": [
+      {
+        "requirement": "tutorial-unavailable",
+        "tier": "behavior",
+        "milestone": "gameplay/egypt2?plant=0&spent-food=0",
+        "description": "Plant Food action on empty tile consumes no stock",
+        "features": []
+      },
+      {
+        "requirement": "plant-food",
+        "tier": "behavior",
+        "milestone": "narration/egypt2",
+        "description": "Native Plant Food lesson acknowledges action on the occupied tile",
+        "features": [
+          "PlantfoodTutorialIntroProperties"
+        ]
+      }
+    ],
+    "tutorial/plant-food-glyph": [
+      {
+        "requirement": "tutorial-focus",
+        "tier": "transition",
+        "milestone": "gameplay/egypt2?message=PLANT_FOOD_TUTORIAL_1&advice=0&inline-y=0",
+        "description": "Native advice persists when controller overlay is disabled",
+        "features": []
+      }
+    ],
+    "tutorial/empty-meter": [
+      {
+        "requirement": "tutorial-unavailable",
+        "tier": "behavior",
+        "milestone": "gameplay/egypt2?food=0&column=0&row=0&preview=1",
+        "description": "Empty-meter action leaves native stock and preview unchanged",
+        "features": []
+      }
+    ],
+    "tutorial/plant-food-retry": [
+      {
+        "requirement": "life-retry",
+        "tier": "transition",
+        "milestone": "narration/egypt2",
+        "description": "Confirmed restart re-enters Egypt 2 narration",
+        "features": []
+      }
+    ],
+    "tutorial/plant-food-offer": [
+      {
+        "requirement": "plant-food",
+        "tier": "behavior",
+        "milestone": "gameplay/egypt3?spent-food=1",
+        "description": "Short hold consumes nothing, long hold adds one and application spends one",
+        "features": [
+          "PlantfoodPurchaseTutorialIntroProperties"
+        ]
+      }
+    ],
+    "tutorial/purchases-disabled": [
+      {
+        "requirement": "ui-empty-disabled",
+        "tier": "behavior",
+        "milestone": "gameplay/egypt3?buy=0&offer=0",
+        "description": "Disabled purchase action leaves the offer closed",
+        "features": []
+      }
+    ],
+    "tutorial/power-swipe": [
+      {
+        "requirement": "tutorial-gesture",
+        "tier": "activation",
+        "milestone": "gameplay/egypt5?power=0",
+        "description": "Power selection followed by held controller gesture exits power mode; hit remains unverified",
+        "features": [
+          "PowerupTutorialIntroProperties"
+        ]
+      }
+    ],
+    "tutorial/power-hold": [
+      {
+        "requirement": "tutorial-gesture",
+        "tier": "activation",
+        "milestone": "gameplay/egypt5?power=0",
+        "description": "Power selection followed by held controller gesture exits power mode; hit remains unverified",
+        "features": [
+          "PowerupTutorialIntroProperties"
+        ]
+      }
+    ],
+    "tutorial/banana-launcher": [
+      {
+        "requirement": "board-launcher",
+        "tier": "activation",
+        "milestone": "gameplay/beach23?aiming=0",
+        "description": "Launcher enters aim, moves target and exits aim after confirmation",
+        "features": [
+          "BananaTutorialProperties"
+        ]
+      },
+      {
+        "requirement": "plant-manual",
+        "tier": "activation",
+        "milestone": "gameplay/beach23?aiming=1",
+        "description": "Native launcher aiming becomes active",
+        "features": [
+          "BananaTutorialProperties"
+        ]
+      }
+    ],
+    "tutorial/railcart": [
+      {
+        "requirement": "board-railcart",
+        "tier": "behavior",
+        "milestone": "gameplay/cowboy1?plant=0&row=0",
+        "description": "Occupied cart moves to the destination lane; original or intervening lane is empty",
+        "features": [
+          "RailcartProperties",
+          "RailcartTutorialIntroProperties"
+        ]
+      }
+    ],
+    "tutorial/railcart-stick": [
+      {
+        "requirement": "board-railcart",
+        "tier": "behavior",
+        "milestone": "gameplay/cowboy1?row=3&plant=0",
+        "description": "Occupied cart moves to the destination lane; original or intervening lane is empty",
+        "features": [
+          "RailcartProperties",
+          "RailcartTutorialIntroProperties"
+        ]
+      }
+    ],
+    "tutorial/potato-mine": [
+      {
+        "requirement": "tutorial-pickup",
+        "tier": "behavior",
+        "milestone": "gameplay/tutorialmines?message=ADVICE_COLLECT_COINS",
+        "description": "Moving over native pickup advances coin-collection advice",
+        "features": [
+          "PickupCollectableTutorialProperties"
+        ]
+      }
+    ],
+    "tutorial/egypt-intro": [
+      {
+        "requirement": "tutorial-first-play",
+        "tier": "transition",
+        "milestone": "gameplay/egypt1?phase=5",
+        "description": "Narration advances to active gameplay",
+        "features": []
+      }
+    ],
+    "tutorial/cannon-3": [
+      {
+        "requirement": "board-launcher",
+        "tier": "activation",
+        "milestone": "gameplay/pirate3?message=CANNON_TUTORIAL_2",
+        "description": "Native cannon lesson acknowledges activation",
+        "features": [
+          "PirateCannonTutorialProperties"
+        ]
+      }
+    ],
+    "tutorial/cannon-11": [
+      {
+        "requirement": "board-launcher",
+        "tier": "activation",
+        "milestone": "gameplay/pirate11?message=CANNON_TUTORIAL_2",
+        "description": "Native cannon lesson acknowledges activation",
+        "features": [
+          "PirateCannonTutorialProperties"
+        ]
+      }
+    ],
+    "tutorial/cannon-20": [
+      {
+        "requirement": "board-launcher",
+        "tier": "activation",
+        "milestone": "gameplay/pirate20?message=CANNON_TUTORIAL_2",
+        "description": "Native cannon lesson acknowledges activation",
+        "features": [
+          "PirateCannonTutorialProperties"
+        ]
+      }
+    ],
+    "tutorial/magnifying-grass": [
+      {
+        "requirement": "plant-manual",
+        "tier": "activation",
+        "milestone": "gameplay/future17?spent-sun=50&plant=1",
+        "description": "Activation debits exactly 50 sun with plant still present",
+        "features": [
+          "MagnifyingGrassTutorialIntroProperties"
+        ]
+      }
+    ],
+    "tutorial/cauldron": [
+      {
+        "requirement": "board-cauldron",
+        "tier": "behavior",
+        "milestone": "gameplay/fairytale8?spent-food=1&message=CAULDRON_TUTORIAL_2",
+        "description": "Native cauldron lesson acknowledges one leaf consumed",
+        "features": [
+          "FairytaleTutorialIntroProperties"
+        ]
+      }
+    ],
+    "tutorial/mirror": [
+      {
+        "requirement": "board-mirror",
+        "tier": "activation",
+        "milestone": "gameplay/fairytale2?message=MIRROR_TUTORIAL_4",
+        "description": "Native mirror lesson advances to its cooldown message",
+        "features": [
+          "FairytaleTutorialIntroProperties"
+        ]
+      }
+    ],
+    "tutorial/vasebreaker": [
+      {
+        "requirement": "mode-vasebreaker",
+        "tier": "activation",
+        "milestone": "gameplay?message=ADVICE_VASEBREAKER_TUTORIAL_2",
+        "description": "Native vase lesson acknowledges selected vase action",
+        "features": [
+          "VaseBreakerArcadeModuleProperties",
+          "VaseBreakerFlowModuleProperties"
+        ]
+      }
+    ],
+    "tutorial/roman-zomboid": [
+      {
+        "requirement": "tutorial-action",
+        "tier": "behavior",
+        "milestone": "gameplay/roman1?column=0&plant=1",
+        "description": "Native Zomboid tutorial accepts planting in first column",
+        "features": [
+          "RomanTutorialIntroProperties"
+        ]
+      }
+    ],
+    "tutorial/conveyor": [
+      {
+        "requirement": "board-conveyor",
+        "tier": "behavior",
+        "milestone": "gameplay?conveyor=1&plant=1",
+        "description": "Native conveyor packet creates plant on selected formerly empty tile",
+        "features": [
+          "ConveyorSeedBankProperties"
+        ]
+      }
+    ],
+    "confirmation/exit-confirmation": [
+      {
+        "requirement": "ui-dialog",
+        "tier": "transition",
+        "milestone": "gameplay/tutorial2",
+        "description": "Held activation, ignored buttons, selection and cancel return to same board",
+        "features": []
+      }
+    ],
+    "confirmation/restart-confirmation": [
+      {
+        "requirement": "life-pause-resume",
+        "tier": "transition",
+        "milestone": "gameplay/tutorial2",
+        "description": "Restart confirmation is declined and native board resumes",
+        "features": []
+      }
+    ],
+    "screen/settings": [
+      {
+        "requirement": "ui-settings",
+        "tier": "transition",
+        "milestone": "title",
+        "description": "Native route reaches all preceding screen/focus assertions",
+        "features": []
+      }
+    ],
+    "screen/settings-fps": [
+      {
+        "requirement": "ui-settings",
+        "tier": "transition",
+        "milestone": "title",
+        "description": "Native route reaches all preceding screen/focus assertions",
+        "features": []
+      }
+    ],
+    "screen/settings-news": [
+      {
+        "requirement": "ui-settings",
+        "tier": "transition",
+        "milestone": "settings",
+        "description": "Native route reaches all preceding screen/focus assertions",
+        "features": []
+      }
+    ],
+    "screen/title-news": [
+      {
+        "requirement": "ui-settings",
+        "tier": "transition",
+        "milestone": "title",
+        "description": "Native route reaches all preceding screen/focus assertions",
+        "features": []
+      }
+    ],
+    "screen/quest-tabs": [
+      {
+        "requirement": "ui-quests",
+        "tier": "transition",
+        "milestone": "title",
+        "description": "Native route reaches all preceding screen/focus assertions",
+        "features": []
+      }
+    ],
+    "screen/profile-editor": [
+      {
+        "requirement": "ui-profile",
+        "tier": "transition",
+        "milestone": "title/play",
+        "description": "Native route reaches all preceding screen/focus assertions",
+        "features": []
+      }
+    ],
+    "screen/profile-keep": [
+      {
+        "requirement": "ui-dialog",
+        "tier": "transition",
+        "milestone": "profile-editor/delete",
+        "description": "Native route reaches all preceding screen/focus assertions",
+        "features": []
+      }
+    ],
+    "screen/store": [
+      {
+        "requirement": "ui-store",
+        "tier": "transition",
+        "milestone": "world-map",
+        "description": "Native route reaches all preceding screen/focus assertions",
+        "features": []
+      },
+      {
+        "requirement": "ui-map",
+        "tier": "transition",
+        "milestone": "world-map",
+        "description": "Native unlocked world map entered and returned after the Store route",
+        "features": []
+      }
+    ],
+    "screen/store-dialogs": [
+      {
+        "requirement": "ui-store",
+        "tier": "transition",
+        "milestone": "world-map",
+        "description": "Native route reaches all preceding screen/focus assertions",
+        "features": []
+      }
+    ],
+    "screen/almanac": [
+      {
+        "requirement": "ui-almanac",
+        "tier": "transition",
+        "milestone": "world-map",
+        "description": "Native route reaches all preceding screen/focus assertions",
+        "features": []
+      }
+    ],
+    "scenario/fresh-first-play": [
+      {
+        "requirement": "tutorial-first-play",
+        "tier": "transition",
+        "milestone": "board/intro1?intro-board=1&sun=50&food=0",
+        "description": "Native route reaches the declared state and preceding preconditions",
+        "features": []
+      }
+    ],
+    "scenario/replay": [
+      {
+        "requirement": "tutorial-replay",
+        "tier": "transition",
+        "milestone": "initialized/tutorial1?ui=tutorial-choice/play-through",
+        "description": "Native route reaches the declared state and preceding preconditions",
+        "features": []
+      }
+    ],
+    "scenario/pause-resume": [
+      {
+        "requirement": "life-pause-resume",
+        "tier": "transition",
+        "milestone": "gameplay/tutorial2?phase=5",
+        "description": "Native route reaches the declared state and preceding preconditions",
+        "features": []
+      }
+    ],
+    "scenario/unavailable-seed": [
+      {
+        "requirement": "tutorial-unavailable",
+        "tier": "behavior",
+        "milestone": "gameplay/tutorial2?seed=0&ready=0&plant=0",
+        "description": "Native route reaches the declared state and preceding preconditions",
+        "features": []
+      }
+    ],
+    "scenario/invalid-placement": [
+      {
+        "requirement": "plant-invalid-placement",
+        "tier": "behavior",
+        "milestone": "gameplay/tutorial2?seed=1&ready=1&preview=0&plant=0&sun=50",
+        "description": "Native route reaches the declared state and preceding preconditions",
+        "features": []
+      }
+    ],
+    "scenario/exit-reentry": [
+      {
+        "requirement": "life-exit-entry",
+        "tier": "transition",
+        "milestone": "gameplay/tutorial2",
+        "description": "Native route reaches the declared state and preceding preconditions",
+        "features": []
+      }
+    ],
+    "scenario/decline-food-offer": [
+      {
+        "requirement": "tutorial-unavailable",
+        "tier": "behavior",
+        "milestone": "gameplay/egypt3?offer=0&food-wheel=0&spent-food=0",
+        "description": "Native route reaches the declared state and preceding preconditions",
+        "features": []
+      }
+    ]
+  },
+  "scenario_routes": [
+    "fresh-first-play",
+    "replay",
+    "pause-resume",
+    "unavailable-seed",
+    "invalid-placement",
+    "exit-reentry",
+    "decline-food-offer",
+    "ordinary-play",
+    "conveyor-play",
+    "boss",
+    "special-objective"
+  ],
+  "unlocked_screen_routes": [
+    "world-map",
+    "event-entry",
+    "map-events",
+    "store",
+    "store-dialogs",
+    "almanac",
+    "zen-garden",
+    "zen-slot-purchase",
+    "arcade",
+    "seed-chooser"
+  ],
+  "exploration_routes": [
+    "settings",
+    "title-news",
+    "quest-tabs"
+  ],
+  "confirmation_routes": [
+    "tutorial/sunflower-plant",
+    "confirmation/exit-confirmation"
+  ],
+  "combinations": [
+    {
+      "id": "plant-pause-resume",
+      "source": "tutorial/sunflower-plant",
+      "suffix": "gameplay/tutorial2?plant=1&spent-sun=50:menu:pause/resume,pause/resume:menu:gameplay/tutorial2?plant=1",
+      "requirement": "life-pause-resume",
+      "tier": "transition",
+      "description": "After verified native planting, pause and resume with the planted cell still occupied"
+    },
+    {
+      "id": "repeated-retry",
+      "source": "tutorial/plant-food-retry",
+      "suffix": "narration/egypt2:advance:gameplay/egypt2?advice=1,gameplay/egypt2?advice=1:menu:pause/resume,pause/resume:left:pause/restart,pause/restart:a:pause-confirmation/cancel,pause-confirmation/cancel:right:pause-confirmation/restart,pause-confirmation/restart:a:narration/egypt2",
+      "requirement": "life-repeated-retry",
+      "tier": "transition",
+      "description": "Repeat the existing native Egypt 2 restart sequence twice"
+    }
+  ],
+  "direct_tutorial_routes": [
+    "shovel",
+    "plant-food",
+    "power-swipe",
+    "banana-launcher",
+    "railcart",
+    "railcart-stick",
+    "potato-mine",
+    "cannon-3",
+    "cannon-11",
+    "cannon-20",
+    "magnifying-grass",
+    "cauldron",
+    "mirror",
+    "roman-zomboid",
+    "vasebreaker"
+  ],
+  "direct_level_overrides": {
+    "vasebreaker": "vasebreaker_tutorial"
+  },
+  "manual_requirements": {
+    "screen/welcome": [
+      "ui-profile",
+      "tutorial-first-play"
+    ],
+    "screen/skip-base-game": [
+      "tutorial-first-play"
+    ],
+    "screen/announcements": [
+      "ui-dialog"
+    ],
+    "screen/settings-children": [
+      "ui-settings"
+    ],
+    "screen/event-entry": [
+      "ui-quests"
+    ],
+    "screen/profile-write": [
+      "ui-profile"
+    ],
+    "screen/world-map": [
+      "ui-map"
+    ],
+    "screen/map-events": [
+      "ui-quests"
+    ],
+    "screen/zen-garden": [
+      "ui-garden"
+    ],
+    "screen/zen-slot-purchase": [
+      "ui-garden",
+      "ui-dialog"
+    ],
+    "screen/arcade": [
+      "ui-arcade",
+      "mode-izombie"
+    ],
+    "screen/seed-chooser": [
+      "tutorial-focus",
+      "ui-empty-disabled"
+    ],
+    "screen/tutorial": [
+      "tutorial-action"
+    ],
+    "screen/pause": [
+      "life-pause-resume"
+    ],
+    "screen/gameplay": [
+      "mode-ordinary",
+      "life-save-reload"
+    ]
+  }
+}
