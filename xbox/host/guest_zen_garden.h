@@ -278,7 +278,7 @@ static void zen_position_shovel(void *cpu, const game_menu_view &view, const gam
         !menu_flag(cpu, tool, ZEN_TOOL_CURSOR_EQUIPPED)) return;
     int32_t source[4], dest[4];
     memcpy(source, startup_host_ptr(cpu, view.manager + MENU_MANAGER_UI_RECT), sizeof source);
-    memcpy(dest, startup_host_ptr(cpu, view.manager + MENU_MANAGER_SURFACE_RECT), sizeof dest);
+    menu_read_surface_rect(cpu, view.manager, dest);
     const auto &tap = row.action.bounds;
     const float x = tap.x + tap.w * 0.5f + row.bounds.w * (cursor.aim_x - cursor.column - 0.5f) / 0.70f;
     const float y = tap.y + tap.h * 0.5f + row.bounds.h * (cursor.aim_y - cursor.row - 0.5f);

@@ -88,8 +88,7 @@ int main()
         memcpy(startup_host_ptr(cpu, current + DIALOG_ACTOR_TEXT), text, sizeof text);
     }
     startup.menu_layout_supported = 1;
-    startup.width = 1280;
-    startup.height = 720;
+    startup.surface = game_surface_dimensions(1280, 720);
     guest_startup_video video = {};
     video.inline_glyphs = 1u << GAME_MENU_A;
     startup.video = &video;

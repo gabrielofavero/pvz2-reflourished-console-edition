@@ -120,7 +120,7 @@ static void map_picker_draw(void *cpu, uint64_t graphics, const game_menu_view &
 {
     int32_t source[4], dest[4];
     memcpy(source, startup_host_ptr(cpu, view.manager + MENU_MANAGER_UI_RECT), sizeof source);
-    memcpy(dest, startup_host_ptr(cpu, view.manager + MENU_MANAGER_SURFACE_RECT), sizeof dest);
+    menu_read_surface_rect(cpu, view.manager, dest);
     if (source[2] <= 0 || source[3] <= 0 || dest[2] <= 0 || dest[3] <= 0) return;
     const auto to_guest = [&](game_menu_rect r) {
         const float sx = (float)source[2] / dest[2], sy = (float)source[3] / dest[3];

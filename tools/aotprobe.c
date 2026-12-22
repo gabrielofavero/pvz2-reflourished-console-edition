@@ -100,6 +100,12 @@ typedef struct {
     long long (*slot[16])(void);
 } rt_table;
 
+#ifdef HAVE_GUEST
+static void probe_guest_exception(void *cpu, unsigned long long pc, DWORD code,
+                                  uintptr_t address, uintptr_t access);
+#define PVZ2_GUEST_CALL_EXCEPTION(cpu, pc, fault) \
+    probe_guest_exception(cpu, pc, (fault).code, (fault).address, (fault).access)
+#endif
 #include "../xbox/host/guest_call.h"
 
 /* The guest stack pointer translated code sees. Zero for anything that does not use one;
@@ -434,6 +440,7 @@ typedef struct {
 
 static guest_answers *g_guest;
 static bool g_audit_enabled;
+static HMODULE g_audit_native;
 static void *(*g_jit_lookup)(uint64_t);
 static void (*g_jit_close)(void);
 
@@ -450,12 +457,82 @@ static bool guest_jit_prepare_target(uint64_t pc)
 
 #define PVZ2_AUDIT_RESOLVE_CODE(pc) guest_jit_prepare_target(pc)
 
+/* Preserve the first occurrence and exponential repeat counts without allowing
+ * a per-frame diagnostic to exhaust the evidence budget. Unexpected stops
+ * bypass this table. Everything is per probe process, including worker logs. */
+static SRWLOCK audit_log_lock = SRWLOCK_INIT;
+static struct {
+    char key[384];
+    uint64_t count;
+} audit_logs[512];
+static size_t audit_log_count;
+static uint64_t audit_log_overflow;
+
+static void audit_bounded_log(const char *line)
+{
+    AcquireSRWLockExclusive(&audit_log_lock);
+    size_t index = 0;
+    while (index < audit_log_count && strcmp(audit_logs[index].key, line)) ++index;
+    if (index == audit_log_count && audit_log_count == _countof(audit_logs)) {
+        const uint64_t count = ++audit_log_overflow;
+        if (!(count & (count - 1))) {
+            printf("audit log capacity: untracked occurrences=%llu\n", (unsigned long long)count);
+            fflush(stdout);
+        }
+    } else {
+        if (index == audit_log_count) {
+            strcpy_s(audit_logs[index].key, line);
+            ++audit_log_count;
+        }
+        const uint64_t count = ++audit_logs[index].count;
+        if (count == 1) {
+            puts(line);
+            fflush(stdout);
+        } else if (!(count & (count - 1))) {
+            printf("audit log repeat: count=%llu %s\n", (unsigned long long)count, line);
+            fflush(stdout);
+        }
+    }
+    ReleaseSRWLockExclusive(&audit_log_lock);
+}
+
+static void audit_log_field(char *out, size_t capacity, const char *input)
+{
+    size_t i = 0;
+    for (; i + 1 < capacity && input[i]; ++i) {
+        const unsigned char c = (unsigned char)input[i];
+        out[i] = c < 32 || c == 127 ? ' ' : (char)c;
+    }
+    out[i] = '\0';
+}
+
+static void audit_android_log(void *cpu, int priority, const char *tag,
+                              const char *message, bool variadic)
+{
+    if (!g_audit_enabled) return;
+    char safe_tag[33], safe_message[201], line[384];
+    audit_log_field(safe_tag, sizeof safe_tag, tag);
+    audit_log_field(safe_message, sizeof safe_message, message);
+    snprintf(line, sizeof line, "audit android: lr=0x%llx priority=%d type=%s tag=%s text=%s",
+             cpu_x(cpu)[30], priority, variadic ? "template" : "literal", safe_tag, safe_message);
+    audit_bounded_log(line);
+}
+#define PVZ2_AUDIT_ANDROID_LOG(cpu, priority, tag, text, variadic) \
+    audit_android_log(cpu, priority, tag, text, variadic)
+
 /* Write the stop before raising the guest exception: a killed worker may
  * never reach the final startup summary. PC/LR are guest addresses. */
 static void guest_audit_event(void *cpu, const char *kind, uint64_t pc,
                               uint32_t service, const char *name)
 {
     if (!g_audit_enabled) return;
+    if (!strcmp(kind, "partial") || !strcmp(kind, "offline")) {
+        char line[384];
+        snprintf(line, sizeof line, "audit host: kind=%s pc=0x%llx lr=0x%llx svc=%u name=%s",
+                 kind, (unsigned long long)pc, cpu_x(cpu)[30], service, name);
+        audit_bounded_log(line);
+        return;
+    }
     printf("audit host: kind=%s pc=0x%llx lr=0x%llx svc=%u name=%s\n", kind,
            (unsigned long long)pc, cpu_x(cpu)[30], service, name);
     fflush(stdout);
@@ -465,6 +542,31 @@ static void guest_audit_event(void *cpu, const char *kind, uint64_t pc,
     guest_audit_event(cpu, kind, *(uint64_t *)((char *)(cpu) + SNX_CPU_PC), svc, name)
 
 static unsigned long long audit_epoch_us;
+static PVOID volatile audit_frame_stage;
+static volatile LONG64 audit_frame_tick;
+
+static void audit_mark_frame(const char *stage)
+{
+    if (!g_audit_enabled) return;
+    InterlockedExchangePointer(&audit_frame_stage, (PVOID)stage);
+    InterlockedExchange64(&audit_frame_tick, (LONG64)GetTickCount64());
+}
+
+static DWORD WINAPI audit_frame_watchdog(void *stop)
+{
+    LONG64 reported = -1;
+    while (WaitForSingleObject((HANDLE)stop, 1000) == WAIT_TIMEOUT) {
+        const LONG64 tick = InterlockedCompareExchange64(&audit_frame_tick, 0, 0);
+        const uint64_t elapsed = GetTickCount64() - (uint64_t)tick;
+        const char *stage = (const char *)InterlockedCompareExchangePointer(&audit_frame_stage, NULL, NULL);
+        if (!stage || tick == reported || elapsed < 10000) continue;
+        printf("audit frame stalled: stage=%s elapsed_ms=%llu\n", stage, (unsigned long long)elapsed);
+        fflush(stdout);
+        reported = tick;
+    }
+    return 0;
+}
+#define PVZ2_AUDIT_FRAME_STAGE(stage) audit_mark_frame(stage)
 static unsigned long long audit_clock_us(void)
 {
     LARGE_INTEGER counter, frequency;
@@ -476,14 +578,195 @@ static unsigned long long audit_clock_us(void)
 static void audit_phase(const char *stage)
 {
     if (!g_audit_enabled) return;
+    audit_mark_frame(stage);
     printf("audit phase: elapsed_us=%llu stage=%s\n", audit_clock_us() - audit_epoch_us, stage);
     fflush(stdout);
 }
 
 #include "../xbox/host/guest_audio.h"
+
+/* The desktop probe uses the same OpenSL buffer lifecycle as the console,
+ * including its refill callbacks. Consume PCM according to its sample duration
+ * without opening an audio endpoint or changing the system volume. */
+struct guest_audio_output { int unused; };
+struct guest_audio_voice {
+    HANDLE ready;
+    unsigned bytes_per_second, head, count, completed;
+    unsigned char silence;
+    bool playing;
+    uint64_t last_us;
+    struct { uint64_t remaining_us; bool has_signal; } buffers[64];
+};
+
+static guest_audio_output silent_output;
+static unsigned silent_buffers_completed, silent_nonzero_completed;
+
+static void silent_audio_advance(guest_audio_voice *voice, uint64_t now)
+{
+    uint64_t elapsed = now - voice->last_us;
+    voice->last_us = now;
+    if (!voice->playing) return;
+    while (voice->count && elapsed) {
+        auto &buffer = voice->buffers[voice->head];
+        if (elapsed < buffer.remaining_us) {
+            buffer.remaining_us -= elapsed;
+            break;
+        }
+        elapsed -= buffer.remaining_us;
+        ++voice->completed;
+        ++silent_buffers_completed;
+        if (buffer.has_signal) ++silent_nonzero_completed;
+        voice->head = (voice->head + 1) % _countof(voice->buffers);
+        --voice->count;
+    }
+}
+
+guest_audio_output *guest_audio_open(HRESULT *status)
+{
+    *status = S_OK;
+    return &silent_output;
+}
+
+void guest_audio_close(guest_audio_output *output) { (void)output; }
+
+guest_audio_voice *guest_audio_create_voice(guest_audio_output *output, HANDLE ready,
+                                          unsigned channels, unsigned rate, unsigned bits)
+{
+    if (!output || !channels || !rate || !bits || bits % 8) return NULL;
+    auto *voice = (guest_audio_voice *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(guest_audio_voice));
+    if (!voice) return NULL;
+    voice->ready = ready;
+    voice->bytes_per_second = channels * rate * (bits / 8);
+    voice->silence = bits == 8 ? 0x80 : 0;
+    voice->last_us = audit_clock_us();
+    return voice;
+}
+
+void guest_audio_destroy_voice(guest_audio_voice *voice)
+{
+    if (voice) HeapFree(GetProcessHeap(), 0, voice);
+}
+
+HRESULT guest_audio_play(guest_audio_voice *voice, int playing)
+{
+    silent_audio_advance(voice, audit_clock_us());
+    voice->playing = playing != 0;
+    SetEvent(voice->ready);
+    return S_OK;
+}
+
+HRESULT guest_audio_enqueue(guest_audio_voice *voice, const void *data, unsigned size)
+{
+    if (!data || !size) return E_INVALIDARG;
+    silent_audio_advance(voice, audit_clock_us());
+    if (voice->count == _countof(voice->buffers)) return E_FAIL;
+    auto &buffer = voice->buffers[(voice->head + voice->count) % _countof(voice->buffers)];
+    const uint64_t rate = voice->bytes_per_second;
+    buffer.remaining_us = ((uint64_t)size * 1000000 + rate - 1) / rate;
+    buffer.has_signal = false;
+    for (unsigned i = 0; i < size; ++i) {
+        if (((const unsigned char *)data)[i] != voice->silence) {
+            buffer.has_signal = true;
+            break;
+        }
+    }
+    ++voice->count;
+    SetEvent(voice->ready);
+    return S_OK;
+}
+
+unsigned guest_audio_collect(guest_audio_voice *voice)
+{
+    silent_audio_advance(voice, audit_clock_us());
+    const unsigned completed = voice->completed;
+    voice->completed = 0;
+    return completed;
+}
+
+void guest_audio_progress(unsigned *buffers_played, unsigned *non_silent_played)
+{
+    *buffers_played = silent_buffers_completed;
+    *non_silent_played = silent_nonzero_completed;
+}
+
+static int silent_audio_selftest()
+{
+    HANDLE ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!ready) return 1;
+    HRESULT status;
+    guest_audio_output *output = guest_audio_open(&status);
+    guest_audio_voice *voice = guest_audio_create_voice(output, ready, 1, 1000, 8);
+    if (!voice) {
+        CloseHandle(ready);
+        return 1;
+    }
+    unsigned char silence[20], signal[20] = {};
+    memset(silence, 0x80, sizeof silence);
+    bool ok = SUCCEEDED(status) && SUCCEEDED(guest_audio_enqueue(voice, silence, sizeof silence)) &&
+        SUCCEEDED(guest_audio_enqueue(voice, signal, sizeof signal));
+    const uint64_t start = voice->last_us;
+    voice->playing = true;
+    silent_audio_advance(voice, start + 10000);
+    ok = ok && voice->count == 2 && voice->completed == 0;
+    voice->playing = false;
+    silent_audio_advance(voice, start + 110000);
+    ok = ok && voice->count == 2 && voice->completed == 0;
+    voice->playing = true;
+    silent_audio_advance(voice, start + 120000);
+    ok = ok && voice->count == 1 && voice->completed == 1;
+    silent_audio_advance(voice, start + 140000);
+    ok = ok && voice->count == 0 && voice->completed == 2 &&
+        silent_buffers_completed == 2 && silent_nonzero_completed == 1;
+    guest_audio_destroy_voice(voice);
+    guest_audio_close(output);
+    CloseHandle(ready);
+    if (ok) puts("SILENT AUDIO PASS");
+    return ok ? 0 : 1;
+}
+
+#define PVZ2_GUEST_AUDIO 1
 #define PVZ2_AUDIO_LOG(...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 #define PVZ2_AUDIT_KEEP_LOAD_PROGRESS 1
 #include "../xbox/host/guest_startup.h"
+
+static int surface_geometry_selftest()
+{
+    const auto small_surface = game_surface_dimensions(640, 360);
+    int32_t viewport[4] = {0, 0, 1280, 720};
+    game_surface_drawable_rect(small_surface, viewport);
+    bool ok = small_surface.display_width == 1280 && small_surface.display_height == 720 &&
+        viewport[0] == 0 && viewport[1] == 0 && viewport[2] == 640 && viewport[3] == 360;
+    int32_t control[4] = {553, 627, 173, 61};
+    game_surface_drawable_rect(small_surface, control);
+    ok = ok && control[0] == 276 && control[1] == 313 && control[2] == 87 && control[3] == 31;
+    game_input_queue queue = {};
+    auto *touch = game_input_push(&queue, GAME_INPUT_TOUCH, GAME_TOUCH_MOVE);
+    touch->x = 320; touch->y = 328; touch->previous_x = 300; touch->previous_y = 310;
+    uint32_t packet[16] = {};
+    ok = ok && game_input_drain(&queue, packet, sizeof packet, small_surface) == 1 && packet[0] == 1 &&
+        packet[6] == 640 && packet[7] == 656 && packet[8] == 600 && packet[9] == 620 && !queue.count;
+    const auto normal = game_surface_dimensions(1280, 720);
+    int32_t native[4] = {553, 627, 173, 61};
+    game_surface_drawable_rect(normal, native);
+    ok = ok && !game_surface_scaled(normal) && native[0] == 553 && native[1] == 627 &&
+        native[2] == 173 && native[3] == 61 && game_surface_input_x(normal, 320) == 320;
+    if (ok) puts("SURFACE GEOMETRY PASS");
+    return ok ? 0 : 1;
+}
+
+static void probe_guest_exception(void *cpu, unsigned long long pc, DWORD code,
+                                  uintptr_t address, uintptr_t access)
+{
+    if (!g_audit_enabled || code == STARTUP_EXCEPTION) return;
+    MEMORY_BASIC_INFORMATION memory = {};
+    const bool native = VirtualQuery((void *)address, &memory, sizeof memory) &&
+        g_audit_native && memory.AllocationBase == g_audit_native;
+    const uintptr_t rva = native ? address - (uintptr_t)g_audit_native : 0;
+    printf("audit guest exception: code=0x%lx entry=0x%llx cpu_pc=0x%llx lr=0x%llx native=%d host_rva=0x%llx access=0x%llx\n",
+           code, pc, *(unsigned long long *)((char *)cpu + SNX_CPU_PC), cpu_x(cpu)[30], native,
+           (unsigned long long)rva, (unsigned long long)access);
+    fflush(stdout);
+}
 #include "../xbox/host/angle_surface.h"
 #include "aotprobe-screen-audit.h"
 
@@ -660,6 +943,7 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
         fprintf(stderr, "aotprobe: LoadLibrary(%s) failed (%lu)\n", dll_path, GetLastError());
         return 0;
     }
+    g_audit_native = dll;
     descriptor_fn get = (descriptor_fn)(void *)GetProcAddress(dll, "snx_lib_module");
     const descriptor *d = get ? get() : NULL;
     if (!d || d->abi != SNX_ABI_EXPECTED || !d->count || !d->addresses || !d->functions) {
@@ -871,13 +1155,24 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
             video.inline_glyphs = (1u << GAME_MENU_BUTTONS) - 1;
         }
     }
+    HANDLE frame_stop = route ? CreateEventW(NULL, TRUE, FALSE, NULL) : NULL;
+    HANDLE frame_watchdog = frame_stop ? CreateThread(NULL, 0, audit_frame_watchdog, frame_stop, 0, NULL) : NULL;
+    if (route && !frame_watchdog) puts("audit frame watchdog unavailable");
     g_guest = &stops;
     const guest_startup_result result = startup_run(disp, lo, cpu, scratch, call_startup_entry, L".",
                                                     route ? _wgetenv(L"PVZ2_AUDIT_PACKAGE_ROOT") : NULL,
                                                     check_startup - 1, width, height,
                                                     gles ? &video : NULL);
+    if (frame_watchdog) {
+        SetEvent(frame_stop);
+        WaitForSingleObject(frame_watchdog, INFINITE);
+        CloseHandle(frame_watchdog);
+    }
+    if (frame_stop) CloseHandle(frame_stop);
     if (route) {
         audit_phase("guest teardown complete");
+        printf("audit silent PCM: completed=%u with_signal=%u\n", silent_buffers_completed, silent_nonzero_completed);
+        fflush(stdout);
         audit_perf_report(&audit);
     }
     g_guest = NULL;
@@ -952,6 +1247,8 @@ static int mode_guest(const char *dll_path, const char *img_path, int check_star
 int main(int argc, char **argv)
 {
 #if defined(HAVE_GUEST) && defined(SNX_GUEST_CTORS_BEFORE_JNI)
+    if (argc == 2 && !strcmp(argv[1], "silent-audio-selftest")) return silent_audio_selftest();
+    if (argc == 2 && !strcmp(argv[1], "surface-geometry-selftest")) return surface_geometry_selftest();
     if (argc == 2 && !strcmp(argv[1], "audit-capabilities")) {
         puts("phase6-pacing-v1");
         return 0;

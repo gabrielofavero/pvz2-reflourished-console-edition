@@ -20,7 +20,7 @@ import uuid
 from datetime import datetime, timezone
 
 import audit_process as process
-from scenario_catalog import generate_level_cases, load_catalog, profile_progress
+from scenario_catalog import generate_level_cases, load_catalog, native_level_id, profile_progress
 from mechanic_catalog import SOURCES as MECHANIC_SOURCES, mechanic_plan, mechanic_coverage
 from audit_triage import artifacts as triage_artifacts, attempt_events, baseline_snapshot, build_triage, stable_hash, identity_matches
 
@@ -486,8 +486,10 @@ def freeze_queued_mechanics(run, manifest, progress=None):
             expected[predecessor / 'pinned/angle' / path.name] = item['sha256']
     catalog_names = {'mechanics': 'mechanic-audit.json', 'full': 'mechanic-audit.json', 'scenario': 'scenario-audit.json',
                      'smoke': 'scenario-audit.json' if cfg.get('SmokeScenario') else 'screen-audit-routes.json'}
-    catalog = Path(cfg.get('RoutesFile') or Path(cfg['Root']) / 'scripts' / catalog_names[cfg['Suite']]).absolute()
-    route_sources = {catalog}
+    route_sources = set()
+    if cfg['Suite'] in catalog_names:
+        catalog = Path(cfg.get('RoutesFile') or Path(cfg['Root']) / 'scripts' / catalog_names[cfg['Suite']]).absolute()
+        route_sources.add(catalog)
     if cfg['Suite'] in {'mechanics', 'full'}:
         route_sources.update(Path(cfg['Root']) / 'scripts' / name for name in MECHANIC_SOURCES.values())
     (run / 'pinned/catalogs').mkdir(parents=True, exist_ok=True)
@@ -609,8 +611,9 @@ def prepare(run, config):
         raise RuntimeError('Unpaced execution is an explicit bounded scenario/smoke experiment')
     if config.get('AfterRunId'):
         predecessor = config['AfterRunId']
-        if config['Suite'] not in {'mechanics', 'scenario', 'smoke', 'full'} or config.get('PlanOnly') or not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}', predecessor):
-            raise RuntimeError('AfterRunId requires an executable route suite and a valid predecessor ID')
+        queued_sweep = config['Suite'] in SWEEP_SUITES and config.get('InventoryFile')
+        if (config['Suite'] not in {'mechanics', 'scenario', 'smoke', 'full', 'inventory'} and not queued_sweep) or config.get('PlanOnly') or not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}', predecessor):
+            raise RuntimeError('AfterRunId requires a supported executable audit suite and a valid predecessor ID')
         prior_run = predecessor_path(root / 'out/compatibility-audit', predecessor)
         if not (prior_run / 'status.json').is_file() or prior_run == run:
             raise RuntimeError('Predecessor run must exist in this workspace')
@@ -773,7 +776,8 @@ def prepare(run, config):
                                              exercise=config['Suite'] == 'all-level-play')
             ids = {}
             for level in inventory['levels']:
-                ids[level['level_id']] = ids.get(level['level_id'], 0) + 1
+                name = native_level_id(level)
+                ids[name] = ids.get(name, 0) + 1
             folded = {}
             for name, count in ids.items():
                 folded[name.lower()] = folded.get(name.lower(), 0) + count
@@ -1276,8 +1280,8 @@ def observed(log):
                 reached=[s[15:] for s in lines if s.startswith('audit reached: ')],
                 actions=[s[14:] for s in lines if s.startswith('audit action: ')],
                 screens=[s[14:] for s in lines if s.startswith('audit screen: ')],
-                requested_levels=[m.group(1) for s in lines if (m := re.fullmatch(r'audit scenario requested: ([a-z0-9_-]+)', s))],
-                native_board_ids=sorted({m.group(1) for s in lines if (m := re.match(r'audit board: ([a-z0-9_-]+) phase=', s))}),
+                requested_levels=[m.group(1) for s in lines if (m := re.fullmatch(r'audit scenario requested: ([a-z0-9_-]+(?:/[a-z0-9_-]+)*)', s))],
+                native_board_ids=sorted({m.group(1) for s in lines if (m := re.match(r'audit board: ([a-z0-9_-]+(?:/[a-z0-9_-]+)*) phase=', s))}),
                 host_events=list(dict.fromkeys(s for s in lines if s.startswith('audit host: '))),
                 native=[s for s in lines if s.startswith(('game startup:', 'startup stops:', 'guest lifecycle:', 'startup service argument:', 'audit scenario rejected:', 'audit scenario blocked:', 'audit board:', 'audit policy blocked:'))])
 

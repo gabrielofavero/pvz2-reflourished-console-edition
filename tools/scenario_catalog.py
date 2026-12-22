@@ -6,7 +6,16 @@ from content_formats import Rton
 
 IDENTIFIER = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*\Z')
 LEVEL = re.compile(r'[a-z0-9_-]{1,64}\Z')
+LEVEL_PATH = re.compile(r'(?=.{1,83}\Z)[a-z0-9_-]+(?:/[a-z0-9_-]+)*\Z')
 FIXTURE_KINDS = {'checkpoint', 'fresh', 'first-play', 'replay', 'unlocked', 'constrained'}
+
+
+def native_level_id(level):
+    """Native level entry takes a path relative to packages/levels, without .rton."""
+    path = level.get('object', '').split('#', 1)[0]
+    if path.startswith('packages/levels/') and path.endswith('.rton'):
+        return path.removeprefix('packages/levels/').removesuffix('.rton')
+    return level['level_id']
 
 
 def profile_progress(path):
@@ -52,7 +61,7 @@ def compile_steps(stages):
         fields(action, ('type', 'value'))
         if action['type'] == 'load-level':
             level = action['value']
-            if not isinstance(level, str) or not LEVEL.fullmatch(level) or source not in ('title', 'world-map') or dest not in (
+            if not isinstance(level, str) or not LEVEL_PATH.fullmatch(level) or source not in ('title', 'world-map') or dest not in (
                     'initialized/' + level, 'initialized/' + level + '?ui=tutorial-choice/play-through'):
                 raise ValueError('Level loading requires title/world-map and the exact initialized level ID')
             command = 'load=' + level
@@ -176,7 +185,7 @@ def generate_level_cases(inventory, selected, profile_root, exercise=False):
     levels = inventory['levels']
     counts = {}
     for level in levels:
-        name = level['level_id'].lower()
+        name = native_level_id(level).lower()
         counts[name] = counts.get(name, 0) + 1
     cases = []
     # Run already verified representative boards first to expose shared
@@ -184,9 +193,9 @@ def generate_level_cases(inventory, selected, profile_root, exercise=False):
     representative = {name: i for i, name in enumerate(('egypt6', 'tutorial1', 'egypt8', 'egypt25', 'egypt18'))}
     ordered = sorted(levels, key=lambda level: (representative.get(level['level_id'], len(representative)), level['object']))
     for level in ordered:
-        name = level['level_id']
+        name = native_level_id(level)
         dependency = None
-        if not LEVEL.fullmatch(name) or counts[name.lower()] != 1:
+        if not LEVEL_PATH.fullmatch(name) or counts[name.lower()] != 1:
             dependency = 'Unsafe or ambiguous native level ID in inventory: ' + name
         elif profile_root is None:
             dependency = 'Supply -ProfileRoot for a disposable checkpoint'
@@ -200,7 +209,7 @@ def generate_level_cases(inventory, selected, profile_root, exercise=False):
             policy = 'special'
         if exercise:
             stages.append({'from': 'initialized/' + name, 'action': {'type': 'exercise', 'value': policy}, 'assert': 'transition/' + name})
-        steps = compile_steps(stages) if LEVEL.fullmatch(name) else None
+        steps = compile_steps(stages) if LEVEL_PATH.fullmatch(name) else None
         cases.append(dict(id=level['case_id'], levels=[name], steps=steps, stages=stages,
                           fixture_kind='checkpoint', fixture=str(profile_root) if profile_root else None,
                           setup_dependency=dependency, execution_kind='direct-level-entry', assistance=['native-level-entry'],

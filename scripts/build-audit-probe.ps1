@@ -53,6 +53,10 @@ try {
     $candidate = Join-Path $stage 'aotprobe.exe'
     & $candidate guest $dll $image
     if ($LASTEXITCODE) { throw 'Audit probe rejected the cached guest; the previous executable was retained.' }
+    & $candidate silent-audio-selftest
+    if ($LASTEXITCODE) { throw 'Silent PCM queue self-test failed; the previous executable was retained.' }
+    & $candidate surface-geometry-selftest
+    if ($LASTEXITCODE) { throw 'Surface and input geometry self-test failed; the previous executable was retained.' }
     $destination = Join-Path $ProbeDir $OutputName
     # Publish by replacing the directory entry rather than overwriting existing hard links.
     & python -c 'import os,sys;os.replace(sys.argv[1],sys.argv[2])' $candidate $destination

@@ -28,11 +28,12 @@ def enrich_events(lines, manifest, identity=None):
     mapped = identity_matches(manifest, identity)
     seen = set()
     for event in native_events(lines):
-        key = tuple(event.get(k) for k in ('kind', 'pc', 'lr', 'service', 'name', 'stage'))
+        key = tuple(event.get(k) for k in ('kind', 'pc', 'lr', 'service', 'name', 'stage', 'entry_pc', 'exception_code', 'host_rva'))
         if key in seen:
             continue
         seen.add(key)
-        yield dict(event, location=locate(identity['modules'], event['pc']) if mapped and event['pc'] else None,
+        yield dict(event, native_sha256=identity['native_sha256'] if mapped and event.get('host_rva') is not None else None,
+                   location=locate(identity['modules'], event['pc']) if mapped and event['pc'] else None,
                    caller=locate(identity['modules'], event['lr']) if mapped and event.get('lr') else None,
                    entry_location=locate(identity['modules'], event['entry_pc']) if mapped and event.get('entry_pc') else None)
 
@@ -91,6 +92,10 @@ def signatures(result, backend):
                          location_kind='stop' if event.get('location') else 'caller' if event.get('caller') else 'entry-context' if event.get('entry_location') else 'unmapped',
                          unmapped_pc=(event.get('pc') or event.get('entry_pc')) if not location else None,
                          service=event.get('name'), service_id=event.get('service'))
+        if event.get('exception_code') is not None:
+            signature['exception_code'] = event['exception_code']
+            if event.get('native_sha256') and event.get('host_rva') is not None:
+                signature.update(native_sha256=event['native_sha256'], host_rva=event['host_rva'])
         values.append((signature, event))
     return values
 

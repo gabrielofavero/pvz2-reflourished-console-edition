@@ -4,7 +4,7 @@
 
 typedef struct {
     char from[96], to[96], text[25];
-    char level[65];
+    char level[84];
     char policy[12];
     unsigned buttons, row_id, hold_frames;
     float x, y;
@@ -138,7 +138,7 @@ static std::string_view audit_board_level(void *cpu, uint64_t board)
     if (!(value[0] & 1)) return gameplay_board_level(cpu, board);
     const uint64_t length = menu_read_pointer(cpu, board + PLAY_BOARD_LEVEL + 8);
     const uint64_t address = menu_read_pointer(cpu, board + PLAY_BOARD_LEVEL + 16);
-    if (!address || length > 64) return {};
+    if (!address || length > 83) return {};
     return {static_cast<const char *>(startup_host_ptr(cpu, address)), (size_t)length};
 }
 
@@ -254,7 +254,8 @@ static int audit_parse(screen_audit *audit, const char *spec)
             const auto query = destination.find('?');
             const auto name = destination.substr(0, query);
             if (!length || length >= sizeof step->level || hold || step->unchanged || row ||
-                strspn(level, "abcdefghijklmnopqrstuvwxyz0123456789_-") != length ||
+                strspn(level, "abcdefghijklmnopqrstuvwxyz0123456789_-/") != length ||
+                *level == '/' || level[length - 1] == '/' || strstr(level, "//") ||
                 (strcmp(token, "title") && strcmp(token, "world-map")) ||
                 name.substr(0, 12) != "initialized/" || name.substr(12) != level ||
                 (query != std::string_view::npos && destination.substr(query + 1) != "ui=tutorial-choice/play-through")) return 0;
@@ -516,7 +517,9 @@ static void audit_exercise(screen_audit &audit, const audit_step &step, const ga
         if (!strcmp(step.policy, "special"))
             return audit_policy_block(audit, "Special-mode gameplay requires an authored objective policy");
     }
-    if (audit.policy_won && ((!board && (!strcmp(screen, "world-map") || !strcmp(screen, "title"))) ||
+    const bool ready_level_select = !strcmp(screen, "level-select") && view.input_owner && !view.modal &&
+        view.map == GAME_MENU_MAP_LEVELS;
+    if (audit.policy_won && ((!board && (!strcmp(screen, "world-map") || !strcmp(screen, "title") || ready_level_select)) ||
             (board && !actual.empty() && actual != level && view.input_owner &&
              (!strcmp(screen, "gameplay") || !strcmp(screen, "narration") || !strcmp(screen, "plant-select") ||
               !strcmp(screen, "tutorial-choice")) && menu_read_int(audit.cpu, board + PLAY_BOARD_DIMENSIONS) > 0 &&
@@ -701,6 +704,15 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
         audit->screen = screen;
         audit->stable = 0;
         printf("audit screen: %s\n", screen);
+        if (view->manager && !strcmp(screen, "title")) {
+            int32_t source[4], dest[4];
+            memcpy(source, startup_host_ptr(audit->cpu, view->manager + MENU_MANAGER_UI_RECT), sizeof source);
+            memcpy(dest, startup_host_ptr(audit->cpu, view->manager + MENU_MANAGER_SURFACE_RECT), sizeof dest);
+            const auto &play = view->focus.nodes[1].target;
+            printf("audit title geometry: drawable=%dx%d ui=%d,%d,%d,%d destination=%d,%d,%d,%d play=%d bounds=%.0f,%.0f,%.0f,%.0f targets=%u\n",
+                startup.surface.width, startup.surface.height, source[0], source[1], source[2], source[3], dest[0], dest[1], dest[2], dest[3],
+                play.enabled, play.bounds.x, play.bounds.y, play.bounds.w, play.bounds.h, view->target_count);
+        }
         fflush(stdout);
     }
     const int phase = board ? menu_read_int(audit->cpu, board + PLAY_BOARD_PHASE) : 0;

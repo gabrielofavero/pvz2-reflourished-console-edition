@@ -38,7 +38,7 @@ static void startup_sl_collect(startup_sl_object *obj)
 {
     if (!obj->voice) return;
     const unsigned ended = guest_audio_collect(obj->voice);
-    if (ended && !obj->queue_index) PVZ2_AUDIO_LOG("OpenSL: first PCM buffer played");
+    if (ended && !obj->queue_index) PVZ2_AUDIO_LOG("OpenSL: first PCM buffer completed");
     obj->queue_index += ended;
     obj->queued -= ended;
     if (obj->queue_callback) obj->completions += ended;
@@ -123,7 +123,7 @@ static int startup_sl_open_voice(void *cpu, startup_sl_object *obj)
         startup.sl_output_attempted = 1;
         startup.sl_output = guest_audio_open(&status);
         if (!startup.sl_output)
-            PVZ2_AUDIO_LOG("OpenSL: XAudio2 output unavailable (0x%08x)", (unsigned)status);
+            PVZ2_AUDIO_LOG("OpenSL: PCM output unavailable (0x%08x)", (unsigned)status);
     }
     if (!startup.sl_output) return 0;
     obj->voice = guest_audio_create_voice(startup.sl_output, startup.sl_ready,
@@ -134,7 +134,7 @@ static int startup_sl_open_voice(void *cpu, startup_sl_object *obj)
     }
     if (!obj->voice) {
         obj->voice_failed = 1;
-        PVZ2_AUDIO_LOG("OpenSL: XAudio2 could not create the source voice");
+        PVZ2_AUDIO_LOG("OpenSL: could not create the PCM source voice");
     }
     return obj->voice != NULL;
 }
@@ -242,7 +242,7 @@ static int startup_opensl(void *cpu, const char *name, uint32_t imm, unsigned lo
     case SL_REALIZE:
 #ifdef PVZ2_GUEST_AUDIO
         if (obj->kind == SL_PLAYER && startup_sl_open_voice(cpu, obj)) {
-            PVZ2_AUDIO_LOG("OpenSL: XAudio2 player ready (%u Hz, %u channel(s), %u-bit PCM)",
+            PVZ2_AUDIO_LOG("OpenSL: PCM player ready (%u Hz, %u channel(s), %u-bit PCM)",
                            obj->rate, obj->channels, obj->bits);
         }
 #endif

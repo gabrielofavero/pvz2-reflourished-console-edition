@@ -51,7 +51,7 @@ def inventory(obb, startup, progress=None):
         documents[name] = entry
         if progress and len(documents) % 100 == 0:
             progress('decoding-records', dict(effective_files=len(documents)))
-        decoder = Rton(data, allow_equal_duplicates=True)
+        decoder = Rton(data, allow_equal_duplicates=True, preserve_conflicts=True)
         try:
             decoded = decoder.decode()
             objects = decoded.get('objects', [])
@@ -119,6 +119,7 @@ def inventory(obb, startup, progress=None):
               'Archive-wide hashes are not computed by discovery; per-record SHA256 identities are recorded. Runtime audits must freeze the canonical inputs.',
               'All mechanic and module class tags are data candidates; behavior is unverified.',
               'Unknown and ambiguous references remain explicit findings; additional native string-reference semantics require verification.',
+              'Conflicting RTON values are retained as ordered alternatives; their native precedence remains unverified.',
               'No gameplay, completion, Xbox or visual coverage is established.'])
     return result
 

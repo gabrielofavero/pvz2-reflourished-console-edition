@@ -46,11 +46,68 @@ static float startup_gl_float(const void *cpu, unsigned index)
     return value;
 }
 
+static void startup_gl_apply_rect(FARPROC proc, const int32_t logical[4])
+{
+    int32_t rect[4];
+    memcpy(rect, logical, sizeof rect);
+    if (!startup.gl_framebuffer && rect[2] >= 0 && rect[3] >= 0)
+        game_surface_drawable_rect(startup.surface, rect);
+    ((void (WINAPI *)(int, int, int, int))proc)(rect[0], rect[1], rect[2], rect[3]);
+}
+
+static void startup_gl_sync_framebuffer(HMODULE gles)
+{
+    enum { GL_FRAMEBUFFER_BINDING = 0x8ca6 };
+    auto get_integer = (void (WINAPI *)(unsigned, int *))GetProcAddress(gles, "glGetIntegerv");
+    int framebuffer = 0;
+    get_integer(GL_FRAMEBUFFER_BINDING, &framebuffer);
+    const bool switched_surface = (framebuffer == 0) != (startup.gl_framebuffer == 0);
+    startup.gl_framebuffer = (uint32_t)framebuffer;
+    if (switched_surface) {
+        // Viewport and scissor are context state, not framebuffer state. Restore
+        // their logical geometry for textures and scale only the window target.
+        startup_gl_apply_rect(GetProcAddress(gles, "glViewport"), startup.gl_viewport);
+        startup_gl_apply_rect(GetProcAddress(gles, "glScissor"), startup.gl_scissor);
+    }
+}
+
+static bool startup_gles_scaled(void *cpu, const char *name, FARPROC proc, unsigned long long *x)
+{
+    if (!strcmp(name, "glViewport") || !strcmp(name, "glScissor")) {
+        int32_t rect[4] = {(int32_t)x[0], (int32_t)x[1], (int32_t)x[2], (int32_t)x[3]};
+        if (rect[2] >= 0 && rect[3] >= 0) {
+            int32_t *logical = !strcmp(name, "glViewport") ? startup.gl_viewport : startup.gl_scissor;
+            memcpy(logical, rect, sizeof rect);
+        }
+        startup_gl_apply_rect(proc, rect);
+        return true;
+    }
+    if (!strcmp(name, "glBindFramebuffer")) {
+        ((void (WINAPI *)(unsigned, unsigned))proc)((unsigned)x[0], (unsigned)x[1]);
+        startup_gl_sync_framebuffer(startup.video->gles);
+        return true;
+    }
+    if (!strcmp(name, "glDeleteFramebuffers")) {
+        ((void (WINAPI *)(int, const unsigned *))proc)((int)x[0],
+            x[1] ? (const unsigned *)startup_host_ptr(cpu, x[1]) : NULL);
+        startup_gl_sync_framebuffer(startup.video->gles);
+        return true;
+    }
+    enum { GL_VIEWPORT = 0x0ba2, GL_SCISSOR_BOX = 0x0c10 };
+    if (!strcmp(name, "glGetIntegerv") && x[1] && (x[0] == GL_VIEWPORT || x[0] == GL_SCISSOR_BOX)) {
+        memcpy(startup_host_ptr(cpu, x[1]), x[0] == GL_VIEWPORT ? startup.gl_viewport : startup.gl_scissor,
+            sizeof startup.gl_viewport);
+        return true;
+    }
+    return false;
+}
+
 static int startup_gles(void *cpu, const char *name, unsigned long long *x)
 {
     if (!startup.video || !startup.video->gles || strncmp(name, "gl", 2)) return 0;
     FARPROC proc = GetProcAddress(startup.video->gles, name);
     if (!proc) return 0;
+    if (game_surface_scaled(startup.surface) && startup_gles_scaled(cpu, name, proc, x)) return 1;
 
     typedef unsigned int U;
     typedef unsigned char B;

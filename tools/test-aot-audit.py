@@ -79,6 +79,22 @@ class AuditEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Only mapped'):
             review(evidence([dict(f, lane='jit') for f in findings], {}), {1}, self.root / 'invalid')
 
+    def test_native_exception_keeps_context_and_ignores_repeat_summaries(self):
+        findings = native_events([
+            'audit stage: gameplay',
+            'audit host: kind=partial pc=0x1 lr=0x6004 svc=7 name=Android.log.formatting',
+            'audit log repeat: count=1024 audit host: kind=partial pc=0x1 lr=0x6004 svc=7 name=Android.log.formatting',
+            'audit guest exception: code=0xc0000005 entry=0x6000 cpu_pc=0x6004 lr=0x6008 native=1 host_rva=0x1234 access=0x0',
+            'game startup: hooks=2/3 entry=0x6000 fault=1 svc=-1 (none)',
+        ])
+        self.assertEqual([f['kind'] for f in findings], ['partial', 'guest-fault'])
+        fault = findings[1]
+        self.assertEqual(fault['pc'], 0)
+        self.assertEqual(fault['entry_pc'], 0x6000)
+        self.assertEqual(fault['observed_cpu_pc'], 0x6004)
+        self.assertEqual(fault['exception_code'], 0xc0000005)
+        self.assertEqual(fault['host_rva'], 0x1234)
+
 
 if __name__ == '__main__':
     unittest.main()

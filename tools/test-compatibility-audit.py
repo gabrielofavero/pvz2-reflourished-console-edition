@@ -342,7 +342,7 @@ with process.Lock(run / 'run.lock'):
         owned.mkdir(exist_ok=True)
         path = owned / 'input.txt'
         path.write_text('before')
-        manifest = dict(source=audit.source(ROOT), config=dict(Root=str(ROOT)), cases=[],
+        manifest = dict(source=audit.source(ROOT), config=dict(Root=str(ROOT), Suite='scenario'), cases=[],
                         inputs=[dict(path=str(path), size=6, sha256=audit.digest(path))])
         audit.verify(manifest)
         handle = process.pin(path)

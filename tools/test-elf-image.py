@@ -215,6 +215,21 @@ class JumpTableTests(unittest.TestCase):
                 image, _ = self.award_switch_image(instruction)
                 self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
 
+    def test_word_switch_with_scheduled_bit_clear_and_stores(self):
+        # libPVZ2.so+0x13eef58: CMP is separated from B.HI by a non-flag-setting
+        # AND and three stores, with a copied selector in the switch body.
+        image = bytearray(0x1000)
+        targets = (0x80, 0x90, 0xA0, 0xB0, 0xC0, 0xD0)
+        words = (0x710016BF, 0x121F7909, 0xB9002A69, 0xB9000E95, 0x39002297,
+                 0x540005C8, 0x9000000A, 0x2A1503E9, 0x9128014A,
+                 0xB8A97949, 0x8B0A0129, 0xD61F0120)
+        struct.pack_into('<12I', image, 0x40, *words)
+        struct.pack_into('<6i', image, 0xA00, *(target - 0xA00 for target in targets))
+        self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {0x6C: list(targets)})
+        for instruction in (0x121F7915, 0x721F7909):  # AND w21 / ANDS w9
+            struct.pack_into('<I', image, 0x44, instruction)
+            self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
+
 
 if __name__ == "__main__":
     unittest.main()

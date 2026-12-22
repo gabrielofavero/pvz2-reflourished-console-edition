@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "game_menu.h"
+#include "game_surface_geometry.h"
 
 enum {
     GAME_INPUT_TOUCH = 0, GAME_INPUT_KEY = 1, GAME_INPUT_TEXT = 6,
@@ -72,7 +73,8 @@ static inline void game_input_write_touch(unsigned char *dest, uint32_t action, 
 
 /* UI_ProcessEvents uses a 16-byte header followed by little-endian Android records.
  * Leave an event queued if the caller cannot fit its complete record. */
-static inline unsigned game_input_drain(game_input_queue *queue, void *destination, size_t capacity)
+static inline unsigned game_input_drain(game_input_queue *queue, void *destination, size_t capacity,
+                                        const game_surface_geometry &surface)
 {
     if (capacity < 16) return 0;
     unsigned char *buffer = (unsigned char *)destination;
@@ -98,8 +100,9 @@ static inline unsigned game_input_drain(game_input_queue *queue, void *destinati
         if (bytes > capacity - used) break;
         unsigned char *dest = buffer + used;
         if (event->type == GAME_INPUT_TOUCH) {
-            game_input_write_touch(dest, event->action, event->x, event->y,
-                                   event->previous_x, event->previous_y, event->time);
+            game_input_write_touch(dest, event->action, game_surface_input_x(surface, event->x),
+                                   game_surface_input_y(surface, event->y), game_surface_input_x(surface, event->previous_x),
+                                   game_surface_input_y(surface, event->previous_y), event->time);
         } else if (event->type == GAME_INPUT_KEY) {
             game_input_write_key(dest, event, 1);
             game_input_write_key(dest + 32, event, 0);

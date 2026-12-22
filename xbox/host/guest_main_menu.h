@@ -173,6 +173,12 @@ static uint64_t menu_find_child(void *cpu, uint64_t parent, uint64_t type, int b
     return 0;
 }
 
+static void menu_read_surface_rect(void *cpu, uint64_t manager, int32_t dest[4])
+{
+    memcpy(dest, startup_host_ptr(cpu, manager + MENU_MANAGER_SURFACE_RECT), 4 * sizeof *dest);
+    game_surface_drawable_rect(startup.surface, dest);
+}
+
 static game_menu_rect menu_surface_bounds(game_menu_rect native, const int32_t *source, const int32_t *dest)
 {
     const float sx = (float)dest[2] / source[2], sy = (float)dest[3] / source[3];
@@ -985,10 +991,10 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, bool coll
         if (!menu_has_type(cpu, manager, MENU_MANAGER_TYPE)) return;
         int32_t source[4], dest[4];
         memcpy(source, startup_host_ptr(cpu, manager + MENU_MANAGER_UI_RECT), sizeof source);
-        memcpy(dest, startup_host_ptr(cpu, manager + MENU_MANAGER_SURFACE_RECT), sizeof dest);
+        menu_read_surface_rect(cpu, manager, dest);
         if (source[2] <= 0 || source[3] <= 0 || dest[2] <= 0 || dest[3] <= 0) return;
         const game_menu_rect surface = {(float)dest[0], (float)dest[1], (float)dest[2], (float)dest[3]};
-        const game_menu_rect drawable = {0, 0, (float)startup.width, (float)startup.height};
+        const game_menu_rect drawable = {0, 0, (float)startup.surface.width, (float)startup.surface.height};
         view->surface = game_menu_clip(surface, drawable);
         if (view->surface.w <= 0 || view->surface.h <= 0) return;
         view->scale = (float)dest[3] / source[3];
@@ -1509,6 +1515,17 @@ static int startup_update_main_menu(void *cpu)
         if (action->action_pc && startup_has_code(action->action_pc)) {
             if (view.selection_group == GAME_MENU_LIST_CHOOSER) return chooser_run_action(cpu, *action, selected);
             const unsigned long long args[] = {action->listener, action->action_argument};
+            if (action->action_pc == map_call_entry(DIALOG_NPC_CLICK)) {
+                // The last narration line may start a board/chooser transition
+                // and wait for a guest asset worker. Let those workers run, just
+                // as the native frame and chooser callbacks do.
+                if (startup.video && startup.video->progress)
+                    startup.video->progress(startup.video->context, "narration advance begin", startup.result->obb_bytes_read);
+                const int fault = startup_guest_callback_parallel(cpu, action->action_pc, args, 2);
+                if (startup.video && startup.video->progress)
+                    startup.video->progress(startup.video->context, "narration advance end", startup.result->obb_bytes_read);
+                return !fault;
+            }
             return !startup_guest_callback(cpu, action->action_pc, args, 2);
         }
         startup.menu_tap_owner = view.input_owner;
@@ -1657,7 +1674,9 @@ static int startup_drain_menu_tap(void *cpu, unsigned char *buffer, size_t capac
     const uint32_t records = 1;
     memset(buffer, 0, 16);
     memcpy(buffer, &records, sizeof records);
-    game_input_write_touch(buffer + 16, action, x, y, x, y, startup.input.menu_pad.time);
+    const int native_x = game_surface_input_x(startup.surface, x);
+    const int native_y = game_surface_input_y(startup.surface, y);
+    game_input_write_touch(buffer + 16, action, native_x, native_y, native_x, native_y, startup.input.menu_pad.time);
     startup.input.delivered += records;
     return 1;
 }

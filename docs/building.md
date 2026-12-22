@@ -358,11 +358,14 @@ and a digest; startup members override matching `packages/` paths from the OBB.
 The inventory includes level load case IDs, referenced definitions, class-based
 feature candidates, overrides, duplicates, extraction errors and unresolved
 references. Comment-like objects without a class remain visible as unclassified
-findings. Unknown encodings and duplicate object keys are extraction errors.
+findings. Unknown encodings are extraction errors.
 RTON resource references are supported as both values and object keys; key
 references participate in dependency resolution and feature discovery. Identical
 duplicate values are decoded and logged with their offsets. Conflicting values
-remain extraction errors, since native duplicate-key semantics are unverified.
+are retained as ordered alternatives in duplicate-key findings, so discovery can
+recover the rest of a record while native duplicate-key precedence remains open.
+Direct level requests use paths relative to `packages/levels/`, including the
+subdirectory where present, with the `.rton` suffix removed.
 Map nodes, level transitions, quest definitions, and scheduled level-of-the-day
 records supply explicit entry references. Hidden/disabled flags and schedule
 timestamps are evidence only. No live clock or service is queried. Entries
@@ -657,7 +660,7 @@ retain their real implementations or the existing unsupported-call stop.
 | Service area | Implementation and remaining audit obligations |
 |---|---|
 | Files, directories, random, math, compression | Host-backed implementations in `guest_storage.h`, `guest_stdio.h`, `guest_math.h`, and `guest_zlib.h`; verify real reads, writes, EOF, error and persistence paths. |
-| Graphics, input, audio | ANGLE and the shared controller adapter; the desktop audio sink is silent. Xbox presentation, audio and lifecycle need packaged acceptance. |
+| Graphics, input, audio | ANGLE and the shared controller adapter; the desktop audio sink is silent and completes PCM buffers according to sample duration so OpenSL callbacks still run. Xbox presentation, audio and lifecycle need packaged acceptance. |
 | Threads and JNI | Native callbacks and host thread state are implemented for recognized calls; unexpected JNI slots and unsupported service calls stop execution. Signal dispositions and Android log formatting are partial. |
 | Network and platform accounts | Recognized offline operations return the documented unavailable/empty state. Real supported HTTP and socket paths still require explicit behavior tests. |
 | Inline hooks and executable protection | Baked slot/trampoline operations validate dispatch coverage. Executable protection is emulated only for recognized baked trampoline storage; other requests stop. |
@@ -739,8 +742,10 @@ retain explicit evidence-budget failures, including logs that exceed the cap.
 
 The Phase 6 desktop probe records monotonic startup and teardown milestones
 and cumulative frame input, queue, draw, capture, swap, pacing, OBB reads and
-decompression counters. `-Surface 640x360` provides a modest rendering surface
-for measurement. The 720p, 1080p and 4K surfaces remain available for their
+decompression counters. `-Surface 640x360` provides a modest physical rendering surface
+for measurement. The guest uses a virtual display at the supported art tier,
+with viewport, scissor and controller input mapped to the actual drawable.
+Offscreen guest textures retain their native dimensions. The 720p, 1080p and 4K surfaces remain available for their
 respective coverage. `-Pacing unpaced` is an explicit bounded scenario/smoke
 experiment that removes the desktop present sleep while retaining real clocks,
 rendering, controller callbacks and native simulation. It requires a Phase 6

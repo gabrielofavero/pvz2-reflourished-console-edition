@@ -96,6 +96,7 @@ def executable(module, offset):
 
 
 HOST_EVENT = re.compile(r'audit host: kind=([\w-]+) pc=0x([0-9a-f]+) lr=0x([0-9a-f]+) svc=(\d+) name=(.+)')
+GUEST_EXCEPTION = re.compile(r'audit guest exception: code=0x([0-9a-f]+) entry=0x([0-9a-f]+) cpu_pc=0x([0-9a-f]+) lr=0x([0-9a-f]+) native=([01]) host_rva=0x([0-9a-f]+) access=0x([0-9a-f]+)')
 STOPS = re.compile(r'startup stops: miss=0x([0-9a-f]+) undef=0x([0-9a-f]+) brk=0x([0-9a-f]+)')
 
 
@@ -119,8 +120,13 @@ def native_events(lines):
                 if int(service) >= 0 and not any(e['kind'] in ('unsupported', 'hook-failure') for e in events):
                     events.append(dict(kind='unsupported', pc=0, entry_pc=int(entry, 16), service=int(service),
                                        name=name, stage=stage, last_action=action))
-                elif int(fault) and not any(e['kind'] in ('dispatch-miss', 'undefined', 'breakpoint', 'hook-failure', 'unsupported') for e in events):
+                elif int(fault) and not any(e['kind'] in ('dispatch-miss', 'undefined', 'breakpoint', 'hook-failure', 'unsupported', 'guest-fault') for e in events):
                     events.append(dict(kind='guest-fault', pc=0, entry_pc=int(entry, 16), stage=stage, last_action=action))
+        elif match := GUEST_EXCEPTION.fullmatch(line):
+            code, entry, cpu_pc, lr, native, rva, access = match.groups()
+            events.append(dict(kind='guest-fault', pc=0, entry_pc=int(entry, 16), observed_cpu_pc=int(cpu_pc, 16),
+                               lr=int(lr, 16), exception_code=int(code, 16), host_rva=int(rva, 16) if native == '1' else None,
+                               access=int(access, 16), stage=stage, last_action=action))
         elif match := HOST_EVENT.fullmatch(line):
             kind, pc, lr, service, name = match.groups()
             key = kind, int(pc, 16)

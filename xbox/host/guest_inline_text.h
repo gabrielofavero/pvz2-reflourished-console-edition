@@ -67,7 +67,7 @@ static void startup_capture_inline_text(void *cpu, const game_menu_view &view, u
 
     int32_t source[4], dest[4];
     memcpy(source, startup_host_ptr(cpu, view.manager + MENU_MANAGER_UI_RECT), sizeof source);
-    memcpy(dest, startup_host_ptr(cpu, view.manager + MENU_MANAGER_SURFACE_RECT), sizeof dest);
+    menu_read_surface_rect(cpu, view.manager, dest);
     if (source[2] <= 0 || source[3] <= 0 || dest[2] <= 0 || dest[3] <= 0) return;
     const float sx = (float)dest[2] / source[2], sy = (float)dest[3] / source[3];
     startup.menu_inline_transform = {dest[0] - source[0] * sx, dest[1] - source[1] * sy, sx, sy};
@@ -102,9 +102,9 @@ static void startup_capture_narration_inline_text(void *cpu, uint64_t actor)
     game_menu_view view = {};
     view.manager = manager;
     int32_t dest[4];
-    memcpy(dest, startup_host_ptr(cpu, manager + MENU_MANAGER_SURFACE_RECT), sizeof dest);
+    menu_read_surface_rect(cpu, manager, dest);
     view.surface = game_menu_clip({(float)dest[0], (float)dest[1], (float)dest[2], (float)dest[3]},
-                                  {0, 0, (float)startup.width, (float)startup.height});
+                                  {0, 0, (float)startup.surface.width, (float)startup.surface.height});
     view.inline_notice.widget = npc;
     view.inline_notice.button = GAME_MENU_A;
     view.inline_notice.enabled = 1;

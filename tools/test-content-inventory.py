@@ -118,6 +118,22 @@ class InventoryTests(unittest.TestCase):
             decoder.decode()
         self.assertFalse(decoder.duplicate_keys[0]['identical'])
 
+    def test_inventory_retains_conflicting_fields_and_extracts_level(self):
+        obj = b'\x85' + encode('objclass') + encode('LevelDefinition') + encode('objdata') + b'\x85'
+        obj += encode('BaseDamage') + encode('first') + encode('BaseDamage') + encode('second') + b'\xff\xff'
+        data = b'RTON\x01\0\0\0' + encode('objects') + b'\x86\xfd\x01' + obj + b'\xfe\xffDONE'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            obb, startup = root / 'main.obb', root / 'startup.tar'
+            obb.write_bytes(rsb([('packages/levels/arcade/example.rton', data)]))
+            with tarfile.open(startup, 'w'):
+                pass
+            result = inventory(obb, startup)
+            self.assertEqual(result['coverage']['decoded_files'], result['coverage']['effective_files'])
+            self.assertEqual(result['levels'][0]['level_id'], 'example')
+            conflict = next(f for f in result['findings'] if f['kind'] == 'duplicate-key' and not f['identical'])
+            self.assertEqual((conflict['key'], conflict['previous'], conflict['value']), ('BaseDamage', 'first', 'second'))
+
     def test_map_event_and_entity_obligations(self):
         def document(path, cls, data, aliases=()):
             return dict(path=path, source={}, extraction_error=None,

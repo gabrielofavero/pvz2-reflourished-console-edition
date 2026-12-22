@@ -508,7 +508,9 @@ typedef struct {
     startup_local_ref *locals;
     unsigned jni_frame;
     uint64_t next_identity;
-    int32_t width, height;
+    game_surface_geometry surface;
+    uint32_t gl_framebuffer;
+    int32_t gl_viewport[4], gl_scissor[4];
     const guest_startup_video *video;
     unsigned long long obb_read_us, decompress_us;
     int frame_telemetry;
@@ -628,11 +630,17 @@ static guest_startup_state startup;
 #ifndef PVZ2_AUDIT_HOST_EVENT
 #define PVZ2_AUDIT_HOST_EVENT(cpu, kind, service, name) ((void)0)
 #endif
+#ifndef PVZ2_AUDIT_ANDROID_LOG
+#define PVZ2_AUDIT_ANDROID_LOG(cpu, priority, tag, text, variadic) ((void)0)
+#endif
 #ifndef PVZ2_AUDIT_RESOLVE_CODE
 #define PVZ2_AUDIT_RESOLVE_CODE(pc) false
 #endif
 #ifndef PVZ2_AUDIT_KEEP_LOAD_PROGRESS
 #define PVZ2_AUDIT_KEEP_LOAD_PROGRESS 0
+#endif
+#ifndef PVZ2_AUDIT_FRAME_STAGE
+#define PVZ2_AUDIT_FRAME_STAGE(stage) ((void)0)
 #endif
 
 static const char *startup_service_name(int imm)
@@ -1315,7 +1323,7 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
                             startup_stop();
                             return 1;
                         }
-                        x[0] = game_input_drain(&startup.input, destination, capacity) != 0;
+                        x[0] = game_input_drain(&startup.input, destination, capacity, startup.surface) != 0;
                     }
                 }
                 return 1;
@@ -1378,8 +1386,8 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
                     if (requested > 0.0 && requested <= 16.0) startup.gl_view_scale = (float)requested;
                     return 1;
                 }
-                const int screen_size = !strcmp(name, "Graphics_GetScreenSizeInPixels") ||
-                                        !strcmp(name, "Graphics_GetScreenSizeInPoints");
+                const bool screen_pixels = !strcmp(name, "Graphics_GetScreenSizeInPixels");
+                const bool screen_size = screen_pixels || !strcmp(name, "Graphics_GetScreenSizeInPoints");
                 if (screen_size || !strcmp(name, "Graphics_GetSafeRect")) {
                     const unsigned long long handle = slot == JNI_CALL_VOID_METHOD_V ?
                         startup_jni_object_arg(cpu, x[3]) : x[3];
@@ -1387,7 +1395,8 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
                     if (!array || array->element_size != sizeof(int32_t) ||
                         array->array_length < (screen_size ? 2 : 4)) return 0;
                     const int32_t values[4] = {
-                        screen_size ? startup.width : 0, screen_size ? startup.height : 0, 0, 0};
+                        screen_pixels ? startup.surface.display_width : screen_size ? startup.surface.width : 0,
+                        screen_pixels ? startup.surface.display_height : screen_size ? startup.surface.height : 0, 0, 0};
                     memcpy(array->text, values, (screen_size ? 2 : 4) * sizeof values[0]);
                     return 1;
                 }
@@ -1405,7 +1414,9 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
                 }
                 if ((slot == JNI_CALL_FLOAT_METHOD || slot == JNI_CALL_FLOAT_METHOD_V) &&
                     (!strcmp(name, "Graphics_GetGLViewScaleFactor") || !strcmp(name, "Graphics_GetPointSizeInPixels"))) {
-                    const float scale = !strcmp(name, "Graphics_GetGLViewScaleFactor") ? startup.gl_view_scale : 1.0f;
+                    const float point_size = startup.surface.height > 0 ?
+                        (float)startup.surface.display_height / startup.surface.height : 1.0f;
+                    const float scale = !strcmp(name, "Graphics_GetGLViewScaleFactor") ? startup.gl_view_scale : point_size;
                     memcpy((char *)cpu + SNX_CPU_V, &scale, sizeof scale);
                     return 1;
                 }
@@ -2116,7 +2127,9 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
         const char *text = x[2] ? (const char *)startup_host_ptr(cpu, x[2]) : "";
         char message[256];
         /* Keep printf templates verbatim until the AArch64 variadic bridge is available. */
-        PVZ2_AUDIT_HOST_EVENT(cpu, "partial", imm, "Android.log.formatting");
+        const bool variadic = !strcmp(name, "__android_log_print");
+        if (variadic) PVZ2_AUDIT_HOST_EVENT(cpu, "partial", imm, "Android.log.formatting");
+        PVZ2_AUDIT_ANDROID_LOG(cpu, (int32_t)x[0], tag, text, variadic);
         snprintf(message, sizeof message, "Android [%d/%.32s] %.200s\n", (int32_t)x[0], tag, text);
         OutputDebugStringA(message);
         x[0] = 1;
@@ -3252,8 +3265,9 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup.cdn_storage_root = startup_cdn_root(storage_root, packaged_storage_root);
     startup.gl_view_scale = 1.0f;
     startup.target_fps = 60;
-    startup.width = width;
-    startup.height = height;
+    startup.surface = game_surface_dimensions(width, height);
+    startup.gl_viewport[2] = startup.gl_scissor[2] = startup.surface.display_width;
+    startup.gl_viewport[3] = startup.gl_scissor[3] = startup.surface.display_height;
     startup.video = video;
     startup.menu_layout_supported = video && video->menu_present && startup_menu_layout_supported(cpu);
     startup.dispatch = disp;
@@ -3390,10 +3404,11 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
         startup_launch_native(cpu, call, NATIVE_DID_BECOME_ACTIVE, 0, 0, 0) &&
         startup_launch_native(cpu, call, NATIVE_NOTIFY_AUDIO_GAINED_FOCUS, 0, 0, 0) &&
         startup_launch_native(cpu, call, NATIVE_SURFACE_CREATED, 0, 0, 0) &&
-        startup_prepare_initial_surface(cpu, call, width, height)) {
+        startup_prepare_initial_surface(cpu, call, startup.surface.display_width, startup.surface.display_height)) {
         if (video && video->progress) video->progress(video->context, "first guest draw", result.obb_bytes_read);
         startup.frame_telemetry = video && video->present && video->clock_us;
         for (;;) {
+            PVZ2_AUDIT_FRAME_STAGE("controller input");
             game_frame_timing timing = {0};
             timing.started_us = startup_timing_now();
             if (video && video->input) {
@@ -3401,14 +3416,17 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
                 startup_capture_editor_keyboard_focus(cpu);
                 video->input(video->context, &startup.input, &startup.keyboard);
             }
+            PVZ2_AUDIT_FRAME_STAGE("controller update");
             if (video && video->menu_present && !startup_update_main_menu(cpu)) {
                 result.fault = 1;
                 break;
             }
             const unsigned long long queued_at = startup_timing_now();
+            PVZ2_AUDIT_FRAME_STAGE("native queue");
             if (!startup_pump_http(cpu) || !startup_launch_native(cpu, call, NATIVE_PUMP_QUEUE, 0, 0, 0)) break;
             const unsigned long long draw_at = startup_timing_now();
             uint8_t *draw_flag = NULL;
+            PVZ2_AUDIT_FRAME_STAGE("pre-draw UI capture");
             if (!startup_tutorial_draw_flag(cpu, &draw_flag)) {
                 result.fault = 1;
                 break;
@@ -3428,12 +3446,14 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             // Suppress their native artwork only during this draw.
             for (unsigned i = 0; i < view.hidden_info_count; ++i)
                 hidden_widgets.hide((uint8_t *)startup_host_ptr(cpu, view.hidden_info[i] + MENU_WIDGET_VISIBLE), 1);
+            PVZ2_AUDIT_FRAME_STAGE("native drawing");
             const int drew = startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0);
             startup.menu_hidden_title_quest = 0;
             hidden_widgets.restore();
             if (draw_flag) *draw_flag = previous_draw_flag;
             if (!drew) break;
 #ifdef PVZ2_GUEST_AUDIO
+            PVZ2_AUDIT_FRAME_STAGE("tutorial audio submission");
             if (draw_flag && !startup_sl_submit_tutorial_audio(cpu)) {
                 result.fault = 1;
                 break;
@@ -3442,6 +3462,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             ++result.frames_drawn;
             if (!video || !video->present) break;
             const unsigned long long capture_at = startup_timing_now();
+            PVZ2_AUDIT_FRAME_STAGE("post-draw UI capture");
             if (video->menu_present) {
                 view = {};
                 if (startup.input.menu_pad.device || startup.input.menu_mouse.active || startup.menu_announcements || startup.map_events_owner)
@@ -3459,6 +3480,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             timing.obb_read_us = startup.obb_read_us;
             timing.decompress_us = startup.decompress_us;
             LeaveCriticalSection(&startup.execution);
+            PVZ2_AUDIT_FRAME_STAGE("present and pacing");
             const int next = video->present(video->context, result.frames_drawn, target_fps, &timing);
             EnterCriticalSection(&startup.execution);
             if (startup.worker_fault) {

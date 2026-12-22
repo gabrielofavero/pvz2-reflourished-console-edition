@@ -13,10 +13,18 @@ def u32(data, offset):
     return struct.unpack_from('<I', data, offset)[0]
 
 
+class RtonConflictingValues(dict):
+    """Ordered alternatives retained for inventory without choosing native precedence."""
+
+    def __init__(self, first, second):
+        super().__init__({'$rton_conflicting_values': [first, second]})
+
+
 class Rton:
-    def __init__(self, data, allow_equal_duplicates=False):
+    def __init__(self, data, allow_equal_duplicates=False, preserve_conflicts=False):
         self.data, self.pos, self.tables = data, 0, [[], []]
         self.allow_equal_duplicates = allow_equal_duplicates
+        self.preserve_conflicts = preserve_conflicts
         self.duplicate_keys = []
 
     def take(self, size):
@@ -77,8 +85,19 @@ class Rton:
             if key in result:
                 # Identical values are safe for static discovery. Conflicting
                 # values require evidence of the game's duplicate-key semantics.
-                identical = json.dumps(result[key], sort_keys=True) == json.dumps(value, sort_keys=True)
-                self.duplicate_keys.append(dict(key=key, offset=offset, identical=identical))
+                previous = result[key]
+                alternatives = previous['$rton_conflicting_values'] if isinstance(previous, RtonConflictingValues) else None
+                last = alternatives[-1] if alternatives else previous
+                identical = json.dumps(last, sort_keys=True) == json.dumps(value, sort_keys=True)
+                duplicate = dict(key=key, offset=offset, identical=identical)
+                self.duplicate_keys.append(duplicate)
+                if self.preserve_conflicts and (alternatives is not None or not identical):
+                    duplicate.update(previous=last, value=value)
+                    if alternatives is None:
+                        result[key] = RtonConflictingValues(previous, value)
+                    else:
+                        alternatives.append(value)
+                    continue
                 if not self.allow_equal_duplicates or not identical:
                     raise ValueError(f'Duplicate RTON key: {key}')
             result[key] = value

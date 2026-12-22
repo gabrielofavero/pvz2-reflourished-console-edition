@@ -11,6 +11,10 @@ typedef struct {
 
 static __declspec(thread) guest_call_fault last_guest_call_fault;
 
+#ifndef PVZ2_GUEST_CALL_EXCEPTION
+#define PVZ2_GUEST_CALL_EXCEPTION(cpu, pc, fault) ((void)0)
+#endif
+
 static LONG capture_guest_call_fault(const EXCEPTION_POINTERS *exception)
 {
     const EXCEPTION_RECORD *record = exception->ExceptionRecord;
@@ -23,10 +27,12 @@ static LONG capture_guest_call_fault(const EXCEPTION_POINTERS *exception)
 
 static int call_guest(void *fn, void *cpu, unsigned long long pc)
 {
+    last_guest_call_fault = {};
     __try {
         ((void (*)(void *, unsigned long long))fn)(cpu, pc);
         return 0;
     } __except (capture_guest_call_fault(GetExceptionInformation())) {
+        PVZ2_GUEST_CALL_EXCEPTION(cpu, pc, last_guest_call_fault);
         return 1;
     }
 }

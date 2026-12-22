@@ -126,6 +126,19 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             generate_level_cases(inventory, ['missing'], ROOT)
 
+    def test_sweep_uses_directory_qualified_level_id(self):
+        inventory = {'levels': [
+            dict(case_id='level-arcade', level_id='example', object='packages/levels/arcade/example.rton#0', source={}),
+            dict(case_id='level-root', level_id='example', object='packages/levels/example.rton#0', source={}),
+        ]}
+        cases = {c['id']: c for c in generate_level_cases(inventory, None, ROOT)}
+        self.assertEqual(cases['level-arcade']['steps'], 'title:load=arcade/example:initialized/arcade/example')
+        self.assertIsNone(cases['level-arcade']['setup_dependency'])
+        self.assertIsNone(cases['level-root']['setup_dependency'])
+        invalid = dict(cases['level-arcade']['stages'][0], action={'type': 'load-level', 'value': '../example'})
+        with self.assertRaises(ValueError):
+            compile_steps([invalid])
+
     def test_frame_or_input_activity_does_not_extend_gameplay_budget(self):
         with tempfile.TemporaryDirectory(dir=ROOT / 'out', prefix='scenario-progress-') as directory:
             path = Path(directory) / 'probe.stdout.log'
