@@ -42,7 +42,7 @@ DONE = {'passed', 'failed', 'timed-out'}
 DEFAULTS = dict(Suite='smoke', Backend='aot', Seed=[0], Surface='1280x720', Workers=1,
                 CaseTimeoutSeconds=120, StageTimeoutSeconds=60, TotalTimeoutSeconds=600,
                 ArtifactBudgetMB=2048, DiscoveryTimeoutSeconds=1800, GameplayIdleTimeoutSeconds=180,
-                ExplorationSeed=0, GeneratedCases=8, ExplorationCases=4, Pacing='normal', CaseMemoryBudgetMB=0)
+                ExplorationSeed=0, GeneratedCases=8, ExplorationCases=4, Pacing='normal', GameplaySpeed='normal', CaseMemoryBudgetMB=0)
 
 OBB_REL = Path('Android/obb/com.ea.game.pvz2_rfl/main.675.com.ea.game.pvz2_rfl.obb')
 
@@ -215,7 +215,10 @@ def performance_summary(attempts, config):
     elapsed = sum(r['elapsed_seconds'] for r in resources)
     gpu_peaks = {key: max((r.get('gpu_peaks', {}).get(key, 0) for r in resources if key in r.get('gpu_peaks', {})), default=None)
                  for key in ('engines_percent', 'dedicated_bytes', 'shared_bytes')}
-    return dict(schema=1, workers=config.get('Workers', 1), pacing=config.get('Pacing', 'normal'), surface=config['Surface'],
+    return dict(schema=1, workers=config.get('Workers', 1), pacing=config.get('Pacing', 'normal'),
+                gameplay_speed=config.get('GameplaySpeed', 'normal'), surface=config['Surface'],
+                speed_configured_attempts=sum(any(s.startswith('audit speed setting: maximum') for s in r.get('speed_events', [])) for r in attempts),
+                fast_forward_active_attempts=sum(any(s.startswith('audit fast-forward: active') for s in r.get('speed_events', [])) for r in attempts),
                 backend=config['Backend'], case_memory_budget_mb=config.get('CaseMemoryBudgetMB', 0),
                 measured_attempts=len(resources), elapsed_case_seconds=round(elapsed, 3),
                 attempts_per_execution_hour=round(3600 * len(resources) / elapsed, 2) if elapsed else None,
@@ -333,7 +336,8 @@ def publish(run, status=None, manifest=None):
             controller_verified_definitions=len(proven), unknown_definitions=max(0, denominator['level_records'] - len(proven)))
     triage = write_triage(run, manifest, attempts, terminal=s['state'] in TERMINAL and not plan_only)
     atomic(run / 'results.json', dict(schema=1, attempts=attempts))
-    atomic(run / 'coverage.json', dict(schema=1, lane=manifest['config']['Backend'], pacing=performance['pacing'], surface=performance['surface'],
+    atomic(run / 'coverage.json', dict(schema=1, lane=manifest['config']['Backend'], pacing=performance['pacing'],
+        gameplay_speed=performance['gameplay_speed'], surface=performance['surface'],
         execution_kind='mechanic-plan' if plan_only else 'xbox-acceptance' if is_xbox else 'static-discovery' if is_inventory else ('failure-injection-worker' if manifest['config']['Suite'] == 'self-test' else ('scenario' if is_scenario else 'controller-route')),
         discovered_levels=inventory_summary['coverage']['level_records'] if inventory_summary else denominator.get('level_records'),
         discovered_features=inventory_summary['coverage']['feature_candidates'] if inventory_summary else denominator.get('feature_candidates'),
@@ -390,10 +394,11 @@ def publish(run, status=None, manifest=None):
          f"Routes attempted {len(latest)}/{len(cases)}, verified {counts['passed']}/{len(cases)}. ") + f"Outcomes: `{json.dumps(counts)}`.",
         f"Inventory denominator: {denominator.get('level_records', 'pending discovery')}; selected level obligations: {sum(c.get('inventory_object') is not None and c.get('suite_origin') != 'mechanic' for c in cases)}; known setup dependencies: {sum(bool(c.get('setup_dependency')) for c in cases)}." if is_broad else '',
         f"Full plan: {manifest['config']['FullPlan']['selected_cases']}/{manifest['config']['FullPlan']['planned_cases']} obligations selected; {manifest['config']['FullPlan']['level_cases']} level load/play and {manifest['config']['FullPlan']['mechanic_cases']} authored/generated mechanic routes." if manifest['config'].get('FullPlan') else '',
-        f"Elapsed wall time since creation: {elapsed}s (includes stopped time). Disposable profiles; pacing {performance['pacing']}. " + ('Direct entry is assistance; see case obligations.' if is_scenario else ''),
+        f"Elapsed wall time since creation: {elapsed}s (includes stopped time). Disposable profiles; pacing {performance['pacing']}; gameplay speed {performance['gameplay_speed']}. " + ('Direct entry is assistance; see case obligations.' if is_scenario else ''),
         f"Active supervisor time excluding predecessor wait: {s['run_active_seconds']}s." if s.get('run_active_seconds') is not None else '',
         ('Static inventory denominators are linked below; all runtime coverage remains zero.' if is_inventory else
          f"Measured attempts {performance['measured_attempts']}; execution seconds {performance['elapsed_case_seconds']}; attempts/hour {performance['attempts_per_execution_hour']}; peak job commit bytes {performance['peak_job_commit_bytes']}; GPU-sampled attempts {performance['gpu_measurement']['sampled_attempts']}. [Performance and resource evidence](performance.json). One worker."), '',
+        f"Maximum speed slider verified in {performance['speed_configured_attempts']} attempts; native fast-forward active in {performance['fast_forward_active_attempts']} attempts." if performance['gameplay_speed'] == 'maximum' else '',
         f"Source: `{manifest['source']['revision']}`, fingerprint `{manifest['source']['fingerprint']}`.",
         'Planned input paths and expected inventory/archive provenance: [run.json](run.json). Runtime input hashes are not frozen.' if plan_only else 'Exact frozen binary, fixture and asset SHA256 identities: [run.json](run.json).',
         'Attempts and achieved destinations: [results.json](results.json). Coverage gaps: [coverage.json](coverage.json).', '',
@@ -605,6 +610,10 @@ def prepare(run, config):
         raise RuntimeError('Workers=1 is the measured baseline lane; concurrent guest execution requires CPU, memory, GPU, storage and isolation acceptance')
     if config.get('Pacing', 'normal') not in ('normal', 'unpaced'):
         raise RuntimeError('Invalid pacing mode')
+    if config.get('GameplaySpeed', 'normal') not in ('normal', 'maximum'):
+        raise RuntimeError('Invalid gameplay speed mode')
+    if config.get('GameplaySpeed') == 'maximum' and config['Suite'] not in {'scenario', 'smoke', 'all-level-play', 'mechanics', 'full'}:
+        raise RuntimeError('Maximum in-game speed applies to gameplay route suites')
     if not isinstance(config.get('CaseMemoryBudgetMB', 0), int) or config.get('CaseMemoryBudgetMB', 0) < 0:
         raise RuntimeError('CaseMemoryBudgetMB must be a nonnegative integer')
     if config.get('Pacing') == 'unpaced' and (config['Suite'] not in {'scenario', 'smoke'} or config.get('PlanOnly')):
@@ -858,11 +867,14 @@ def prepare(run, config):
         if not p.is_file():
             raise RuntimeError(f'Missing prerequisite: {p}; build explicitly or override the input')
         inputs.append(dict(path=str(p), size=p.stat().st_size, sha256=None))
-    if config.get('Pacing') == 'unpaced':
+    if config.get('Pacing') == 'unpaced' or config.get('GameplaySpeed') == 'maximum':
         check = subprocess.run([config['Probe'], 'audit-capabilities'], capture_output=True, timeout=10,
                                creationflags=subprocess.CREATE_NO_WINDOW)
-        if check.returncode or b'phase6-pacing-v1' not in check.stdout.splitlines():
+        capabilities = check.stdout.splitlines()
+        if config.get('Pacing') == 'unpaced' and (check.returncode or b'phase6-pacing-v1' not in capabilities):
             raise RuntimeError('Unpaced execution requires a Phase 6 audit probe; rebuild explicitly')
+        if config.get('GameplaySpeed') == 'maximum' and (check.returncode or b'gameplay-speed-v1' not in capabilities):
+            raise RuntimeError('Maximum in-game speed requires an updated audit probe; rebuild explicitly')
     if scenario and not mechanics:
         # Each generated route uses the same validated grammar; the runtime also
         # parses each actual route. Avoid thousands of launcher subprocesses.
@@ -1058,15 +1070,19 @@ def attempt_measurements(directory):
             measured[name] = read(path)
     log = directory / 'probe.stdout.log'
     if log.is_file():
-        timings, phases = None, []
+        timings, phases, speed_events = None, [], []
         text = log.read_text(errors='replace')
         for line in text.splitlines() if text.endswith('\n') else text.splitlines()[:-1]:
             if line.startswith('audit perf: '):
                 timings = {name: int(value) for name, value in re.findall(r'([a-z_]+)=(\d+)', line)}
             elif match := re.fullmatch(r'audit phase: elapsed_us=(\d+) stage=(.+)', line):
                 phases.append(dict(elapsed_us=int(match.group(1)), stage=match.group(2)))
+            elif line.startswith(('audit speed setting: ', 'audit fast-forward: ')):
+                speed_events.append(line)
         if timings or phases:
             measured['native_timing'] = dict(latest_frame_counters=timings, phases=phases)
+        if speed_events:
+            measured['speed_events'] = speed_events
     return measured
 
 
@@ -1153,7 +1169,7 @@ def expand_rerun_request(request):
         selected = [selected]
     if not selected or not set(selected) <= set(rerun['case_ids']) or len(selected) != len(set(selected)):
         raise RuntimeError('Rerun case selection must be within the exported group sample')
-    keys = ('Backend', 'Surface', 'Pacing', 'Seed', 'Workers', 'CaseTimeoutSeconds', 'StageTimeoutSeconds',
+    keys = ('Backend', 'Surface', 'Pacing', 'GameplaySpeed', 'Seed', 'Workers', 'CaseTimeoutSeconds', 'StageTimeoutSeconds',
             'DiscoveryTimeoutSeconds', 'GameplayIdleTimeoutSeconds', 'TotalTimeoutSeconds', 'ArtifactBudgetMB',
             'CaseMemoryBudgetMB', 'ExplorationSeed', 'GeneratedCases', 'ExplorationCases', 'RoutesFile', 'ProfileRoot',
             'Obb', 'StartupCdnArchive', 'Probe', 'GuestDir', 'AngleDir', 'JitDir', 'AotIdentity', 'InventoryFile', 'InventoryDependencies',
@@ -1165,7 +1181,7 @@ def expand_rerun_request(request):
     configuration.update(Suite=rerun['suite'], Case=selected, ParentRunId=parent_id,
                          BaselineRunId=request.get('BaselineRunId') or parent_id)
     if discovery_rerun:
-        configuration.update(Backend='aot', Pacing='normal')
+        configuration.update(Backend='aot', Pacing='normal', GameplaySpeed='normal')
         configuration.pop('InventoryFile', None)
     return configuration
 
@@ -1174,7 +1190,7 @@ def smoke_gate(run, config):
     manifest, status = read(run / 'run.json'), read(run / 'status.json')
     cfg = manifest['config']
     evidence = dict(run_id=run.name, state=status['state'], verdict='incomplete', counts=status.get('counts'))
-    if cfg['Suite'] != 'smoke' or not cfg.get('SmokeScenario') or cfg['Backend'] != 'aot' or cfg.get('Pacing', 'normal') != 'normal':
+    if cfg['Suite'] != 'smoke' or not cfg.get('SmokeScenario') or cfg['Backend'] != 'aot' or cfg.get('Pacing', 'normal') != 'normal' or cfg.get('GameplaySpeed', 'normal') != 'normal':
         return dict(evidence, finding='Gate requires normal-rate AOT regression smoke cases'), 3
     if status['state'] != 'completed' or status['verdict'] == 'incomplete':
         return dict(evidence, finding='Smoke execution is incomplete'), 3
@@ -1272,6 +1288,8 @@ def observed(log):
     stages = [s[13:] for s in lines if s.startswith('audit stage: ')]
     return dict(pending=stages[-1] if stages else None, stages=stages,
                 pacing=next((s[14:] for s in reversed(lines) if s.startswith('audit pacing: ')), None),
+                gameplay_speed=next((s[22:] for s in reversed(lines) if s.startswith('audit gameplay speed: ')), None),
+                speed_events=[s for s in lines if s.startswith(('audit speed setting: ', 'audit fast-forward: '))],
                 played_levels=[s[14:] for s in lines if s.startswith('audit played: ')],
                 won_levels=[s[11:] for s in lines if s.startswith('audit won: ')],
                 lost_levels=[s[12:] for s in lines if s.startswith('audit lost: ')],
@@ -1451,6 +1469,7 @@ def worker(run, case_id, attempt, gate):
         env['PATH'] = str(run / 'pinned/angle') + os.pathsep + env['PATH']
         env['PVZ2_AUDIT_SURFACE'] = cfg['Surface']
         env['PVZ2_AUDIT_PACING'] = cfg.get('Pacing', 'normal')
+        env['PVZ2_AUDIT_GAMEPLAY_SPEED'] = cfg.get('GameplaySpeed', 'normal')
         env['PVZ2_AUDIT_PACKAGE_ROOT'] = str(package_root) if package_root else ''
         mode = 'scenario-v1' if scenario_mode(cfg) else 'audit'
         if cfg['Backend'] == 'jit':
@@ -1485,6 +1504,9 @@ def worker(run, case_id, attempt, gate):
         blocked = blocked or policy_block
         if cfg.get('Pacing') == 'unpaced' and obs.get('pacing') != 'unpaced':
             blocked = 'Probe did not acknowledge requested unpaced execution'
+            passed = False
+        if cfg.get('GameplaySpeed') == 'maximum' and obs.get('gameplay_speed') != 'maximum':
+            blocked = 'Probe did not acknowledge requested maximum gameplay speed'
             passed = False
         rejected = next((line for line in obs['native'] if line.startswith('audit scenario rejected:')), None)
         profile_evidence = dict(before=progress_before, after=profile_progress(scratch / 'No_Backup/pp.dat')) if scenario_mode(cfg) else None

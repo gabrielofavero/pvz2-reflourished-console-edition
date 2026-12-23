@@ -139,6 +139,17 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compile_steps([invalid])
 
+    def test_warm_chains_require_a_preceding_verified_level(self):
+        catalog = json.loads((ROOT / 'scripts/warm-audit-routes.json').read_text(encoding='utf-8'))
+        cases = {c['id']: c for c in load_catalog(catalog, None, ROOT)}
+        self.assertEqual(cases['warm-load-chain']['levels'], ['egypt6', 'egypt8'])
+        self.assertIn('initialized/egypt6:load=egypt8:initialized/egypt8', cases['warm-load-chain']['steps'])
+        self.assertIn('transition/egypt6:load=egypt8:initialized/egypt8', cases['warm-play-chain']['steps'])
+        with self.assertRaises(ValueError):
+            compile_steps([catalog['scenarios'][0]['stages'][1]])
+        with self.assertRaises(ValueError):
+            compile_steps([catalog['scenarios'][1]['stages'][2]])
+
     def test_frame_or_input_activity_does_not_extend_gameplay_budget(self):
         with tempfile.TemporaryDirectory(dir=ROOT / 'out', prefix='scenario-progress-') as directory:
             path = Path(directory) / 'probe.stdout.log'

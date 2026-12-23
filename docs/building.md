@@ -797,7 +797,22 @@ audit-game -Suite full -InventoryFile '<inventory.json>' -ProfileRoot out/tutori
 
 Use `-AfterRunId` to serialize the campaign behind another audit. `PlanOnly`
 validates the static plan and reports its complete denominator. Actual runtime
-coverage is established only by recorded milestones and outcomes. `report.md`
+coverage is established only by recorded milestones and outcomes.
+
+For accelerated gameplay experiments, use `-GameplaySpeed maximum` with the
+matching speed-enabled desktop probe. Ordinary and conveyor policies select
+the maximum native fast-forward slider on disposable profiles, then activate
+and verify the native Fast Forward HUD button where available. Reports record
+the selected speed and active-button observations; loading and initialization
+still run at their actual measured rate.
+
+`scripts/warm-audit-routes.json` contains opt-in experiments for requesting a
+second level through the native command while the guest remains running. The
+load chain verifies the previous board before requesting its replacement; the
+play chain requires a native board-free menu after the first outcome. These
+scenarios establish session-reuse behavior before applying it to a broad sweep.
+
+`report.md`
 links `coverage.json`, `results.json`, `performance.json`, and `triage.json`.
 The latter groups repeated stop signatures by backend, verified module hash,
 location and service, while preserving distinct case assertions and context.

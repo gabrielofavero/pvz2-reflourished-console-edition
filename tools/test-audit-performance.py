@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from audit_performance import compare
+from compatibility_audit import attempt_measurements, observed, performance_summary
 
 
 class PerformanceTests(unittest.TestCase):
@@ -25,6 +26,19 @@ class PerformanceTests(unittest.TestCase):
         for file, content in [('run.json', manifest), ('status.json', dict(state='completed')), ('results.json', dict(attempts=[result]))]:
             (path / file).write_text(json.dumps(content), encoding='utf-8')
         return path
+
+    def test_maximum_speed_records_verified_native_state(self):
+        log = self.root / 'probe.stdout.log'
+        log.write_text('audit gameplay speed: maximum\n'
+                       'audit speed setting: maximum value=1.0 multiplier=4.0x divisions=5\n'
+                       'audit fast-forward: active multiplier=4.0x\n', encoding='ascii')
+        self.assertEqual(observed(log)['gameplay_speed'], 'maximum')
+        measured = attempt_measurements(self.root)
+        self.assertEqual(len(measured['speed_events']), 2)
+        summary = performance_summary([measured], {'Suite': 'scenario', 'Backend': 'aot', 'Surface': '1280x720',
+                                                   'GameplaySpeed': 'maximum'})
+        self.assertEqual(summary['speed_configured_attempts'], 1)
+        self.assertEqual(summary['fast_forward_active_attempts'], 1)
 
     def test_matched_pacing_and_surface_comparison(self):
         normal = self.run_fixture('normal')

@@ -38,6 +38,11 @@ typedef struct {
     bool policy_pause_requested, policy_paused, policy_resumed, policy_retry_requested;
     bool policy_scan_up;
 
+    bool maximum_speed, speed_configured, speed_setup_done, fast_forward_verified, fast_forward_active;
+    unsigned speed_setup_button, speed_setup_cooldown, speed_setup_inputs, speed_settings_frames;
+    unsigned fast_forward_attempts, fast_forward_wait;
+    double speed_multiplier;
+
     bool unpaced;
     unsigned measured_frames;
     unsigned long long frame_input_us, frame_queue_us, frame_draw_us, frame_capture_us;
@@ -91,9 +96,12 @@ static bool audit_level_rejected(const char *reason)
 // development command at +0x11cccac share this transition routine.
 // x0: transition manager, x1: const libc++ string&, w2: entry mode.
 // Only the desktop probe can request it, between native frames.
-static bool audit_request_level(screen_audit &audit, const char *level)
+static std::string_view audit_board_level(void *cpu, uint64_t board);
+
+static bool audit_request_level(screen_audit &audit, const audit_step &step)
 {
     void *cpu = audit.cpu;
+    const char *level = step.level;
     if (!audit.scenario || !startup_menu_layout_supported(cpu) ||
         startup_current_thread(cpu) != &startup.main_thread)
         return audit_level_rejected("unsupported guest layout or game thread");
@@ -102,8 +110,16 @@ static bool audit_request_level(screen_audit &audit, const char *level)
     const uint64_t app = gameplay_lawn_app(cpu);
     if (!entry || !audit_level_entry_matches(cpu, entry))
         return audit_level_rejected("translated level transition or its baked ABI does not match");
-    if (!app || menu_read_pointer(cpu, app + MENU_APP_BOARD))
-        return audit_level_rejected("level transition requires an initialized application without a live board");
+    if (!app) return audit_level_rejected("level transition requires an initialized application");
+    const uint64_t board = menu_read_pointer(cpu, app + MENU_APP_BOARD);
+    if (!strncmp(step.from, "initialized/", 12)) {
+        // Explicit warm-load experiments may request another level from the
+        // verified old board through the game's own development transition.
+        if (!board || audit_board_level(cpu, board) != step.from + 12)
+            return audit_level_rejected("warm level transition requires the previously verified board");
+    } else if (board) {
+        return audit_level_rejected("level transition requires a board-free native menu");
+    }
     const uint64_t slot = menu_read_pointer(cpu, base + 0x2512458);
     const uint64_t manager = slot ? menu_read_pointer(cpu, slot) : 0;
     if (!manager || !menu_read_pointer(cpu, manager + 8))
@@ -253,10 +269,15 @@ static int audit_parse(screen_audit *audit, const char *spec)
             const std::string_view destination(to);
             const auto query = destination.find('?');
             const auto name = destination.substr(0, query);
+            const audit_step *previous = audit->count ? &audit->steps[audit->count - 1] : NULL;
+            const bool warm_source = previous &&
+                ((!strncmp(token, "transition/", 11) && previous->policy[0]) ||
+                 (!strncmp(token, "initialized/", 12) && !strchr(token, '?') &&
+                  previous->level[0] && strcmp(previous->level, level)));
             if (!length || length >= sizeof step->level || hold || step->unchanged || row ||
                 strspn(level, "abcdefghijklmnopqrstuvwxyz0123456789_-/") != length ||
                 *level == '/' || level[length - 1] == '/' || strstr(level, "//") ||
-                (strcmp(token, "title") && strcmp(token, "world-map")) ||
+                (strcmp(token, "title") && strcmp(token, "world-map") && !warm_source) ||
                 name.substr(0, 12) != "initialized/" || name.substr(12) != level ||
                 (query != std::string_view::npos && destination.substr(query + 1) != "ui=tutorial-choice/play-through")) return 0;
             strcpy_s(step->level, sizeof step->level, level);
@@ -289,7 +310,8 @@ static int audit_parse(screen_audit *audit, const char *spec)
 
 static int audit_target_available(const game_menu_view *view, uint64_t selected, const audit_step *step)
 {
-    if (step->level[0]) return view->owner && !view->modal && !view->gameplay.board;
+    if (step->level[0]) return view->owner && (!strncmp(step->from, "initialized/", 12) ?
+        view->input_owner != 0 : !view->modal && !view->gameplay.board);
     if (step->profile_return && view->screen && !strcmp(view->screen, "title")) return true;
     if (step->keyboard || step->unchanged || step->wait) return true;
     if (step->scan_lawn) return view->gameplay.board && map_call_entry(PLAY_PLANT_AT_CELL);
@@ -322,6 +344,10 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
     const auto separator = name.find('/');
     if (audit.scenario && spec == "onboarding-complete")
         return view.owner && view.input_owner && (!strcmp(screen, "title") || !strcmp(screen, "profiles"));
+    if (audit.scenario && name.substr(0, separator) == "transition" && audit.next > 0 &&
+        audit.steps[audit.next - 1].policy[0] && spec == audit.steps[audit.next - 1].to)
+        return !board && view.input_owner && !view.modal && (!strcmp(screen, "title") ||
+            !strcmp(screen, "world-map") || (!strcmp(screen, "level-select") && view.map == GAME_MENU_MAP_LEVELS));
     if (audit.scenario && name.substr(0, separator) == "initialized") {
         if (!board || separator == std::string_view::npos ||
             name.substr(separator + 1) != audit_board_level(cpu, board)) return false;
@@ -490,6 +516,103 @@ static void audit_policy_block(screen_audit &audit, const char *reason)
     audit.done = -1;
 }
 
+static void audit_configure_gameplay_speed(screen_audit &audit, const game_menu_view &view, const char *screen)
+{
+    audit.speed_setup_button = 0;
+    if (audit.speed_setup_cooldown) --audit.speed_setup_cooldown;
+    if (!strcmp(screen, "title")) {
+        if (audit.speed_configured) {
+            audit.speed_setup_done = true;
+            audit.stable = 0;
+            return;
+        }
+        audit_policy_stage(audit, "speed setup: opening native settings");
+        if (audit_button_enabled(view, GAME_MENU_MENU)) audit.speed_setup_button = 1u << GAME_MENU_MENU;
+    } else if (!strcmp(screen, "settings")) {
+        audit_policy_stage(audit, "speed setup: selecting maximum fast-forward speed");
+        if (!audit.speed_configured) {
+            for (unsigned i = 0; i < view.row_count; ++i) {
+                const uint64_t slider = view.rows[i].slider;
+                if (!slider || menu_slider_setter(audit.cpu, slider) != kGuestModules[3].base + MENU_SPEED_SLIDER_SET_VALUE)
+                    continue;
+                const int32_t divisions = menu_read_int(audit.cpu, slider + 0x110);
+                if (divisions <= 0) return audit_policy_block(audit, "Native fast-forward slider has no valid divisions");
+                const double maximum = 1.0;
+                const unsigned long long args[] = {slider};
+                // Use the same native slider setter as controller adjustment.
+                if (startup_guest_callback_args(audit.cpu, menu_slider_setter(audit.cpu, slider), args, 1, &maximum, 0, NULL))
+                    return audit_policy_block(audit, "Native fast-forward slider callback faulted");
+                double value;
+                memcpy(&value, startup_host_ptr(audit.cpu, slider + 0xc0), sizeof value);
+                if (value != maximum) return audit_policy_block(audit, "Native fast-forward slider did not reach maximum");
+                audit.speed_multiplier = 1.5 + 0.5 * divisions;
+                audit.speed_configured = true;
+                printf("audit speed setting: maximum value=%.1f multiplier=%.1fx divisions=%d\n",
+                       value, audit.speed_multiplier, divisions);
+                fflush(stdout);
+                break;
+            }
+            if (!audit.speed_configured && ++audit.speed_settings_frames >= 120)
+                return audit_policy_block(audit, "Native fast-forward slider was unavailable in settings");
+        }
+        if (audit.speed_configured && audit_button_enabled(view, GAME_MENU_B))
+            audit.speed_setup_button = 1u << GAME_MENU_B;
+    }
+    if (audit.speed_setup_inputs >= 12) audit_policy_block(audit, "Fast-forward settings navigation budget exhausted");
+}
+
+static bool audit_select_fast_forward(screen_audit &audit, const game_menu_view &view)
+{
+    if (!audit.maximum_speed) return false;
+    audit.fast_forward_active = false;
+    if (audit.fast_forward_wait) --audit.fast_forward_wait;
+    for (unsigned i = 0; i < view.target_count; ++i) {
+        const auto &target = view.targets[i];
+        if (!target.enabled || target.button != GAME_MENU_VIEW ||
+            !menu_has_type(audit.cpu, target.widget, GAME_HUD_TURBO_TYPE)) continue;
+        // FastForwardButton's native toggle flips its on/off byte at +0x19a.
+        if (menu_flag(audit.cpu, target.widget, 0x19a)) {
+            audit.fast_forward_active = true;
+            if (!audit.fast_forward_verified) {
+                printf("audit fast-forward: active multiplier=%.1fx\n", audit.speed_multiplier);
+                fflush(stdout);
+                audit.fast_forward_verified = true;
+            }
+        } else if (!audit.policy_cooldown && !audit.fast_forward_wait && audit.fast_forward_attempts < 3) {
+            audit.policy_button = 1u << GAME_MENU_VIEW;
+            return true;
+        }
+        break;
+    }
+    return false;
+}
+
+static void audit_complete_exercise(screen_audit &audit, const audit_step &step, bool board_free)
+{
+    printf("audit reached: %s\n", step.to);
+    audit_phase("route milestone reached");
+    fflush(stdout);
+    if (++audit.next == audit.count) {
+        audit.done = 1;
+        return;
+    }
+    if (!board_free) return audit_policy_block(audit, "Next warm request requires a board-free native menu");
+    // Keep the initialized guest and the user's chosen speed setting. Each new
+    // exercise must independently observe its board, actions and outcome.
+    audit.sent = 0;
+    audit.stable = 0;
+    audit.policy_stage = NULL;
+    audit.policy_button = audit.policy_cooldown = audit.policy_inputs = 0;
+    audit.chooser_count = audit.policy_chooser_moves = audit.policy_dialog_actions = audit.policy_sample_frames = 0;
+    memset(audit.policy_plants, 0, sizeof audit.policy_plants);
+    audit.policy_board = 0;
+    audit.policy_active = audit.policy_placed_pending = audit.policy_played = audit.policy_won = audit.policy_lost = false;
+    audit.policy_pause_requested = audit.policy_paused = audit.policy_resumed = audit.policy_retry_requested = false;
+    audit.policy_scan_up = false;
+    audit.fast_forward_verified = audit.fast_forward_active = false;
+    audit.fast_forward_attempts = audit.fast_forward_wait = 0;
+}
+
 static void audit_policy_played(screen_audit &audit, const char *level)
 {
     if (audit.policy_played) return;
@@ -525,20 +648,14 @@ static void audit_exercise(screen_audit &audit, const audit_step &step, const ga
               !strcmp(screen, "tutorial-choice")) && menu_read_int(audit.cpu, board + PLAY_BOARD_DIMENSIONS) > 0 &&
              menu_read_int(audit.cpu, board + PLAY_BOARD_DIMENSIONS + 4) > 0))) {
         printf("audit progress: natural win exit=%s next=%.*s\n", screen, (int)actual.size(), actual.empty() ? "" : actual.data());
-        printf("audit reached: %s\n", step.to);
-        audit_phase("route milestone reached");
-        fflush(stdout);
-        audit.done = 1;
+        audit_complete_exercise(audit, step, !board);
         return;
     }
     if (audit.policy_retry_requested && strcmp(screen, "level-defeat")) {
         if (board && actual == level && (board != audit.policy_board || phase != PLAY_PLAYING_LEVEL) &&
             (!strcmp(screen, "narration") || !strcmp(screen, "plant-select") || !strcmp(screen, "gameplay"))) {
             printf("audit progress: native loss retry entered %s phase=%d\n", level, phase);
-            printf("audit reached: %s\n", step.to);
-            audit_phase("route milestone reached");
-            fflush(stdout);
-            audit.done = 1;
+            audit_complete_exercise(audit, step, false);
             return;
         }
     }
@@ -571,11 +688,11 @@ static void audit_exercise(screen_audit &audit, const audit_step &step, const ga
         }
         audit_policy_stage(audit, "pause: waiting for native resume");
         if (audit_button_enabled(view, GAME_MENU_MENU)) audit.policy_button = 1u << GAME_MENU_MENU;
-    } else if (!strcmp(screen, "narration") || !strcmp(screen, "tutorial-choice")) {
+    } else if (!strcmp(screen, "narration") || !strcmp(screen, "tutorial-choice") || !strcmp(screen, "turbo-tutorial")) {
         audit_policy_stage(audit, "intro: waiting for recognized dialogue to finish");
         if (audit_button_enabled(view, GAME_MENU_A) ||
-            (!strcmp(screen, "tutorial-choice") && focus && !strcmp(focus, "play-through") &&
-             view.focus.nodes[view.focus.selected].target.enabled))
+            (((!strcmp(screen, "tutorial-choice") && focus && !strcmp(focus, "play-through")) ||
+              !strcmp(screen, "turbo-tutorial")) && view.focus.nodes[view.focus.selected].target.enabled))
             audit.policy_button = 1u << GAME_MENU_A;
         if (audit.policy_dialog_actions >= 32)
             return audit_policy_block(audit, "Dialogue budget exhausted; native prompt did not advance");
@@ -645,9 +762,10 @@ static void audit_exercise(screen_audit &audit, const audit_step &step, const ga
                 }
             }
         }
-        if (audit.policy_played && !audit.policy_pause_requested && audit_button_enabled(view, GAME_MENU_MENU)) {
+        const bool enabling_fast_forward = audit_select_fast_forward(audit, view);
+        if (!enabling_fast_forward && audit.policy_played && !audit.policy_pause_requested && audit_button_enabled(view, GAME_MENU_MENU)) {
             audit.policy_button = 1u << GAME_MENU_MENU;
-        } else if (play.seed_count && play.seed_ready && !audit.policy_cooldown) {
+        } else if (!enabling_fast_forward && play.seed_count && play.seed_ready && !audit.policy_cooldown) {
             const auto &cursor = startup.gameplay_controller;
             const unsigned seed = gameplay_seed_index(cursor, play);
             if (!(play.seed_ready & (1u << seed))) audit.policy_button = 1u << GAME_MENU_RB;
@@ -715,6 +833,10 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
         }
         fflush(stdout);
     }
+    if (audit->maximum_speed && !audit->speed_setup_done) {
+        audit_configure_gameplay_speed(*audit, *view, screen);
+        return;
+    }
     const int phase = board ? menu_read_int(audit->cpu, board + PLAY_BOARD_PHASE) : 0;
     if (board && (audit->observed_board != board || audit->observed_phase != phase)) {
         audit->observed_board = board;
@@ -757,7 +879,8 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
         (!strcmp(screen, "gameplay") || !strcmp(screen, "plant-select") || !strcmp(screen, "narration") ||
          !strcmp(screen, "tutorial-choice"))) {
         const auto actual = audit_board_level(audit->cpu, board);
-        if (!actual.empty() && actual != step->level) {
+        const bool previous_board = !strncmp(step->from, "initialized/", 12) && actual == step->from + 12;
+        if (!actual.empty() && actual != step->level && !previous_board) {
             printf("audit scenario rejected: expected %s, actual %.*s\n", step->level, (int)actual.size(), actual.data());
             fflush(stdout);
             audit->done = -1;
@@ -822,6 +945,14 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
     queue->menu_pad.buttons = 0;
     queue->menu_pad.x = queue->menu_pad.y = 0;
     if (audit->done) return;
+    if (audit->maximum_speed && !audit->speed_setup_done) {
+        if (!audit->speed_setup_cooldown && audit->speed_setup_button) {
+            queue->menu_pad.buttons = audit->speed_setup_button;
+            audit->speed_setup_cooldown = 20;
+            ++audit->speed_setup_inputs;
+        }
+        return;
+    }
     if (audit->dismiss_keyboard && !queue->count) {
         *keyboard = GAME_KEYBOARD_HIDDEN;
         audit->dismiss_keyboard = false;
@@ -853,11 +984,21 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
         const auto button = audit->policy_button;
         queue->menu_pad.buttons = button;
         audit->policy_cooldown = 12;
+        if (!strcmp(audit->screen, "gameplay") && audit->fast_forward_active &&
+            button != (1u << GAME_MENU_MENU) && button != (1u << GAME_MENU_VIEW)) {
+            const unsigned frames = (unsigned)ceil(12.0 / audit->speed_multiplier);
+            audit->policy_cooldown = frames < 3 ? 3 : frames;
+        }
         ++audit->policy_inputs;
         if (!strcmp(audit->screen, "plant-select")) ++audit->policy_chooser_moves;
-        if (!strcmp(audit->screen, "narration") || !strcmp(audit->screen, "tutorial-choice")) ++audit->policy_dialog_actions;
+        if (!strcmp(audit->screen, "narration") || !strcmp(audit->screen, "tutorial-choice") ||
+            !strcmp(audit->screen, "turbo-tutorial")) ++audit->policy_dialog_actions;
         if (!strcmp(audit->screen, "level-defeat")) audit->policy_retry_requested = true;
         if (!strcmp(audit->screen, "gameplay")) {
+            if (button == (1u << GAME_MENU_VIEW)) {
+                ++audit->fast_forward_attempts;
+                audit->fast_forward_wait = 120;
+            }
             if (button == (1u << GAME_MENU_MENU)) audit->policy_pause_requested = true;
             if (button == (1u << GAME_MENU_A)) {
                 audit->policy_column = startup.gameplay_controller.column;
@@ -899,7 +1040,7 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
             audit->dismiss_keyboard = true;
         }
         printf("audit action: %s -> %s\n", step->from, step->to);
-        if (step->level[0] && !audit_request_level(*audit, step->level)) {
+        if (step->level[0] && !audit_request_level(*audit, *step)) {
             audit->done = -1;
             return;
         }

@@ -17,6 +17,7 @@ param(
     [ValidateRange(0,16)][int]$ExplorationCases = 4,
     [ValidateSet('640x360','1280x720','1920x1080','3840x2160')][string]$Surface = '1280x720',
     [ValidateSet('normal','unpaced')][string]$Pacing = 'normal',
+    [ValidateSet('normal','maximum')][string]$GameplaySpeed = 'normal',
     [ValidateRange(0,1048576)][int]$CaseMemoryBudgetMB = 0,
     [ValidateRange(1,32)][int]$Workers = 1,
     [ValidateRange(1,86400)][int]$CaseTimeoutSeconds = 120,

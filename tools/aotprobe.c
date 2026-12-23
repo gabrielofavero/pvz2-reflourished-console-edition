@@ -1130,6 +1130,24 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
         fprintf(stderr, "aotprobe: invalid audit route, expected screen[/focus]:action:screen[/focus] steps\n");
         return 0;
     }
+    if (route) {
+        const char *speed = getenv("PVZ2_AUDIT_GAMEPLAY_SPEED");
+        if (speed && strcmp(speed, "normal") && strcmp(speed, "maximum")) {
+            fprintf(stderr, "aotprobe: invalid gameplay speed mode\n");
+            return 0;
+        }
+        if (speed && !strcmp(speed, "maximum")) {
+            for (unsigned i = 0; i < audit.count; ++i) {
+                const char *policy = audit.steps[i].policy;
+                if (!strcmp(policy, "ordinary") || !strcmp(policy, "conveyor")) {
+                    audit.maximum_speed = true;
+                    break;
+                }
+            }
+        }
+        printf("audit gameplay speed: %s\n", speed ? speed : "normal");
+        fflush(stdout);
+    }
     if (check_startup == 4) {
         egl = LoadLibraryW(L"libEGL.dll");
         gles = LoadLibraryW(L"libGLESv2.dll");
@@ -1171,6 +1189,8 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
     if (frame_stop) CloseHandle(frame_stop);
     if (route) {
         audit_phase("guest teardown complete");
+        if (audit.maximum_speed && !audit.fast_forward_verified)
+            puts("audit fast-forward: no active native control observed");
         printf("audit silent PCM: completed=%u with_signal=%u\n", silent_buffers_completed, silent_nonzero_completed);
         fflush(stdout);
         audit_perf_report(&audit);
@@ -1251,6 +1271,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "surface-geometry-selftest")) return surface_geometry_selftest();
     if (argc == 2 && !strcmp(argv[1], "audit-capabilities")) {
         puts("phase6-pacing-v1");
+        puts("gameplay-speed-v1");
         return 0;
     }
     if (argc == 3 && !strcmp(argv[1], "jit-bridge-test")) {

@@ -61,9 +61,14 @@ def compile_steps(stages):
         fields(action, ('type', 'value'))
         if action['type'] == 'load-level':
             level = action['value']
-            if not isinstance(level, str) or not LEVEL_PATH.fullmatch(level) or source not in ('title', 'world-map') or dest not in (
+            previous = steps[-1].split(':') if steps else None
+            warm_source = previous and source == previous[2] and (
+                (source.startswith('transition/') and previous[1].startswith('exercise=')) or
+                (source.startswith('initialized/') and '?' not in source and
+                 previous[1].startswith('load=') and previous[1] != 'load=' + str(level)))
+            if not isinstance(level, str) or not LEVEL_PATH.fullmatch(level) or (source not in ('title', 'world-map') and not warm_source) or dest not in (
                     'initialized/' + level, 'initialized/' + level + '?ui=tutorial-choice/play-through'):
-                raise ValueError('Level loading requires title/world-map and the exact initialized level ID')
+                raise ValueError('Level loading requires a title/world-map or preceding verified level milestone and the exact initialized level ID')
             command = 'load=' + level
         elif action['type'] == 'exercise':
             policy = action['value']

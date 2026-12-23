@@ -66,6 +66,8 @@ def case_context(manifest, case):
         return None
     policy = {key: cfg.get(key) for key in ('Backend', 'Surface', 'Seed', 'CaseTimeoutSeconds', 'StageTimeoutSeconds', 'GameplayIdleTimeoutSeconds')}
     policy.update(Pacing=cfg.get('Pacing', 'normal'), Workers=cfg.get('Workers', 1), CaseMemoryBudgetMB=cfg.get('CaseMemoryBudgetMB', 0))
+    if cfg.get('GameplaySpeed', 'normal') != 'normal':
+        policy['GameplaySpeed'] = cfg['GameplaySpeed']
     return stable_hash(dict(case=case, inputs=inputs, policy=policy))
 
 

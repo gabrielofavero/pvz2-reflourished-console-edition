@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "fixture_schema": 1,
+  "fixtures": {
+    "checkpoint": {"kind": "checkpoint", "checkpoint": "."}
+  },
+  "scenarios": [
+    {
+      "id": "warm-load-chain",
+      "fixture": "checkpoint",
+      "description": "Verify that the native level command can replace an initialized board in the same guest session.",
+      "stages": [
+        {"from": "title", "action": {"type": "load-level", "value": "egypt6"}, "assert": "initialized/egypt6"},
+        {"from": "initialized/egypt6", "action": {"type": "load-level", "value": "egypt8"}, "assert": "initialized/egypt8"}
+      ]
+    },
+    {
+      "id": "warm-play-chain",
+      "fixture": "checkpoint",
+      "description": "Complete ordinary gameplay, issue the next native level request from the resulting menu, and exercise a conveyor board without restarting.",
+      "stages": [
+        {"from": "title", "action": {"type": "load-level", "value": "egypt6"}, "assert": "initialized/egypt6"},
+        {"from": "initialized/egypt6", "action": {"type": "exercise", "value": "ordinary"}, "assert": "transition/egypt6"},
+        {"from": "transition/egypt6", "action": {"type": "load-level", "value": "egypt8"}, "assert": "initialized/egypt8"},
+        {"from": "initialized/egypt8", "action": {"type": "exercise", "value": "conveyor"}, "assert": "transition/egypt8"}
+      ]
+    }
+  ]
+}

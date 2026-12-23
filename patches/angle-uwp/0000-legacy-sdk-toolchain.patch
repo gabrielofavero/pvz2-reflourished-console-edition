@@ -1,0 +1,69 @@
+diff --git a/config/win/BUILD.gn b/config/win/BUILD.gn
+index 1edf103..6c18797 100644
+--- a/config/win/BUILD.gn
++++ b/config/win/BUILD.gn
+@@ -305,7 +305,7 @@ config("runtime_library") {
+ # manually override this config for their compiles.
+ config("winver") {
+   defines = [
+-    "NTDDI_VERSION=NTDDI_WIN11_BR",
++    "NTDDI_VERSION=NTDDI_WIN11_GE",
+ 
+     # We can't say `=_WIN32_WINNT_WIN10` here because some files do
+     # `#if WINVER < 0x0600` without including windows.h before,
+diff --git a/toolchain/win/BUILD.gn b/toolchain/win/BUILD.gn
+index 860b6af..21f8a1c 100644
+--- a/toolchain/win/BUILD.gn
++++ b/toolchain/win/BUILD.gn
+@@ -72,9 +72,10 @@ if (target_os == "winuwp") {
+                   ],
+                   "scope")
+ 
++  not_needed([ "store_cpu_toolchain_data" ])
+   msvc_toolchain("uwp_" + target_cpu) {
+     environment = "environment.store_" + target_cpu
+-    cl = "\"${store_cpu_toolchain_data.vc_bin_dir}/cl.exe\""
++    cl = "../../third_party/llvm-build/Release+Asserts/bin/clang-cl.exe"
+     toolchain_args = {
+       current_os = "winuwp"
+       current_cpu = target_cpu
+diff --git a/toolchain/win/setup_toolchain.py b/toolchain/win/setup_toolchain.py
+index 34be00a..bf574af 100644
+--- a/toolchain/win/setup_toolchain.py
++++ b/toolchain/win/setup_toolchain.py
+@@ -21,7 +21,7 @@ import action_helpers
+ import gn_helpers
+ 
+ SCRIPT_DIR = os.path.dirname(__file__)
+-SDK_VERSION = '10.0.28000.0'
++SDK_VERSION = '10.0.26100.0'
+ MSVC_DIR = re.compile('^.*/VC/Tools/MSVC/[^/]+/include$')
+ WINDOWS_KITS_DIR = re.compile(r'^(.*/Windows Kits/\d+/Include/[^/]+)/.*')
+ 
+diff --git a/toolchain/win/tool_wrapper.py b/toolchain/win/tool_wrapper.py
+index 7f9cf87..999afa2 100644
+--- a/toolchain/win/tool_wrapper.py
++++ b/toolchain/win/tool_wrapper.py
+@@ -127,6 +127,9 @@ class WinTool(object):
+                 args
+             )  # *args is a tuple by default, which is read-only.
+             args[0] = args[0].replace('/', '\\')
++            if arch.startswith('environment.store_'):
++                args.extend('/LIBPATH:' + os.path.normpath(folder)
++                            for folder in env['LIB'].split(';') if folder)
+         # https://docs.python.org/2/library/subprocess.html:
+         # "On Unix with shell=True [...] if args is a sequence, the first item
+         # specifies the command string, and any additional items will be treated as
+diff --git a/vs_toolchain.py b/vs_toolchain.py
+index 869b764..02e297f 100755
+--- a/vs_toolchain.py
++++ b/vs_toolchain.py
+@@ -60,7 +60,7 @@ from gn_helpers import ToGNString
+ #   Make sure any version numbers in the documentation match the code.
+ #
+ TOOLCHAIN_HASH = '3bfcb536c8'
+-SDK_VERSION = '10.0.28000.0'
++SDK_VERSION = '10.0.26100.0'
+ 
+ # Visual Studio versions are listed in descending order of priority.
+ # The first version is assumed by this script to be the one that is packaged,

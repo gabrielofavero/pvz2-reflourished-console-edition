@@ -11,6 +11,7 @@ $angle = Join-Path $buildRoot 'angle'
 $depot = Join-Path $config.WorkRoot 'depot_tools'
 $output = Join-Path $angle 'out\uwp-x64'
 $sdkPatch = Join-Path $config.Root 'patches\angle-uwp\0001-sdk-26100.patch'
+$legacySdkPatch = Join-Path $config.Root 'patches\angle-uwp\0000-legacy-sdk-toolchain.patch'
 New-Item -ItemType Directory -Path $buildRoot -Force | Out-Null
 $angleLock = Enter-BuildLock (Join-Path $buildRoot '.build.lock')
 try {
@@ -54,10 +55,16 @@ try {
     try {
         $chromiumBuild = Join-Path $angle 'build'
         if (Test-Path -LiteralPath (Join-Path $chromiumBuild '.git')) {
-            $patchCheck = Invoke-GitProbe @('-C', $chromiumBuild, 'apply', '--reverse', '--check', $sdkPatch)
-            if ($patchCheck.ExitCode -eq 0) { Invoke-BuildCommand git @('-C', $chromiumBuild, 'apply', '--reverse', $sdkPatch) }
+            $patchCheck = Invoke-GitProbe @('-C', $chromiumBuild, 'apply', '--ignore-space-change', '--reverse', '--check', $sdkPatch)
+            if ($patchCheck.ExitCode -eq 0) { Invoke-BuildCommand git @('-C', $chromiumBuild, 'apply', '--ignore-space-change', '--reverse', $sdkPatch) }
             else {
-                $patchCheck = Invoke-GitProbe @('-C', $chromiumBuild, 'apply', '--check', $sdkPatch)
+                # Older local UWP builds directly modified Chromium's SDK and toolchain.
+                # Reverse that known patch before migrating to the managed toolchain.
+                $legacyCheck = Invoke-GitProbe @('-C', $chromiumBuild, 'apply', '--ignore-space-change', '--reverse', '--check', $legacySdkPatch)
+                if ($legacyCheck.ExitCode -eq 0) {
+                    Invoke-BuildCommand git @('-C', $chromiumBuild, 'apply', '--ignore-space-change', '--reverse', $legacySdkPatch)
+                }
+                $patchCheck = Invoke-GitProbe @('-C', $chromiumBuild, 'apply', '--ignore-space-change', '--check', $sdkPatch)
                 if ($patchCheck.ExitCode -ne 0) { throw "The managed ANGLE SDK patch conflicts with local changes: $($patchCheck.Output)" }
             }
         }
@@ -74,7 +81,7 @@ try {
         } else {
             Invoke-BuildCommand (Join-Path $depot 'gclient.bat') @('sync', '--no-history', '-j', [string](Get-BuildParallelism))
         }
-        Invoke-BuildCommand git @('-C', $chromiumBuild, 'apply', $sdkPatch)
+        Invoke-BuildCommand git @('-C', $chromiumBuild, 'apply', '--ignore-space-change', $sdkPatch)
         # Chromium's stock UWP toolchain selects cl.exe and omits lld's Store LIBPATHs.
         # Define the working clang/Store combination explicitly, without editing upstream.
         $custom = Join-Path $angle 'pvz2_uwp'
