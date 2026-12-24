@@ -124,6 +124,7 @@ enum {
     CLASS_JAVA_COLLECTION,
     CLASS_JAVA_LIST,
     CLASS_JAVA_ITERATOR,
+    CLASS_NONFATAL_LOGGER,
     REF_CLASS_LOADER,
     METHOD_GET_CLASS_LOADER,
     METHOD_LOAD_CLASS,
@@ -142,6 +143,7 @@ enum {
     METHOD_NIMBLE_REGISTER_RECEIVER,
     METHOD_HAS_CRASH_REPORT,
     METHOD_MAIN_EXPANSION_PATH,
+    METHOD_LOG_NONFATAL_ERROR,
     METHOD_GAME_BRIDGE_FIRST,
 };
 
@@ -272,6 +274,7 @@ static const char *const kStartupClasses[] = {
     "java/util/Collection",
     "java/util/List",
     "java/util/Iterator",
+    SEXY_FRAMEWORK "CrashlyticsNonFatalErrorLogger",
 };
 static const struct {
     unsigned class_handle;
@@ -1094,6 +1097,11 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
     if (slot == JNI_GET_STATIC_METHOD_ID && x[1] && x[1] < class_count && x[2] && x[3]) {
         const char *name = (const char *)startup_host_ptr(cpu, x[2]);
         const char *sig = (const char *)startup_host_ptr(cpu, x[3]);
+        if (x[1] == CLASS_NONFATAL_LOGGER && !strcmp(name, "LogNonFatalError") &&
+            !strcmp(sig, "(Ljava/lang/String;)V")) {
+            x[0] = METHOD_LOG_NONFATAL_ERROR;
+            return 1;
+        }
         if (x[1] == CLASS_NIMBLE_REGISTRAR && !strcmp(name, "register") &&
             !strcmp(sig, "(Ljava/lang/String;)V")) {
             x[0] = METHOD_REGISTER_COMPONENT;
@@ -1159,6 +1167,19 @@ static int startup_jni(void *cpu, unsigned slot, unsigned long long *x)
             x[0] = CLASS_NIMBLE_ISYNERGY;
             return 1;
         }
+    }
+    if ((slot == JNI_CALL_STATIC_VOID_METHOD || slot == JNI_CALL_STATIC_VOID_METHOD_V) &&
+        x[1] == CLASS_NONFATAL_LOGGER && x[2] == METHOD_LOG_NONFATAL_ERROR && x[3]) {
+        const auto handle = slot == JNI_CALL_STATIC_VOID_METHOD_V ? startup_jni_object_arg(cpu, x[3]) : x[3];
+        const auto *message = *startup_local(cpu, handle);
+        if (!message || !message->is_string) return 0;
+        // Preserve the diagnostic locally when Android Crashlytics is unavailable.
+        PVZ2_AUDIT_HOST_EVENT(cpu, "offline", STARTUP_JNI_BASE + slot, "Crashlytics.LogNonFatalError");
+        PVZ2_AUDIT_ANDROID_LOG(cpu, 6, "Crashlytics", message->text, false);
+#ifdef PVZ2_NONFATAL_LOG
+        PVZ2_NONFATAL_LOG(message->text);
+#endif
+        return 1;
     }
     if ((slot == JNI_CALL_STATIC_VOID_METHOD || slot == JNI_CALL_STATIC_VOID_METHOD_V) &&
         x[1] == CLASS_NIMBLE_UTILITY && x[2] == METHOD_NIMBLE_REGISTER_RECEIVER) {

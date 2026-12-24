@@ -358,6 +358,11 @@ function Build-DevUwpPackage {
     $guestDir = Join-Path $pvz2Dev.WorkRoot 'dev-xbox-guest'
     $probeDir = Join-Path $pvz2Dev.WorkRoot 'dev-xbox-probe'
     & (Join-Path $scripts 'build-uwp-guest.ps1') @tools -Layout $Layout
+    $preflight = & (Join-Path $probeDir 'aotprobe.exe') guest (Join-Path $guestDir 'pvz2_native.dll') (Join-Path $guestDir 'pvz2_guest.img')
+    $preflight | Out-Host
+    if ($LASTEXITCODE -ne 0 -or $preflight -notcontains 'JNI NONFATAL LOGGER PASS') {
+        throw 'Guest preflight failed or the probe is missing the JNI nonfatal logger check.'
+    }
     & (Join-Path $scripts 'test-rfl-sort.ps1') @tools -Layout $Layout -OutDir (Join-Path $outDir 'rfl-sort')
     & python (Join-Path $pvz2Dev.Root 'tools\audit-compact-switches.py') `
         (Join-Path $guestDir 'pvz2_guest.img') (Join-Path $guestDir 'symbols.json') $Layout `

@@ -729,6 +729,44 @@ static int silent_audio_selftest()
 #define PVZ2_AUDIT_KEEP_LOAD_PROGRESS 1
 #include "../xbox/host/guest_startup.h"
 
+// Exercise the JNI sequence even when the replay profile never reports an error.
+static bool nonfatal_logger_selftest(void *cpu)
+{
+    guest_startup_result result = {};
+    startup.result = &result;
+    startup.heap = HeapCreate(0, 0, 0);
+    if (!startup.heap) return false;
+    startup.env = 1;
+    const auto address = [cpu](const void *ptr) { return startup_guest_ptr(cpu, ptr); };
+    unsigned long long args[] = {startup.env, address("com/popcap/SexyAppFramework/CrashlyticsNonFatalErrorLogger"), 0, 0};
+    bool ok = startup_jni(cpu, JNI_FIND_CLASS, args) && args[0] != 0;
+    const auto logger = args[0];
+    args[0] = startup.env;
+    args[1] = logger;
+    args[2] = address("LogNonFatalError");
+    args[3] = address("(Ljava/lang/String;)V");
+    ok = ok && startup_jni(cpu, JNI_GET_STATIC_METHOD_ID, args) && args[0] != 0;
+    const auto method = args[0];
+    args[0] = startup.env;
+    args[1] = address("JNI preflight");
+    ok = ok && startup_jni(cpu, JNI_NEW_STRING_UTF, args) && args[0] != 0;
+    const auto message = args[0];
+    args[0] = startup.env;
+    args[1] = logger;
+    args[2] = method;
+    args[3] = message;
+    ok = ok && startup_jni(cpu, JNI_CALL_STATIC_VOID_METHOD, args);
+    startup_va_list list = {};
+    list.stack = address(&message);
+    args[3] = address(&list);
+    ok = ok && startup_jni(cpu, JNI_CALL_STATIC_VOID_METHOD_V, args);
+    args[1] = message;
+    ok = ok && startup_jni(cpu, JNI_DELETE_LOCAL_REF, args) && !startup.locals;
+    HeapDestroy(startup.heap);
+    startup = {};
+    return ok;
+}
+
 static int surface_geometry_selftest()
 {
     const auto small_surface = game_surface_dimensions(640, 360);
@@ -1083,6 +1121,12 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
             a->hook_before == 7 && a->hook_after == 9 && a->hook_tramp == 7 &&
             a->hook_miss == 0 &&
             a->svc_missing == 0 && a->miss_pc == 0 && a->undef_pc == 0;
+#ifdef SNX_GUEST_CTORS_BEFORE_JNI
+    if (a->ok && !check_startup) {
+        a->ok = nonfatal_logger_selftest(cpu);
+        puts(a->ok ? "JNI NONFATAL LOGGER PASS" : "JNI NONFATAL LOGGER FAIL");
+    }
+#endif
     if (!check_startup || !a->ok) return a->ok;
     audit_phase("guest image and hook preflight complete");
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI

@@ -555,6 +555,7 @@ struct guest_state {
 guest_state g_guest_state;
 
 #define PVZ2_AUDIO_LOG xbox_log
+#define PVZ2_NONFATAL_LOG(message) xbox_log("Game nonfatal error: %.220s", message)
 #include "guest_startup.h"
 
 /* Where a site's slot and trampoline are, from the generated hook table. The self-test
