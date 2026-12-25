@@ -84,8 +84,8 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
     {U"[ADVICE_USE_MOVEVASE_POWERUP_BREAK_VASE]", U"Press {button} on the vase to break it", GAME_MENU_RS},
     {U"[TUTORIAL_POWERUPS_USE_POWERUP]", U"Use {button} on the lawn to apply the power", GAME_MENU_A},
     {U"[TUTORIAL_POWERUPS_TAP_TO_CONTINUE]", U"Press {button} on the lawn to continue", GAME_MENU_RS},
-    {U"[ADVICE_USE_FLICK]", U"Hold {button} and move across a zombie to flick it", GAME_MENU_A},
-    {U"[ADVICE_USE_FLICK_BETTER]", U"Hold {button} and move in the direction of the throw", GAME_MENU_A},
+    {U"[ADVICE_USE_FLICK]", U"Press {button} on a zombie to lift it", GAME_MENU_A},
+    {U"[ADVICE_USE_FLICK_BETTER]", U"Press {button} again to send it flying", GAME_MENU_A},
     {U"[ADVICE_USE_WIZARDFINGER]", U"Hold {button} near a zombie to zap it", GAME_MENU_A},
     {U"[ADVICE_USE_WIZARDFINGER_BETTER]", U"Keep holding {button} as you move between zombies", GAME_MENU_A},
 
@@ -106,8 +106,9 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
     {U"[ADVICE_USE_PINCH]", U"Use Power Pinch to destroy a zombie", GAME_MENU_BUTTONS},
     {U"[ADVICE_USE_PINCH_BETTER]", U"Aim Power Pinch directly at a zombie", GAME_MENU_BUTTONS},
     {U"[TUTORIAL_PINCH_HELP]", U"Try Power Pinch on these zombies!", GAME_MENU_BUTTONS},
-    {U"[TUTORIAL_FLICK_HELP]", U"Hold A and move across a zombie to toss it!", GAME_MENU_BUTTONS},
-    {U"[TUTORIAL_WIZARDFINGER_HELP]", U"Hold A near a zombie to zap it!", GAME_MENU_BUTTONS},
+    {U"[TUTORIAL_FLICK_HELP]", U"Press {button} to select, then press {action} twice on a zombie", GAME_MENU_X},
+    {U"[TUTORIAL_WIZARDFINGER_HELP]", U"Press {button} to select, then hold {action} over zombies to zap them", GAME_MENU_X},
+    {U"[TUTORIAL_SNOWBALL_HELP]", U"Press {button} to select, then press {action} to throw snowballs", GAME_MENU_X},
     {U"[ZEN_GARDEN_BEE_TUTORIAL_USE_BEE]", U"Select a plant and press A. The bee will speed it up!", GAME_MENU_BUTTONS},
     {U"[ZEN_GARDEN_INTRO_TUTORIAL_PLACE_SPROUT_ADVICE]", U"Select an empty pot and press A to plant another sprout", GAME_MENU_BUTTONS},
     {U"[ZEN_GARDEN_MARIGOLD_TUTORIAL_PLACE_SPROUT_ADVICE]", U"Select an empty pot and press A to plant the sprout", GAME_MENU_BUTTONS},
@@ -134,7 +135,7 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
     {U"[UPGRADE_PF_REFRESH_INFO]", U"Plant Food can instantly refresh a seed packet", GAME_MENU_BUTTONS},
     {U"[FINISH_COWBOY_20_DESC]", U"Instant Recharge: Plant Food can instantly refresh a seed packet! Complete Wild West Day 20!", GAME_MENU_BUTTONS},
     {U"[POWERUP_FLAMETHROWER_DESCRIPTION]", U"Hold A and move across the lawn to thaw ice and burn zombies in Frostbite Caves!", GAME_MENU_BUTTONS},
-    {U"[POWERUP_FLICK_DESCRIPTION]", U"Hold A and move across a zombie to toss it. Toss it twice to send it off the screen!", GAME_MENU_BUTTONS},
+    {U"[POWERUP_FLICK_DESCRIPTION]", U"Lift a zombie with one toss, then send it flying with a second!", GAME_MENU_BUTTONS},
     {U"[POWERUP_PINCH_DESCRIPTION]", U"Use Power Pinch to destroy a zombie!", GAME_MENU_BUTTONS},
     {U"[POWERUP_SNOWBALL_DESCRIPTION]", U"Hold A over a zombie to throw chilling snowballs!", GAME_MENU_BUTTONS},
     {U"[POWERUP_VASEBREAKER_BUTTER_DESCRIPTION]", U"Press A on a zombie to butter it in Vasebreaker!", GAME_MENU_BUTTONS},
@@ -182,6 +183,9 @@ static std::u32string controller_tutorial_plain_text(const gameplay_advice_instr
     static_assert(sizeof buttons / sizeof *buttons == GAME_MENU_BUTTONS);
     if (at != std::u32string::npos && instruction.button < GAME_MENU_BUTTONS)
         text.replace(at, token.size(), buttons[instruction.button]);
+    constexpr std::u32string_view action_token = U"{action}";
+    const auto action = text.find(action_token);
+    if (action != std::u32string::npos) text.replace(action, action_token.size(), buttons[GAME_MENU_A]);
     return text;
 }
 

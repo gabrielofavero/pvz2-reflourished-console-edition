@@ -532,6 +532,8 @@ typedef struct {
     bool gameplay_power_touch;
     int gameplay_touch_x, gameplay_touch_y;
     unsigned gameplay_touch_button;
+    float snowball_launch_time;
+    double snowball_press_time;
     uint64_t chooser_pending_remove;
     struct {
         uint64_t owner, plant, selection;
@@ -565,9 +567,12 @@ typedef struct {
     void *menu_native_world_draw, *menu_native_narration_font;
     void *menu_native_narration_body;
     void *menu_native_text_draw, *menu_native_tutorial_translate;
+    void *menu_native_power_demo, *menu_native_power_bar, *menu_native_power_text;
+    uint64_t power_demo_bar;
+    const char32_t *power_demo_instruction;
     uint64_t menu_world_drawing, menu_inline_button, menu_inline_button_drawing;
     game_menu_target menu_inline_target;
-    game_menu_inline_glyph menu_inline_drawn;
+    game_menu_inline_glyph menu_inline_drawn, menu_inline_extra;
     game_narration_glyphs narration_glyphs;
     game_menu_rect menu_inline_transform, menu_inline_clip;
     uint64_t menu_face_widget, menu_button_drawing, menu_empty_heart_widget, menu_pause_volume_label;

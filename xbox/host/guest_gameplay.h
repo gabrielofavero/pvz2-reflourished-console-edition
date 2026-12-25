@@ -59,10 +59,38 @@ static int gameplay_cancel_preview(void *cpu, game_gameplay_controller &state)
     return gameplay_apply_plant(cpu, state.board, state.seed, state.column, state.row, GAME_PLAY_CANCEL);
 }
 
-static void gameplay_update_board_touch(const game_gameplay_view &view, const game_menu_pad &pad,
+static bool gameplay_toss_zombie(void *cpu, uint64_t power, const game_gameplay_controller &state)
+{
+    // PowerupFlickZombie handles a release over 25 board units as one toss.
+    // Its airborne check sends an already lifted zombie off the right edge.
+    constexpr unsigned toss_pointer_handler = 0x13c3828;
+    const uint64_t pointer = map_call_entry(toss_pointer_handler);
+    if (!pointer) return false;
+    const float scale = gameplay_native.grid.app_scale;
+    const int x = (int)((PLAY_GRID_LEFT + state.aim_x * PLAY_GRID_CELL_W) * scale);
+    const int y = (int)((PLAY_GRID_TOP + state.aim_y * PLAY_GRID_CELL_H) * scale);
+    if (!gameplay_pointer_event(cpu, pointer, power, GAME_TOUCH_DOWN, x, y)) return false;
+    return gameplay_pointer_event(cpu, pointer, power, GAME_TOUCH_UP,
+                                  x + (int)(32 * scale), y - (int)(32 * scale));
+}
+
+static void gameplay_update_board_touch(void *cpu, const game_gameplay_view &view, const game_menu_pad &pad,
                                         unsigned button, bool pressed)
 {
-    const bool down = (pad.buttons & (1u << button)) != 0;
+    bool down = (pad.buttons & (1u << button)) != 0;
+    // Snowballs fire on the next guest update after touch-down. A quick tap
+    // must survive that update, including the native delay between shots.
+    constexpr unsigned next_launch_time = 0xf0;
+    if (button == GAME_MENU_A && view.power_snowball) {
+        const float next = menu_read_float(cpu, view.power_snowball + next_launch_time);
+        if (pressed && !startup.gameplay_power_touch) {
+            startup.snowball_launch_time = next;
+            startup.snowball_press_time = pad.time;
+        } else if (startup.gameplay_power_touch && !down && next == startup.snowball_launch_time &&
+                   pad.time - startup.snowball_press_time < 0.5) {
+            down = true;
+        }
+    }
     const auto &state = startup.gameplay_controller;
     const float col = game_grid_clamp(button == GAME_MENU_A ? state.aim_x : state.column + 0.5f,
                                     0.05f, view.columns - 0.05f);
@@ -135,7 +163,7 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         return gameplay_cancel_preview(cpu, state);
     }
     if (startup.gameplay_power_touch && startup.gameplay_touch_button == GAME_MENU_RS) {
-        gameplay_update_board_touch(board, pad, GAME_MENU_RS, false);
+        gameplay_update_board_touch(cpu, board, pad, GAME_MENU_RS, false);
         return 1;
     }
 
@@ -177,7 +205,11 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     }
 
     if (board.power_active && state.column >= 0) {
-        gameplay_update_board_touch(board, pad, GAME_MENU_A, input.confirm);
+        if (board.power_toss) {
+            gameplay_cancel_touch(pad.time);
+            return !input.confirm || gameplay_toss_zombie(cpu, board.power_toss, state);
+        }
+        gameplay_update_board_touch(cpu, board, pad, GAME_MENU_A, input.confirm);
         return 1;
     }
     gameplay_cancel_touch(pad.time);
@@ -199,7 +231,7 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     if (intent.pressed & (1u << GAME_MENU_RS)) {
         gameplay_cancel_shovel(state);
         if (!gameplay_cancel_preview(cpu, state)) return 0;
-        gameplay_update_board_touch(board, pad, GAME_MENU_RS, true);
+        gameplay_update_board_touch(cpu, board, pad, GAME_MENU_RS, true);
         return 1;
     }
 

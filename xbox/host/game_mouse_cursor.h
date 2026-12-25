@@ -714,6 +714,9 @@ public:
         const auto &inline_label = view.inline_label;
         if (inline_label.kind)
             draw_glyph_ink(inline_label.button, inline_label.bounds, inline_label.clip, width, height);
+        const auto &extra = view.inline_label_extra;
+        if (extra.kind)
+            draw_glyph_ink(extra.button, extra.bounds, extra.clip, width, height);
         for (const auto &glyph : view.narration_glyphs.lines)
             if (glyph.kind) draw_glyph_ink(glyph.button, glyph.bounds, glyph.clip, width, height);
         const auto &header_hint = view.chooser_header_hint;

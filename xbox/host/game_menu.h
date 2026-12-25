@@ -145,7 +145,7 @@ typedef struct {
     unsigned selection_group;
     /* Native UI coordinates mapped to top-left surface coordinates. */
     game_menu_rect surface;
-    game_menu_inline_glyph inline_label;
+    game_menu_inline_glyph inline_label, inline_label_extra;
     game_narration_glyphs narration_glyphs;
     game_menu_target inline_notice;
     float scale;

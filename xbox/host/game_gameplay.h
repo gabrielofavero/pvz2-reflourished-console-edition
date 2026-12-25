@@ -6,7 +6,7 @@ enum { GAME_PLAY_SEEDS = 16, GAME_PLAY_LANES = 8, GAME_PLAY_POWERS = 3 };
 enum { GAME_PLAY_PREVIEW, GAME_PLAY_PLANT, GAME_PLAY_CANCEL, GAME_PLAY_USE_TOOL };
 
 typedef struct {
-    uint64_t board, reward;
+    uint64_t board, reward, power_toss, power_snowball;
     game_menu_rect lawn, seeds[GAME_PLAY_SEEDS], mowers[GAME_PLAY_LANES];
     uint64_t seed_ids[GAME_PLAY_SEEDS];
     unsigned columns, rows, seed_count, seed_ready, mower_lanes, power_index, power_mask;
