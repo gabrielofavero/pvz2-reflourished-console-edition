@@ -3,7 +3,7 @@
 Status: **In progress — Phases 0–7 infrastructure implemented; real compatibility campaign and hardware acceptance pending.**
 Created December 20, 2026. Updated December 21, 2026.
 
-Phase 0 now has `scripts/compatibility-audit.ps1`, the `audit-game` development
+The audit runner now has `scripts/compatibility-audit.ps1`, the `audit-game` development
 command, and a Python 3.10+ Windows supervisor. See the
 [build guide](../../building.md#detached-compatibility-audits) for its current
 supported scope and `tools/test-compatibility-audit.py` for silent failure
@@ -15,7 +15,7 @@ ordinary gameplay completion is not established by the default routes.
 Survival across the end of an AI turn requires a real run and subsequent-turn
 inspection; launcher-exit survival alone does not complete that acceptance.
 
-Phase 0 acceptance follow-up: recovery now retries the Windows run lock for
+Runner acceptance follow-up: recovery now retries the Windows run lock for
 up to three seconds after supervisor exit and rereads state under the lock,
 preserving a concurrent recovery's terminal result. A silent subprocess
 regression verifies lock contention and the state recheck. The earlier
@@ -86,7 +86,7 @@ reachability remain unknown, and no static exclusion is asserted without evidenc
 Seven inventory regressions and the detached inventory fixture passed, and both
 the v2 fixture and prior canonical v1 report validate against the schema.
 The final canonical v2 run publishes the updated denominator and remaining gaps
-through the detached audit supervisor. Phase 0's real smoke run
+through the detached audit supervisor. The initial smoke run
 `20261221T211312Z-acc84ee65d` retained one passed route and was blocked by a file
 sharing violation during scratch cleanup; this remains a separate acceptance gap.
 
@@ -509,7 +509,7 @@ behavior, completion, and console verification in the coverage report.
 | [Build environment](../../../scripts/build-environment.ps1) | Resolve the configured work root and canonical assets; reuse disk-space accounting and normal caches. Do not introduce another hard-coded work-root resolver. |
 | [Development commands](../../../dev.ps1) | Add the public `audit-game` command alongside the existing build/play commands. Forward to the standalone audit script using the already resolved repository and work-root configuration. |
 
-The Phase 0 launcher and inventory are implemented with the limits described
+The launcher and inventory are implemented with the limits described
 above. Phase 2 adds a bounded development scenario interface; its runtime
 acceptance and profile configuration dependencies remain open. Optional AI
 completion integration remains proposed.
@@ -536,7 +536,7 @@ assisted gameplay, controller routes, and packaged Xbox checks separately.
 Keep rendering when game behavior depends on it. Do not replace GLES with
 success-returning placeholders to make a broad sweep appear healthy.
 
-## Phase 0 — Durable execution and AI handoff
+## Durable execution and AI handoff
 
 Implement this first. Reuse a few existing replay routes to validate the runner
 before attempting broad content exploration.
@@ -962,7 +962,7 @@ build/deployment gates distinguish test failures from incomplete infrastructure.
 
 ## Delivery order and final acceptance
 
-1. Deliver Phase 0, including the `dev.ps1` `audit-game` entry point, with
+1. Deliver the audit runner, including the `dev.ps1` `audit-game` entry point, with
    existing short routes and failure-injection workers. Establish detached
    execution and report handoff before any long sweep.
 2. Deliver inventory and reliable scenario entry. Publish the initial coverage

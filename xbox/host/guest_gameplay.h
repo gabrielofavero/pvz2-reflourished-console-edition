@@ -204,15 +204,21 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         return 1;
     }
 
-    if (board.shovel_enabled && (intent.pressed & (1u << GAME_MENU_B))) {
-        state.holding_shovel = true;
-        state.shovel_start = pad.time;
-        state.shovel_device = pad.device;
+    const bool shovel_pressed = board.shovel_enabled && (intent.pressed & (1u << GAME_MENU_B));
+    if (shovel_pressed || state.shovel_plant) {
+        const auto plant = gameplay_plant_at_cell(cpu, state.column, state.row);
+        if (shovel_pressed && plant) {
+            state.shovel_plant = plant;
+            state.shovel_start = pad.time;
+            state.shovel_device = pad.device;
+        } else if (plant != state.shovel_plant) {
+            gameplay_cancel_shovel(state);
+        }
     }
-    if (state.holding_shovel) {
+    if (state.shovel_plant) {
         if (!gameplay_cancel_preview(cpu, state)) return 0;
         const double elapsed = pad.time - state.shovel_start;
-        constexpr double shovel_hold_seconds = 1.0;
+        constexpr double shovel_hold_seconds = 1.0; // Replanted ShovelHoldTime for both players.
         if (elapsed < shovel_hold_seconds) {
             state.shovel_progress = game_grid_clamp((float)(elapsed / shovel_hold_seconds), 0, 1);
             return 1;

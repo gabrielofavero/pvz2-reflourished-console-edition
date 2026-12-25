@@ -46,6 +46,22 @@ int main(int argc, char **argv)
         if (!strcmp(module.name, "libRFLib.so")) rfl = module.base;
     }
     if (!rfl) return 2;
+    // Check the mapped R02 call site, not just a simulated narration transition.
+    // The renderer loads libPVZ2 + 0x16b41f4, subtracts 0x7b8 and calls through x8.
+    const uint32_t font_call[] = {
+        0xd11ee108, // sub x8, x8, #0x7b8
+        0x910103e2, // add x2, sp, #0x40 (translated instruction)
+        0x9100c3e4, // add x4, sp, #0x30 (color)
+        0x52800023, // mov w3, #1
+        0xaa1603e0, // mov x0, x22 (font)
+        0xaa1303e1, // mov x1, x19 (graphics)
+        0x2a1f03e5, // mov w5, wzr
+        0xd63f0100, // blr x8
+    };
+    const uint64_t resume = rfl + DIALOG_RFL_NARRATION_INSTRUCTION_RETURN - SNX_GUEST_IMAGE_BASE;
+    const bool narration = resume >= sizeof font_call && resume <= img.size &&
+        !memcmp(arena + resume - sizeof font_call, font_call, sizeof font_call);
+    printf("RFL narration font return: %s\n", narration ? "PASS" : "FAIL");
     unsigned char *records = arena+(scratch-SNX_GUEST_IMAGE_BASE)+0x3000;
     unsigned passed = 0;
     for (unsigned count = 0; count <= 16; ++count) {
@@ -103,5 +119,5 @@ int main(int argc, char **argv)
     free(img.bytes);
     VirtualFree(arena, 0, MEM_RELEASE); VirtualFree(cpu, 0, MEM_RELEASE); VirtualFree(disp, 0, MEM_RELEASE);
     FreeLibrary(dll);
-    return passed == 51 && anchors_passed == 48 ? 0 : 1;
+    return passed == 51 && anchors_passed == 48 && narration ? 0 : 1;
 }

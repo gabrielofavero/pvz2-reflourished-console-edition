@@ -13,12 +13,13 @@ param(
     [switch]$Launch,
     [switch]$Report,
     [string]$ReportPath,
+    [string]$JitLogPath,
     [switch]$QuietReport
 )
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'xbox-package-identity.ps1')
-if (-not ($InstalledVersion -or $ExpectedVersion -or $Deploy -or $Launch -or $Report)) { $Deploy = $true; $Launch = $true; $Report = $true }
+if (-not ($InstalledVersion -or $ExpectedVersion -or $Deploy -or $Launch -or $Report -or $JitLogPath)) { $Deploy = $true; $Launch = $true; $Report = $true }
 
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $api = "https://${ConsoleIp}:${Port}/api"
@@ -105,13 +106,26 @@ if ($Deploy) {
     Write-Host $state
 }
 
-if ($Launch -or $ExpectedVersion) {
+if ($Launch -or $ExpectedVersion -or $JitLogPath) {
     $installed = Get-InstalledApp $ExpectedVersion
     if ($ExpectedVersion) {
         if (-not $installed) { throw "Xbox version $ExpectedVersion is not installed for $appId" }
         Write-Host "Verified installed Xbox version $ExpectedVersion for $appId"
     }
     if (-not $installed) { throw "$appId is not installed on the console" }
+}
+
+if ($JitLogPath) {
+    $full = [uri]::EscapeDataString($installed.PackageFullName)
+    $url = "$api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=$full&filename=%5CLocalState%5Cjit-translations.log"
+    $path = [IO.Path]::GetFullPath($JitLogPath)
+    New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+    $lines = @(curl.exe -kfSs --max-time 30 $url)
+    if ($LASTEXITCODE -ne 0 -or $lines[0] -notmatch '^jit-v1 [a-f0-9]{64} [a-f0-9]{64}$') {
+        throw "Could not read the JIT log from $($installed.PackageFullName)"
+    }
+    Set-Content -LiteralPath $path -Value $lines -Encoding ascii
+    Write-Host "Saved Xbox JIT translations to $path"
 }
 
 if ($Launch) {
@@ -134,7 +148,7 @@ if ($Report) {
     }
     if (-not $body) { throw "no TCP report from the console on port 27500" }
     $body | ConvertFrom-Json | Out-Null
-    if (-not $ReportPath) { $ReportPath = Join-Path $root 'out\console\phase0-report.json' }
+    if (-not $ReportPath) { $ReportPath = Join-Path $root 'out\console\host-report.json' }
     $outDir = Split-Path -Parent ([IO.Path]::GetFullPath($ReportPath))
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
     Set-Content -LiteralPath $ReportPath -Value $body -Encoding utf8

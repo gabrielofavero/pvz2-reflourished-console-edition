@@ -1,11 +1,11 @@
-# Phase 0 — the go/no-go gate
+# Xbox diagnostics and console bring-up
 
 **Result: PASSED on the console (0.1.4.0, Xbox Series, SystemOS 2610).**
 
 ```json
 {
   "gate_packaged_dll": {"loaded": 1, "called": 1, "value": 20260101, "via": "packaged",
-                       "build": "phase0-probe/x64 aot-ready"},
+                       "build": "xbox-probe/x64 aot-ready"},
   "gate_memory": {"usage_mb": 15, "limit_mb": 5120, "ceiling_mb": 3072, "complete": 1},
   "gate_present": {"device": 1, "feature_level": "0xb000", "swapchain": 1, "w": 8, "h": 8,
                    "d2d": 1, "fps_vsync": 59.94, "fps_free": 1458.75,
@@ -16,7 +16,7 @@
 
 What it settles:
 
-- **A packaged DLL loads and runs**: `LoadPackagedLibrary("phase0_probe.dll")` worked (`via:
+- **A packaged DLL loads and runs**: `LoadPackagedLibrary("xbox_probe.dll")` worked (`via:
   packaged`), as did a call with arguments and a string read out of its `.rdata`. Phase 1's
   "ship the translated guest as a DLL in the MSIX" design is viable.
 - **The budget is 5 GB, not 1 GB**: `AppMemoryUsageLimit` reports 5120 MB, because the app is
@@ -44,8 +44,8 @@ Getting there cost these lessons, all now encoded in the tree:
 - Local `LocalState`/`ApplicationData` writes never showed up; the TCP channel is the one that
   worked. Treat the file log as a convenience, not the record.
 
-Phase 0 asks the console four questions and writes the answers to
-`LocalState\phase0-report.json` inside the app's own data folder. Nothing else is
+The diagnostic host asks the console four questions and writes the answers to
+`LocalState\host-report.json` inside the app's own data folder. Nothing else is
 attempted: no game code, no translation, no controller logic.
 
 | # | Question | Passes when | Why it decides the plan |
@@ -57,31 +57,14 @@ attempted: no game code, no translation, no controller logic.
 
 `d2d: 0` is not a failure — the overlay is a convenience, the JSON is the record.
 
-## Build
+## Build and deployment
 
-```powershell
-.\scripts\build-xbox-package.ps1                 # MSIX, signed, plus a dev certificate
-.\scripts\build-xbox-package.ps1 -NoSign         # MSIX only
-```
-
-Output:
-
-```
-out\stage\                                staged package contents
-out\PvZ2Reflourished.Phase0_<ver>_x64.msix
-out\PvZ2Reflourished.Phase0.cer           install this on the console (once)
-out\PvZ2Reflourished.Phase0.pfx           the signing key (password: phase0)
-out\build.cmd                             the exact cl/link lines, for inspection
-```
-
-Verified locally on this machine: the executable is `x64`, carries the **App Container**
-flag, imports only API sets plus `d3d11/d2d1/dwrite` (static CRT — no VCLibs
-dependency), and the probe exports are present.
+See the [current build instructions](../../building.md).
 
 ## What has been verified so far
 
 The same binary was run on a Windows PC as a plain program (unpackaged), which exercises
-every code path Phase 0 contains. The result, from `%TEMP%\PvZ2ReflourishedPhase0\`:
+every diagnostic path. The result, from `%TEMP%\PvZ2Reflourished\`:
 
 ```
 [0.004s] mode: full trust
@@ -94,7 +77,7 @@ every code path Phase 0 contains. The result, from `%TEMP%\PvZ2ReflourishedPhase
 [4.643s] present: vsync 60.00 fps, p50 16.66 ms, p99 17.14 ms
 [4.796s] present: unthrottled 1568.42 fps
 [5.758s] memory: could commit and touch 3072 MB
-[5.929s] == phase0 complete: GATE PASS ==
+[5.929s] == diagnostics complete: GATE PASS ==
 ```
 
 So the DLL probe, the device, the swapchain, the D2D overlay, the pad poll and the memory
@@ -107,23 +90,19 @@ One command does the whole round trip:
 ```powershell
 .\scripts\xbox-run.ps1                       # deploy newest package, launch, read the answer
 .\scripts\xbox-run.ps1 -Deploy               # only install
-.\scripts\xbox-run.ps1 -Report               # only read phase0-report.json + phase0.log
+.\scripts\xbox-run.ps1 -Report               # save the live report as host-report.json
+.\scripts\extract-logs-xbox.ps1              # download diagnostic files from LocalState
 ```
-
-It assumes the console is reachable as `xbox` (the Device Portal's hostname) with the
-portal's authentication left at its default; pass `-ConsoleIp` otherwise. The certificate
-in `out\PvZ2Reflourished.Phase0.cer` must already be trusted by the console
-(**Trusted People**), otherwise the install fails with `0x800B0109`.
 
 **The launch step is known to be blocked on this SystemOS build.** `POST
 /api/taskmanager/app` refuses every app with `0x8D160120` — Dev Home, VLC and Kodi included,
 so it is the portal, not our package. When that happens:
 
 1. sign in on the console and stay on the dashboard,
-2. open **My games & apps → Apps → PvZ2 Phase 0** and start it,
+2. open **My games & apps → Apps → PvZ2 Reflourished** and start it,
 3. run `.\scripts\xbox-run.ps1 -Report`.
 
-The app writes `LocalState\phase0-report.json` within the first second and keeps the same
+The app writes `LocalState\host-report.json` within the first second and keeps the same
 numbers on screen, so the dashboard screenshot is a second copy.
 
 ## Interpreting the result
@@ -172,4 +151,4 @@ numbers on screen, so the dashboard screenshot is a second copy.
   lacks either, the JSON and log are still written: every graphics module is delay-loaded,
   so a missing one can never stop the process from starting.
 - When no LocalFolder is available (unpackaged run), the log and report go to
-  `%TEMP%\PvZ2ReflourishedPhase0`.
+  `%TEMP%\PvZ2Reflourished`.

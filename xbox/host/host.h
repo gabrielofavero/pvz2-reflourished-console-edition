@@ -184,12 +184,12 @@ typedef struct xbox_metrics {
 } xbox_metrics;
 
 /* ---- paths, log, report ------------------------------------------------- */
-/* Creates/truncates phase0.log in LocalFolder; safe to call before anything else. */
+/* Creates/truncates host.log in LocalFolder; safe to call before anything else. */
 void xbox_log_start(void);
 void xbox_log(const char* fmt, ...);
 const char* xbox_utf8(const wchar_t* in);
 const wchar_t* xbox_local_folder(void);
-/* Writes phase0-report.json beside the log. Call after each probe so a later
+/* Writes host-report.json beside the log. Call after each probe so a later
  * hang or kill still leaves the last known answer on disk. */
 void xbox_report(const xbox_metrics* m);
 /* The same report as text, for the channels that do not use a file. */

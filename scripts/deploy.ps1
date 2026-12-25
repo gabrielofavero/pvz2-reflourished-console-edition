@@ -1,6 +1,6 @@
 # Deploys a signed APPX to an Xbox in Developer Mode through the Windows Device
 # Portal. The console must have Device Portal enabled and the signing certificate
-# trusted; both are one-time steps (see docs/PHASE0.md).
+# trusted; both are one-time steps (see docs/building.md).
 #
 # SPDX-License-Identifier: MIT
 [CmdletBinding()]

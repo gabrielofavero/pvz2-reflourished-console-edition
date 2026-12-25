@@ -5,11 +5,11 @@
 #include "game_grid_cursor.h"
 
 struct game_gameplay_controller : game_grid_cursor {
-    uint64_t board, preview_seed, conveyor_seed, shovel_device, reward, food_widget, food_device;
+    uint64_t board, preview_seed, conveyor_seed, shovel_device, shovel_plant, reward, food_widget, food_device;
     unsigned seed, power;
     int preview_column, preview_row;
     double hold_start, collect_at, shovel_start, food_start;
-    bool holding_mower, holding_shovel, preview_ready, holding_food;
+    bool holding_mower, preview_ready, holding_food;
     float hold_progress, shovel_progress, food_progress;
 };
 
@@ -41,7 +41,7 @@ static inline unsigned gameplay_seed_index(const game_gameplay_controller &state
 
 static inline void gameplay_cancel_shovel(game_gameplay_controller &state)
 {
-    state.holding_shovel = false;
+    state.shovel_plant = 0;
     state.shovel_progress = 0;
 }
 
@@ -144,7 +144,7 @@ static inline void gameplay_present_cursor(game_gameplay_view &view, const game_
     view.cell = {view.lawn.x + w * column, view.lawn.y + h * row, w, h};
     view.aim_x = view.lawn.x + w * state.aim_x;
     view.aim_y = view.lawn.y + h * (state.aim_y - 0.5f);
-    view.shovel_holding = state.holding_shovel;
+    view.shovel_holding = state.shovel_plant != 0;
     view.shovel_progress = state.shovel_progress;
     view.food_holding = state.food_progress > 0;
     view.food_progress = state.food_progress;

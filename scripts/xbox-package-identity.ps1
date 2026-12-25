@@ -1,10 +1,26 @@
 # Read and validate the identity of the current signed Xbox package.
 # SPDX-License-Identifier: MIT
 
+function Test-XboxPublisher([string]$Publisher) {
+    # Windows encodes the first eight SHA-256 bytes of the UTF-16LE publisher
+    # as the publisher ID. These bytes correspond to 1c7sm03v380bp.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash([Text.Encoding]::Unicode.GetBytes($Publisher)) }
+    finally { $sha.Dispose() }
+    [BitConverter]::ToString($hash, 0, 8) -eq '0B-0F-9A-00-7B-1A-00-BB'
+}
+
+function Get-XboxSigningCertificate {
+    Get-ChildItem Cert:\CurrentUser\My |
+        Where-Object { $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date).AddDays(30) -and
+            (Test-XboxPublisher $_.Subject) } |
+        Sort-Object NotAfter -Descending | Select-Object -First 1
+}
+
 function Assert-XboxPackageIdentity([xml]$Manifest, [string]$Package) {
     $identity = $Manifest.Package.Identity
     $application = $Manifest.Package.Applications.Application
-    if ($identity.Name -cne 'PvZ2Reflourished' -or $identity.Publisher -cne 'CN=PvZ2ReflourishedPhase0' -or
+    if ($identity.Name -cne 'PvZ2Reflourished' -or -not (Test-XboxPublisher $identity.Publisher) -or
         $identity.ProcessorArchitecture -ne 'x64' -or 'Windows.Xbox' -notin $Manifest.Package.Dependencies.TargetDeviceFamily.Name -or
         $application.Id -cne 'App' -or $application.EntryPoint -cne 'PvZ2Reflourished') {
         throw "APPX does not match the current PvZ2Reflourished Xbox package identity: $Package"

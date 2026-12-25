@@ -154,6 +154,34 @@ class JumpTableTests(unittest.TestCase):
         self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]),
                          {0x64: [0x68, 0xF4, 0x108, 0x124, 0x13C]})
 
+    def test_hoisted_gameplay_word_table(self):
+        # libPVZ2.so+0xe28504. Keep the original instruction spacing and
+        # relocate the table to the first page of this small fixture.
+        image = bytearray(0x1000)
+        words = (
+            0x9000001B, 0xAD0287E0, 0x3DC14D00, 0xF0006E68, 0x3DC26121, 0xAA1F03F9,
+            0x3D801FE0, 0x3DC26500, 0xF0006E68, 0x91008274, 0x910143F5, 0xAD0103E1,
+            0x3DC26900, 0x910083E8, 0xB27D011A, 0x9107537B, 0x3D8013E0, 0x97FAF22F,
+            0xF940066C, 0xB9444008, 0xB9444409, 0xB944480A, 0xB9444C0B, 0x2D430181,
+            0x71000F3F, 0xF9000FFF, 0x540001A8, 0x92407F2C, 0xB8AC7B6C, 0x8B1B018C,
+            0xD61F0180,
+        )
+        struct.pack_into("<31I", image, 0x48C, *words)
+        targets = (0x508, 0x520, 0x50C, 0x514)
+        struct.pack_into("<4i", image, 0x1D4, *(target - 0x1D4 for target in targets))
+        ranges = [(0x400, 0x900)]
+        self.assertEqual(relative_jump_tables(image, 0, ranges), {0x504: sorted(targets)})
+        for offset, instruction in (
+            (0x4D4, 0xF940067B),  # ldr x27, [x19, #8] overwrites the table
+            (0x4EC, 0x71000F1F),  # cmp w24, #3 bounds the wrong register
+            (0x4F8, 0x92407F0C),  # and x12, x24, #0xffffffff
+            (0x4CC, 0x14000002),  # branch across the call
+        ):
+            with self.subTest(offset=hex(offset)):
+                changed = image.copy()
+                struct.pack_into("<I", changed, offset, instruction)
+                self.assertEqual(relative_jump_tables(changed, 0, ranges), {})
+
     def test_relative_word_table_with_64_bit_selector(self):
         image = bytearray(0x1000)
         struct.pack_into("<7I", image, 0x40,

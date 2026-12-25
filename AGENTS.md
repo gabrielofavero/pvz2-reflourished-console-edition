@@ -20,6 +20,25 @@
   work root, and project-owned `%TEMP%` paths for stale outputs. Verify they are
   inactive and regenerable before removing them.
 
+# Controller UI visual checks
+
+- Before changing a shared prompt, text hook, overlay, or viewport transform,
+  identify the affected screens and compare against the last accepted captures
+  or the screen-specific requirements in `docs/plans/done/ui-improvement-pack-1.md`.
+  Keep unrelated placements intact. Check the rendered frame with the production
+  overlay and controller artwork at 1080p and 4K, using the same screen, input
+  mode, and UI scale for each before/after pair.
+- Include a lawn with Pause and Fast Forward visible. Menu and View overlap
+  the upper-left of their respective controls. Check a speech bubble before
+  and after advancing with A. The instruction reads “PRESS (A) TO CONTINUE”
+  with the glyph between the words and no corner badge. Check the adjacent
+  shovel and Plant Food prompts and the native pointer-mode instruction when
+  changing shared code.
+- Save labeled evidence outside replay scratch and inspect the actual pixels
+  for placement, clipping, duplicate glyphs, and text. A successful input
+  route or a registered target alone cannot verify a visual change. Report
+  any missing resolution, transition, or screen as unverified.
+
 # Long-running automated audits
 
 - Follow [the compatibility audit plan](docs/plans/in-progress/automated-compatibility-audit.md)

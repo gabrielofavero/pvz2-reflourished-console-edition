@@ -449,8 +449,8 @@ The audit catalog tracks these routes and the fixtures they need.
 
 ## Report fields worth knowing
 
-`phase0_report` publishes JSON over TCP 27500 after each stage, so a crash later still leaves
-the earlier answers. `gate_*` are Phase 0's, `codegen` is the JIT verdict, `guest` is the ABI
+`xbox_report` publishes JSON over TCP 27500 after each stage, so a crash later still leaves
+the earlier answers. `gate_*` are the host diagnostics, `codegen` is the JIT verdict, `guest` is the ABI
 seam, `aot` is the image (loaded, abi, entries, first_entry, fn_in_image), `exec` is the
 execution probe (mul3/add/sum/fault/ok), `exec_mem` is the guest-memory probe (loaded, span,
 seed/put/get, fault, ok for the offset placement, absolute for the placement at the image's

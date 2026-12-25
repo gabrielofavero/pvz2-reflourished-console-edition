@@ -162,7 +162,7 @@ IMAGE PASS
 every one of those function pointers resolves back to the loaded image, so the code really
 was mapped, not just tabulated.
 
-The package now carries it as `pvz2_native.dll`, and `phase0_aot_probe` in the app loads it
+The package now carries it as `pvz2_native.dll`, and `xbox_aot_probe` in the app loads it
 with `LoadPackagedLibrary`, calls the export, and checks the descriptor's ABI and that its
 first and last function pointers belong to that module.
 
@@ -177,7 +177,7 @@ A 55.8 MB translated image, loaded from the package by an AppContainer app on th
 exported its descriptor, and the descriptor's function pointer resolved back to that module.
 That is the whole of Phase 1's risk retired: the console maps translated code as an image
 while refusing to compile any at run time. The same run also confirms the `package_family`
-fix — it now reads `PvZ2Reflourished.Phase0_1c7sm03v380bp` instead of the version.
+fix — it now reads `PvZ2Reflourished_1c7sm03v380bp` instead of the version.
 
 ### The whole guest in one image, at the runtime's addresses (0.4.0.0)
 
@@ -386,7 +386,7 @@ hooks baked and proved. What remains is coverage and the platform layer:
 
 ## 8. Known loose ends
 
-- The Phase 0 swapchain is still created at 8x8 (the CoreWindow has no size yet); the real
+- The diagnostic swapchain is still created at 8x8 (the CoreWindow has no size yet); the real
   renderer must wait for a size before `CreateSwapChainForCoreWindow`.
-- ~~`package_family` in the report shows the version~~ — fixed: `phase0_utf8` used one static
+- ~~`package_family` in the report shows the version~~ — fixed: `xbox_utf8` used one static
   buffer, so every field in a `snprintf` carried whichever argument was converted last.

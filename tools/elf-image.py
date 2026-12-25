@@ -469,6 +469,42 @@ def switch_setup_preserves(instructions, registers):
     return True
 
 
+def hoisted_word_table(instructions, load_index, table_register, index_register):
+    """Find a callee-saved table address prepared before a bounded W-index switch."""
+    if not 19 <= table_register <= 28 or index_register == table_register:
+        return None
+    # B.HI default; AND Xindex, Xselector, #0xffffffff; LDRSW ...
+    guard_index = load_index - 2
+    guard, extend = instructions[guard_index:load_index]
+    if (guard & 0xff00001f != 0x54000008 or
+        extend & 0xfffffc1f != 0x92407c00 | index_register):
+        return None
+    selector = (extend >> 5) & 31
+    if selector == 31:
+        return None
+
+    # Walk back through straight-line setup only. BL preserves X19-X28.
+    add_index = None
+    for i in range(guard_index - 1, -1, -1):
+        word = instructions[i]
+        if add_index is None and word & 0xffc003ff == 0x91000000 | table_register << 5 | table_register:
+            add_index = i
+        elif add_index is not None and word & 0x9f00001f == 0x90000000 | table_register:
+            return i, add_index, guard_index, selector
+        elif (word & 0xfc000000 == 0x94000000 or  # bl
+              word & 0xffc0001f == 0x7100001f or  # cmp Wn, #imm
+              word & 0xffc00000 == 0xf9000000 or  # str Xn, unsigned offset
+              word & 0x3f800000 == 0x3d800000 or  # ldr/str Qn, unsigned offset
+              word & 0x3f800000 == 0x2d000000):   # FP pair, no writeback
+            continue
+        elif word & 31 == table_register or (
+                word & 0x9f000000 != 0x90000000 and  # adrp
+                word & 0xff800000 != 0xb2000000 and  # orr Xd, Xn, #imm
+                not switch_setup_preserves((word,), (table_register,))):
+            return None
+    return None
+
+
 def relative_jump_tables(image, image_base, code_ranges):
     """Find bounded AArch64 switches that load signed offsets from a table."""
     import re
@@ -536,21 +572,27 @@ def relative_jump_tables(image, image_base, code_ranges):
                 address_register = (copy >> 16) & 31
                 add_index -= 1
             add_low = instructions[add_index]
+            hoisted = None
             if (add_low & 0xffc003ff) != (0x91000000 | address_register << 5 | address_register):
-                continue
-            page_index = add_index - 1
-            source_register = index_register
-            possible_move = instructions[page_index]
-            if (possible_move & 0xffe0ffff) == (0x2a0003e0 | index_register):
-                source_register = (possible_move >> 16) & 31
-                page_index -= 1
+                hoisted = hoisted_word_table(instructions, load_index, table_register, index_register)
+                if not hoisted:
+                    continue
+                page_index, add_index, guard_index, source_register = hoisted
+                add_low = instructions[add_index]
+            else:
+                page_index = add_index - 1
+                source_register = index_register
+                possible_move = instructions[page_index]
+                if (possible_move & 0xffe0ffff) == (0x2a0003e0 | index_register):
+                    source_register = (possible_move >> 16) & 31
+                    page_index -= 1
+                guard_index = page_index - 1
+                possible_move = instructions[guard_index]
+                if (page_index == add_index - 1 and
+                    (possible_move & 0xffe0ffff) == (0x2a0003e0 | index_register)):
+                    source_register = (possible_move >> 16) & 31
+                    guard_index -= 1
             page = instructions[page_index]
-            guard_index = page_index - 1
-            possible_move = instructions[guard_index]
-            if (page_index == add_index - 1 and
-                (possible_move & 0xffe0ffff) == (0x2a0003e0 | index_register)):
-                source_register = (possible_move >> 16) & 31
-                guard_index -= 1
             guard = instructions[guard_index]
             if (page & 0x9f00001f) != (0x90000000 | address_register):
                 continue
@@ -580,7 +622,7 @@ def relative_jump_tables(image, image_base, code_ranges):
                     continue
                 bound = instructions[bound_index]
                 # The selector can be a 64-bit size_t, guarded by CMP Xn rather than CMP Wn.
-                if (bound & 0x7fc003ff) != (0x7100001f | source_register << 5):
+                if (bound & 0x7fc003ff) != (0x7100001f | source_register << 5) or (hoisted and bound >> 31):
                     continue
             else:
                 # An out-of-line switch can be entered by a distant B.LS.

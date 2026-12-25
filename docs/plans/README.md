@@ -17,8 +17,8 @@ Xbox Series is the measured target. Validate Xbox One separately before listing 
 
 ## Xbox constraints
 
-- Package the host for `Windows.Xbox` and load the translated DLL with `LoadPackagedLibrary` inside AppContainer. The tested Xbox rejected runtime executable memory, so translate the game and bake its hooks before packaging. [Phase 0 results](../PHASE0.md) · [Phase 1 results](../PHASE1.md)
-- Set **App type → Game** in Dev Home. The measured memory limit was 5,120 MB in that configuration. An app classified as **App** has a 1,024 MB budget. Measure the working set again with real textures, OBB reads, and the game heap. [Phase 0 results](../PHASE0.md)
+- Package the host for `Windows.Xbox` and load the translated DLL with `LoadPackagedLibrary` inside AppContainer. The tested Xbox rejected runtime executable memory, so translate the game and bake its hooks before packaging. [Xbox diagnostics](done/xbox-diagnostics.md) · [Phase 1 results](../PHASE1.md)
+- Set **App type → Game** in Dev Home. The measured memory limit was 5,120 MB in that configuration. An app classified as **App** has a 1,024 MB budget. Measure the working set again with real textures, OBB reads, and the game heap. [Xbox diagnostics](done/xbox-diagnostics.md)
 - Device Portal can install and launch the game using the identifiers from its installed app list. Read the JSON over TCP 27500. Dev Home can also launch the game. [Build and reporting commands](../../README.md#install-and-read-the-xbox-report)
 
 ## Build and runtime architecture

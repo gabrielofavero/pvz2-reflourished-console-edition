@@ -64,6 +64,13 @@ int main()
                      "resolved Plant Food lesson uses the controller instruction");
     require_tutorial(controller_tutorial_advice(controller_tutorial_plain_text(*food)) == food,
                      "already-localized Plant Food lesson keeps its inline Y");
+    const auto *buy = controller_tutorial_advice(U"Spend those coins on more Plant Food!");
+    require_tutorial(buy && buy == controller_tutorial_instruction(U"[ADVICE_BUY_PLANTFOOD]") &&
+                     buy->button == GAME_MENU_Y &&
+                     std::u32string_view(buy->text) == U"Hold {button} to spend those coins on Plant Food!",
+                     "resolved purchase lesson uses the inline Y hold instruction");
+    require_tutorial(controller_tutorial_advice(U"Hold Y to spend those coins on Plant Food!") == buy,
+                     "localized purchase lesson keeps its inline Y");
     require_tutorial(shovel && shovel->button == GAME_MENU_B && std::u32string_view(shovel->text).find(U"hold") != std::u32string_view::npos,
                      "shovel uses hold B");
     require_tutorial(controller_tutorial_advice(U"Those backwards plants are in the way!\r\nDrag the shovel onto a plant to remove it!") == shovel,

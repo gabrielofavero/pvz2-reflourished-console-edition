@@ -2,7 +2,7 @@
 
 Controller buttons activate the native UI controls shown in the mockups. The PNG prompts identify those shortcuts. The blue outline marks the selected row or card in lists. Directional input is reserved for those lists, sliders, and scrollable content. **Play** and event actions hand off to the game's native destinations. [Main menu mockups](../../reference/main-menu-controller/README.md)
 
-## Phase 0 · Mouse support on Xbox
+## Mouse support on Xbox
 
 Make a physical mouse usable from the first launch so every native main-menu dialog can be reached while controller bindings are being added.
 

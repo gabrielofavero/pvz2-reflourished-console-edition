@@ -1,4 +1,4 @@
-"""Silent Phase 0 integration checks; no assets, audio, or external packages.
+"""Silent audit runner integration checks; no assets, audio, or external packages.
 
 Each run is short and bounded. Keep durable reports; remove owned test scratch.
 """

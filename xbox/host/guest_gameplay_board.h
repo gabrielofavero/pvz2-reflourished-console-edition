@@ -31,7 +31,7 @@ enum {
     PLAY_PLANT_EFFECTS = 0x9bb5d8, PLAY_SOUND_EVENT = 0xa38d18, PLAY_SOUND_MANAGER = 0x256a180,
     PLAY_WWISE_POST_SOUND = 0x167855c, PLAY_PLANT_SOUND_RETURN = 0x9bb6a0,
     PLAY_PLANT_SOUND_NAME = 0x1bc14fa,
-    PLAY_SHOVEL_PLANT_AT_POSITION = 0x1460808, PLAY_SHOVEL_GRID_ITEM_AT_POSITION = 0x1460a74,
+    PLAY_SHOVEL_PLANT_AT_POSITION = 0x1460808,
     PLAY_GRID_LEFT = 200, PLAY_GRID_TOP = 160, PLAY_GRID_CELL_W = 64, PLAY_GRID_CELL_H = 76,
     PLAY_PLANT_FIRST_ROW_Y = 212,
 };
@@ -449,15 +449,12 @@ static bool gameplay_shovel_cell(void *cpu, uint64_t board, unsigned column, uns
                gameplay_pointer_event(cpu, event, cursor, GAME_TOUCH_UP, x, y);
     }
     const uint64_t plant = map_call_entry(PLAY_SHOVEL_PLANT_AT_POSITION);
-    const uint64_t grid_item = map_call_entry(PLAY_SHOVEL_GRID_ITEM_AT_POSITION);
-    if (!plant || !grid_item) return true;
+    if (!plant) return true;
 
-    // Both native shovel routines read the board position from the cursor's position fields.
+    // The native shovel reads the board position from the cursor's position fields.
     const auto position = gameplay_center_of_cell(column, row);
     const unsigned long long args[] = {startup_guest_ptr(cpu, &position)};
-    unsigned long long handled = 0;
-    if (startup_guest_callback_parallel(cpu, plant, args, 1, &handled)) return false;
-    return (handled & 1) || !startup_guest_callback_parallel(cpu, grid_item, args, 1);
+    return !startup_guest_callback_parallel(cpu, plant, args, 1);
 }
 
 static int gameplay_plant_y(void *cpu, uint64_t cursor, int row)

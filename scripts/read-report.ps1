@@ -1,5 +1,5 @@
-# Pulls Phase 0's answer off the console: the package list, phase0-report.json and
-# phase0.log, through the Device Portal file API.
+# Pulls the diagnostic report off the console: the package list, host-report.json and
+# host.log, through the Device Portal file API.
 #
 # SPDX-License-Identifier: MIT
 [CmdletBinding()]
@@ -43,7 +43,7 @@ try {
     }
 
     $failed = @()
-    foreach ($name in @("phase0-report.json", "phase0.log")) {
+    foreach ($name in @("host-report.json", "host.log")) {
         $dest = Join-Path $OutDir $name
         $url = "$api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=$([uri]::EscapeDataString($PackageFullName))&filename=$([uri]::EscapeDataString($name))&path=%5CLocalState"
         $temp = "$dest.$PID.download"
@@ -64,7 +64,7 @@ try {
     if ($bstr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
 }
 
-$report = Join-Path $OutDir "phase0-report.json"
+$report = Join-Path $OutDir "host-report.json"
 if (Test-Path $report) {
     Write-Host ""
     Write-Host "== report =="

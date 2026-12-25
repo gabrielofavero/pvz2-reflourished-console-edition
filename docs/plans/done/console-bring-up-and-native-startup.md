@@ -12,7 +12,7 @@ Milestones 0, 1, and 2A established the UWP host, the translated guest, and nati
 
 | Build | Verified result |
 |---|---|
-| 0.1.4.0 on Xbox | The UWP host loaded a packaged DLL, presented D3D11 FL 11_0 frames, and read a WinRT gamepad. [Phase 0 results](../../PHASE0.md) |
+| 0.1.4.0 on Xbox | The UWP host loaded a packaged DLL, presented D3D11 FL 11_0 frames, and read a WinRT gamepad. [Xbox diagnostics](xbox-diagnostics.md) |
 | 0.7.0.0 and 0.8.0.0 on Xbox | Relocated guest memory and host calls passed. The baked-hook self-test dispatched to a replacement and back through its trampoline. [Phase 1 results](../../PHASE1.md) |
 | 0.9.0.0 on Windows | The AOT image translated 103,161 functions. The guest ran all 1,046 pre-JNI constructors and entered `libPVZ2.so`'s `JNI_OnLoad`. The first unsupported JNI call was `FindClass` for `com/popcap/SexyAppFramework/AndroidGameApp`. [Handoff](../../HANDOFF.md) |
 | 0.9.0.0 on Xbox | The guest and baked-hook probes passed. Startup matched the Windows result and stopped at `JNI.FindClass`. [Handoff](../../HANDOFF.md) |
@@ -26,4 +26,4 @@ Milestones 0, 1, and 2A established the UWP host, the translated guest, and nati
 2. The startup probe runs guest pthreads with a separate CPU, stack, and thread-local state and waits for them to stop before releasing the shared image. With zlib linked, the full constructor sequence completes on Windows and Xbox.
 3. The APK contains the BASE mod, and the pinned Darwin notes record one additional hook in revisions R00 through R02. The strict startup gate still reports the unused baked slot at `0x5a0000b9a944`.
 
-[Phase 0 results](../../PHASE0.md) · [Phase 1 results](../../PHASE1.md) · [Handoff](../../HANDOFF.md) · [Plans](../README.md)
+[Xbox diagnostics](xbox-diagnostics.md) · [Phase 1 results](../../PHASE1.md) · [Handoff](../../HANDOFF.md) · [Plans](../README.md)

@@ -3,6 +3,9 @@
 #include <winsock2.h>
 #include "host.h"
 #include "guest_audio.h"
+#ifdef PVZ2_GUEST_JIT
+#include "guest_jit.h"
+#endif
 
 #include "../guest/pvz2_guest.h"
 
@@ -663,6 +666,13 @@ void guest_brk(void *cpu, uint64_t pc, uint32_t imm)
 
 void guest_miss(void *cpu, uint64_t pc)
 {
+#ifdef PVZ2_GUEST_JIT
+    jit_failure failure{};
+    if (guest_jit_run(cpu, pc, failure)) return;
+    xbox_log("JIT: could not translate pc=0x%llx (entry=0x%llx) reason=%s instruction=0x%08x error=%u",
+             failure.pc, pc, failure.reason, failure.instruction, failure.error);
+    pc = failure.pc;
+#endif
     if (!g_guest_state.miss_pc) g_guest_state.miss_pc = pc;
 #ifdef SNX_GUEST_CTORS_BEFORE_JNI
     startup_stop();
@@ -874,11 +884,18 @@ void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
         if (separator) *separator = L'\0';
         const guest_startup_video video = {gles, context, present, progress, xbox_memory_numbers,
                                            input, web_link, menu_present, xbox_now_us, inline_glyphs};
+#ifdef PVZ2_GUEST_JIT
+        const bool jit = guest_jit_open(arena, SNX_GUEST_IMAGE_BASE, blob_size, disp, lo, hi, xbox_local_folder());
+        xbox_log("JIT: %s", jit ? "fallback enabled" : "initialization failed");
+#endif
         const auto result = startup_run(disp, lo, cpu, scratch, run_function,
                                         xbox_local_folder(), separator ? packaged_storage_root : nullptr,
                                         gles ? STARTUP_DRAW_GAME : STARTUP_BOOT_GAME,
                                         gles ? m->angle_width : m->width, gles ? m->angle_height : m->height,
                                         gles ? &video : nullptr);
+#ifdef PVZ2_GUEST_JIT
+        guest_jit_close();
+#endif
         m->boot_attempted = result.attempted;
         m->boot_constructors = result.constructors;
         m->boot_jni_entered = result.jni_entered;

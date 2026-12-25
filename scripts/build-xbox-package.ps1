@@ -9,7 +9,7 @@
 [CmdletBinding()]
 param(
     [string]$Version = "0.2.1.0",
-    [string]$Publisher = "CN=PvZ2ReflourishedPhase0",
+    [string]$Publisher,
     [string]$OutDir = "",
     # The build-time translation of the guest (tools/snxtl's output). Staged as
     # pvz2_native.dll so the app can prove the loader accepts it inside the package.
@@ -35,10 +35,14 @@ param(
     # Optional APPX output folder. Staging and signing files still use OutDir.
     [string]$PackageDir = "",
     # Use the existing Windows development identity to preserve the PC save profile.
-    [switch]$PcUwp
+    [switch]$PcUwp,
+    [switch]$Jit
 )
 
 $ErrorActionPreference = "Stop"
+if ($Jit -and ($PcUwp -or -not $AotDll -or -not $RealGuestImage)) {
+    throw 'Xbox JIT requires an Xbox package with both the AOT DLL and the guest image.'
+}
 . (Join-Path $PSScriptRoot 'build-environment.ps1')
 $buildLock = Get-BuildLock
 . (Join-Path $PSScriptRoot 'xbox-package-identity.ps1')
@@ -52,6 +56,13 @@ $obj = Join-Path $OutDir "obj"
 if ($PcUwp) {
     $Publisher = 'CN=PvZ2ReflourishedDevPC, OID.2.25.311729368913984317654407730594956997722=1'
     $NoSign = $true
+} elseif (-not $NoSign -or -not $Publisher) {
+    $cert = Get-XboxSigningCertificate
+    if (-not $cert) {
+        throw 'Run scripts\setup-signing.ps1 to provision the Xbox signing certificate. For an unsigned build, supply -NoSign -Publisher with the existing publisher subject.'
+    }
+    if ($Publisher -and $Publisher -cne $cert.Subject) { throw 'Publisher differs from the Xbox signing certificate.' }
+    $Publisher = $cert.Subject
 }
 
 Write-Host "== locating toolchain =="
@@ -168,6 +179,9 @@ $manifest = Get-Content (Join-Path $app "Package.appxmanifest") -Raw
 $manifest = $manifest.Replace("__PUBLISHER__", $Publisher).
                       Replace("__VERSION__", $Version).
                       Replace("__EXE__", $exeName)
+if ($Jit) {
+    $manifest = $manifest.Replace('<!-- JIT capability -->', '<Capability Name="codeGeneration" />')
+}
 if ($PcUwp) {
     $manifest = $manifest.Replace('Name="PvZ2Reflourished"', 'Name="PvZ2Reflourished.DevPC"').
                           Replace('Name="Windows.Xbox"', 'Name="Windows.Desktop"').
@@ -182,6 +196,35 @@ Write-Host "== compiling =="
 # .cmd file is read with the console code page. Pass the source path in the
 # environment and start the batch in its output directory.
 $rel = '%PVZ2_XBOX_REPO%\xbox\host'
+$jitSource = ''
+$jitObject = ''
+$jitFlags = ''
+$jitTest = ''
+if ($Jit) {
+    $guestDir = Split-Path -Parent (Resolve-Path -LiteralPath $AotDll).Path
+    if ((Resolve-Path -LiteralPath $RealGuestImage).Path -ne (Join-Path $guestDir 'pvz2_guest.img') -or
+        (Split-Path -Leaf $AotDll) -ne 'pvz2_native.dll') {
+        throw 'The Xbox JIT requires a verified pair of guest files from the same build.'
+    }
+    & python (Join-Path $root 'tools\xbox_jit.py') $guestDir (Join-Path $obj 'jit_ranges.h')
+    if ($LASTEXITCODE) { throw 'Could not verify the JIT executable ranges.' }
+    $jitFlags = '/DPVZ2_GUEST_JIT /Iobj'
+    $jitSource = '"' + $rel + '\guest_jit.cpp"'
+    $jitObject = 'obj\guest_jit.obj'
+    # Run the silent desktop fixture before switching the toolchain to UWP.
+    $jitTest = @"
+setlocal
+call "$vcvars" x64 >nul
+if errorlevel 1 exit /b 1
+pushd obj
+cl /nologo /std:c++17 /O2 /W4 /EHsc /MD /D_CRT_SECURE_NO_WARNINGS /I. "%PVZ2_XBOX_REPO%\tools\test-xbox-jit.cpp" $jitSource /Fejit-test.exe WindowsApp.lib
+if errorlevel 1 exit /b 1
+jit-test.exe "%PVZ2_JIT_IMAGE%"
+if errorlevel 1 exit /b 1
+popd
+endlocal
+"@
+}
 $zlibFlags = ""
 $zlibObject = ""
 $zlibCompile = ""
@@ -235,14 +278,17 @@ exit /b %errorlevel%
 $cmd = @"
 @echo off
 setlocal
+cd /d "%~dp0"
+if errorlevel 1 exit /b 1
+$jitTest
 call "$vcvars" x64 store 10.0.26100.0 >nul
 if errorlevel 1 exit /b 1
 cd /d "%~dp0"
 if errorlevel 1 exit /b 1
 $zlibCompile
-cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DPVZ2_GUEST_AUDIO $zlibFlags /Foobj\ /Fdobj\xbox-host.pdb "$rel\main.cpp" "$rel\platform.cpp" "$rel\render.cpp" "$rel\angle.cpp" "$rel\net.cpp" "$rel\guest.cpp" "$rel\guest_audio.cpp" "$rel\fulltrust_stub.cpp"
+cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /DPVZ2_GUEST_AUDIO $jitFlags $zlibFlags /Foobj\ /Fdobj\xbox-host.pdb "$rel\main.cpp" "$rel\platform.cpp" "$rel\render.cpp" "$rel\angle.cpp" "$rel\net.cpp" "$rel\guest.cpp" $jitSource "$rel\guest_audio.cpp" "$rel\fulltrust_stub.cpp"
 if errorlevel 1 exit /b 1
-link /nologo /OUT:stage\$exeName /SUBSYSTEM:WINDOWS /APPCONTAINER /ENTRY:wWinMainCRTStartup /PDB:obj\xbox-host-link.pdb /IMPLIB:obj\xbox-host.lib obj\main.obj obj\platform.obj obj\render.obj obj\angle.obj obj\net.obj obj\guest.obj obj\guest_audio.obj obj\fulltrust_stub.obj $zlibObject WindowsApp.lib d3d11.lib ws2_32.lib windowscodecs.lib xaudio2.lib
+link /nologo /OUT:stage\$exeName /SUBSYSTEM:WINDOWS /APPCONTAINER /ENTRY:wWinMainCRTStartup /PDB:obj\xbox-host-link.pdb /IMPLIB:obj\xbox-host.lib obj\main.obj obj\platform.obj obj\render.obj obj\angle.obj obj\net.obj obj\guest.obj $jitObject obj\guest_audio.obj obj\fulltrust_stub.obj $zlibObject WindowsApp.lib d3d11.lib ws2_32.lib windowscodecs.lib xaudio2.lib
 if errorlevel 1 exit /b 1
 cl /nologo /c /std:c++17 /EHsc /MD /O2 /W3 /permissive- /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Foobj\probe\ /Fdobj\probe.pdb "$rel\probe\package_probe.cpp"
 if errorlevel 1 exit /b 1
@@ -260,15 +306,20 @@ New-Item -ItemType Directory -Path (Join-Path $obj "probe") -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $obj "guest") -Force | Out-Null
 Set-Content -Path $cmdPath -Value $cmd -Encoding ASCII
 $previousSource = $env:PVZ2_XBOX_REPO
+$previousImage = $env:PVZ2_JIT_IMAGE
 try {
     $env:PVZ2_XBOX_REPO = $root.Path
+    $env:PVZ2_JIT_IMAGE = $RealGuestImage
     & cmd.exe /c "`"$cmdPath`""
     if ($LASTEXITCODE -ne 0) { throw "compile/link failed (exit $LASTEXITCODE); see $cmdPath" }
     if ($splashBuildPath) {
         & cmd.exe /c "`"$splashBuildPath`""
         if ($LASTEXITCODE -ne 0) { throw "splash extractor build failed (exit $LASTEXITCODE); see $splashBuildPath" }
     }
-} finally { $env:PVZ2_XBOX_REPO = $previousSource }
+} finally {
+    $env:PVZ2_XBOX_REPO = $previousSource
+    $env:PVZ2_JIT_IMAGE = $previousImage
+}
 
 $splashPath = Join-Path $root 'assets\splashscreen.png'
 if ($Obb -and $haveZstd) {
@@ -363,14 +414,7 @@ if ($LASTEXITCODE -ne 0) { throw "makeappx failed" }
 
 if (-not $NoSign) {
     Write-Host "== signing =="
-    $cert = Get-ChildItem Cert:\CurrentUser\My |
-        Where-Object { $_.Subject -eq $Publisher -and $_.NotAfter -gt (Get-Date).AddDays(30) -and $_.HasPrivateKey } |
-        Sort-Object NotAfter -Descending |
-        Select-Object -First 1
-    if (-not $cert) {
-        throw "No signing certificate with a private key for $Publisher. Import the existing trusted PFX, or run scripts\setup-signing.ps1 -CreateNew on a new environment. See docs/building.md."
-    }
-    $cer = Join-Path $OutDir "PvZ2Reflourished.Phase0.cer"
+    $cer = Join-Path $OutDir "PvZ2Reflourished.cer"
     Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null
     # Use the certificate store directly; never export a private key with a fixed password.
     $signArgs = @("sign", "/fd", "SHA256", "/sha1", $cert.Thumbprint, "/s", "My")
@@ -393,7 +437,6 @@ if (-not $NoSign) {
 Write-Host ""
 Write-Host "package : $msix"
 if (-not $PcUwp) {
-    Write-Host "cert    : $(Join-Path $OutDir 'PvZ2Reflourished.Phase0.cer')  (public signing certificate)"
     Write-Host "deploy  : scripts\xbox-run.ps1 -Deploy -Package `"$msix`" -ExpectedVersion $Version"
 }
 

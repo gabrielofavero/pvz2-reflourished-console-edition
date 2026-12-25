@@ -143,7 +143,7 @@ int xbox_fulltrust_main(void)
     while (!g_quit) {
         pump();
         xbox_render_frame(g_seconds, &m,
-                            "DIAGNOSTICS COMPLETE (full trust) - LocalState\\phase0-report.json");
+                            "DIAGNOSTICS COMPLETE (full trust) - LocalState\\host-report.json");
         if (xbox_render_present(1) < 0) break;
         g_seconds += 1.0f / 60.0f;
         xbox_pad pad;

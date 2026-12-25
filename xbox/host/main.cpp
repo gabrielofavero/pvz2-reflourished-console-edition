@@ -61,7 +61,7 @@ void boot_trace(const char *step)
     wchar_t path[MAX_PATH];
     size_t i = 0;
     while (dir[i] && i + 20 < _countof(path)) { path[i] = dir[i]; i++; }
-    const wchar_t *name = L"phase0-boot.txt";
+    const wchar_t *name = L"host-boot.txt";
     for (size_t j = 0; name[j] && i + 1 < _countof(path); ++j) path[i++] = name[j];
     path[i] = 0;
 

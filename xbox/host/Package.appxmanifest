@@ -5,8 +5,7 @@
        * TargetDeviceFamily must be Windows.Xbox. A Windows.Universal package
          installs but the shell refuses to launch it (0x87E10006, "we no longer
          support ...").
-       * No capabilities and no restricted capabilities: this is an AppContainer
-         UWP app, like the other homebrew on the console.
+       * The optional Xbox JIT uses the codeGeneration capability in AppContainer.
        * EntryPoint is only a class id; the app drives itself from wWinMain with
          CoreApplication::Run, so nothing has to be registered for it.
      __PUBLISHER__, __VERSION__ and __EXE__ are substituted by scripts/build-xbox-package.ps1. -->
@@ -57,6 +56,7 @@
   <!-- privateNetworkClientServer: the app listens on TCP 27500 so the PC can read
        its report; the portal cannot read files from sideloaded packages here. -->
   <Capabilities>
+    <!-- JIT capability -->
     <Capability Name="internetClient" />
     <Capability Name="privateNetworkClientServer" />
   </Capabilities>

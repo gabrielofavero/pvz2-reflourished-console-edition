@@ -120,7 +120,7 @@ function build-pc {
 function Get-DevXboxPackages([string]$Directory) {
     if (Test-Path -LiteralPath $Directory -PathType Container) {
         Get-ChildItem -LiteralPath $Directory -Filter 'PvZ2Reflourished*_x64.appx' -File |
-            Where-Object { $_.Name -match '^PvZ2Reflourished(?:\.Phase0)?_\d+\.\d+\.\d+\.\d+_x64\.appx$' }
+            Where-Object { $_.Name -match '^PvZ2Reflourished_\d+\.\d+\.\d+\.\d+_x64\.appx$' }
     }
 }
 
@@ -224,6 +224,22 @@ function import-xbox {
     }
 }
 
+Set-Alias -Name deploy-xbox -Value import-xbox
+
+function extract-logs-xbox {
+    [CmdletBinding()]
+    param(
+        [string]$ConsoleIp = 'xbox',
+        [int]$Port = 11443,
+        [string]$OutDir,
+        [string]$PackageFullName,
+        [string]$User,
+        [securestring]$Password
+    )
+
+    & (Join-Path $pvz2Dev.Root 'scripts\extract-logs-xbox.ps1') @PSBoundParameters
+}
+
 function build-xbox {
     [CmdletBinding()]
     param(
@@ -239,6 +255,23 @@ function build-xbox {
     )
 
     Build-DevUwp @PSBoundParameters
+}
+
+function build-xbox-jit {
+    [CmdletBinding()]
+    param(
+        [version]$Version,
+        [string]$ConsoleIp = 'xbox',
+        [string]$Layout,
+        [string]$AngleDir,
+        [string]$Obb,
+        [string]$StartupCdnArchive,
+        [string]$SmokeRunId,
+        [ValidateRange(1,86400)][int]$SmokeMaxSeconds,
+        [switch]$PackageOnly
+    )
+
+    Build-DevUwp @PSBoundParameters -Jit
 }
 
 function build-pc-uwp {
@@ -269,6 +302,7 @@ function Build-DevUwp {
         [string]$SmokeRunId,
         [int]$SmokeMaxSeconds,
         [switch]$PcUwp,
+        [switch]$Jit,
         [switch]$PackageOnly
     )
 
@@ -342,7 +376,7 @@ function Build-DevUwp {
         }
         Build-DevUwpPackage -Scripts $scripts -OutDir $outDir -ConsoleIp $ConsoleIp -Version $Version `
             -Layout $Layout -Hooks $hooks -Zlib $zlib -Obb $Obb -StartupCdnArchive $StartupCdnArchive -AngleDir $AngleDir `
-            -SmokeRunId $SmokeRunId -SmokeMaxSeconds $SmokeMaxSeconds -PcUwp:$PcUwp -PackageOnly:$PackageOnly
+            -SmokeRunId $SmokeRunId -SmokeMaxSeconds $SmokeMaxSeconds -PcUwp:$PcUwp -Jit:$Jit -PackageOnly:$PackageOnly
     } finally {
         $outputLock.Dispose()
     }
@@ -350,7 +384,7 @@ function Build-DevUwp {
 
 function Build-DevUwpPackage {
     param($Scripts, $OutDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir,
-        [string]$SmokeRunId, [int]$SmokeMaxSeconds, [switch]$PcUwp, [switch]$PackageOnly)
+        [string]$SmokeRunId, [int]$SmokeMaxSeconds, [switch]$PcUwp, [switch]$Jit, [switch]$PackageOnly)
 
     $pendingDir = Join-Path $outDir 'pending'
     $tools = @{ Msys2Root = $pvz2Dev.Msys2Root; WorkRoot = $pvz2Dev.WorkRoot }
@@ -393,7 +427,7 @@ function Build-DevUwpPackage {
         & (Join-Path $scripts 'build-xbox-package.ps1') -Version $Version -OutDir $outDir -PackageDir $packageDir -ZlibSource $zlib `
             -AotDll (Join-Path $guestDir 'pvz2_native.dll') -RealGuestImage (Join-Path $guestDir 'pvz2_guest.img') `
             -AotExecDll (Join-Path $probeDir 'snx_probe_image.dll') -GuestImage (Join-Path $probeDir 'snx_probe.img') `
-            -AngleDir $AngleDir -Obb $Obb -StartupCdnArchive $StartupCdnArchive -PcUwp:$PcUwp
+            -AngleDir $AngleDir -Obb $Obb -StartupCdnArchive $StartupCdnArchive -PcUwp:$PcUwp -Jit:$Jit
         $builtPackage = Join-Path $packageDir $packageName
         if ($PcUwp) {
             if (Test-Path -LiteralPath $package -PathType Leaf) {

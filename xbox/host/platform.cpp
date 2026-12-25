@@ -144,7 +144,7 @@ void xbox_log_start(void)
         wchar_t la[MAX_PATH];
         DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", la, _countof(la));
         if (n > 0 && n < _countof(la)) {
-            swprintf_s(g_dir, L"%s\\PvZ2ReflourishedPhase0", la);
+            swprintf_s(g_dir, L"%s\\PvZ2Reflourished", la);
             CreateDirectoryW(g_dir, nullptr);
         } else {
             wchar_t tmp[MAX_PATH];
@@ -154,12 +154,12 @@ void xbox_log_start(void)
                 OutputDebugStringW(L"Xbox host: nowhere to write\n");
                 return;
             }
-            swprintf_s(g_dir, L"%sPvZ2ReflourishedPhase0", tmp);
+            swprintf_s(g_dir, L"%sPvZ2Reflourished", tmp);
             CreateDirectoryW(g_dir, nullptr);
         }
     }
     wchar_t path[MAX_PATH];
-    swprintf_s(path, L"%s\\phase0.log", g_dir);
+    swprintf_s(path, L"%s\\host.log", g_dir);
     g_log = _wfopen(path, L"wb");   /* bytes: the caller already wrote UTF-8 */
     if (!g_log) {
         OutputDebugStringW(L"Xbox host: the log could not be opened\n");
@@ -400,7 +400,7 @@ void xbox_report(const xbox_metrics *m)
 
     if (!g_dir[0]) return;
     wchar_t path[MAX_PATH];
-    swprintf_s(path, L"%s\\phase0-report.json", g_dir);
+    swprintf_s(path, L"%s\\host-report.json", g_dir);
     FILE *f = _wfopen(path, L"wb");
     if (!f) {
         xbox_log("report: cannot open %s", xbox_utf8(path));

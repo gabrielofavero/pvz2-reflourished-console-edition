@@ -95,7 +95,7 @@ Silent Store and Zen Garden replays verified shelf navigation and scroll, native
 
 The Pause and Turbo fixture verified the focus paths, direct Resume shortcuts, modal press isolation, and the scoped Turbo callback. The live desktop gameplay replays stalled before reaching the prompts. Xbox installation, system keyboard and browser UI, controller reconnect, and live gameplay checks at 1080p and 4K remain pending with the console off.
 
-Signed development package **0.16.66.0** is in `out/dev-xbox/pending/PvZ2Reflourished.Phase0_0.16.66.0_x64.appx`. Local checks verified the manifest version, package signature, and packaged host hash. The previous signed packages remain available until Xbox deployment can be verified.
+Signed development package **0.16.66.0** is in the pending deployment directory. Local checks verified the manifest version, package signature, and packaged host hash. The previous signed packages remain available until Xbox deployment can be verified.
 
 ## Phase 2 · Inwards button icons
 

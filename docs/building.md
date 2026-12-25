@@ -23,7 +23,7 @@ From PowerShell in the repository:
 # Windows package only; installation is a separate option.
 .\build.ps1 -Target Windows
 
-# Provision signing for a NEW Xbox development environment.
+# Provision signing using the existing public certificate (see below).
 # If an existing trusted PFX is available, import it instead (see below).
 .\scripts\setup-signing.ps1 -CreateNew
 
@@ -162,7 +162,7 @@ after building if the current shell is not elevated, then verifies the installed
 identity, version and executable hash. Running from an elevated shell avoids
 the extra prompt.
 
-Xbox uses `PvZ2Reflourished`, publisher `CN=PvZ2ReflourishedPhase0`, and family
+Xbox uses `PvZ2Reflourished`, the signing certificate subject as publisher, and family
 **`PvZ2Reflourished_1c7sm03v380bp`**. Reuse the existing signing key when moving
 between PCs:
 
@@ -175,8 +175,9 @@ Signing uses the current user's certificate store directly. The build exports
 only the public `.cer`, never a PFX with a hard-coded password. The certificate's
 subject must match the package publisher and it must contain a valid private key.
 A lost private key cannot be reconstructed from source or a public certificate.
-For a fresh development environment `-CreateNew` creates a key with the same
-publisher and package family. Microsoft documents that Xbox Device Portal app
+For a fresh development environment, copy the public certificate to
+`out/dev-xbox/PvZ2Reflourished.cer` before running `-CreateNew`, or supply its
+subject with `-Publisher`. The script checks the publisher ID against the Xbox family. Microsoft documents that Xbox Device Portal app
 deployment does not require supplying the signing certificate separately;
 Windows Desktop and IoT do. See the
 [Device Portal app deployment API](https://learn.microsoft.com/en-us/windows/uwp/debug-test-perf/device-portal-api-core#install-an-app).
@@ -204,16 +205,44 @@ removed. Build without installation to retain a pending signed package:
 .\build.ps1 -Target Xbox
 # Later, from the development shell:
 . .\dev.ps1
-import-xbox -ConsoleIp xbox
+deploy-xbox -ConsoleIp xbox
 ```
 
-The existing interactive commands remain available: dot-source `dev.ps1`, then
-run `build-pc-uwp` or `build-xbox`. They install by default; `-PackageOnly` builds
-without deployment. `build-pc` is the separate portable desktop host.
+Dot-source `dev.ps1` and run `build-xbox` for AOT only or `build-xbox-jit` for
+AOT with the runtime fallback. Both accept the same options. These commands
+and `build-pc-uwp` install by default. Use `-PackageOnly` to build without
+deployment. `build-pc` is the separate portable desktop host.
+
+### Xbox logs
+
+After dot-sourcing `dev.ps1`, `extract-logs-xbox` pulls the installed app's
+LocalState files through Device Portal into `out\console\xbox-logs\<version>\`.
+It retrieves available files including `host.log`, `host-report.json`, and
+`jit-translations.log`. The early boot trace uses `host-boot.txt` in the
+package's temporary folder. `-ConsoleIp`, `-Port`, `-PackageFullName`, and
+`-OutDir` override the target and destination; `scripts/extract-logs-xbox.ps1`
+is the standalone entry point.
+
+To download the files manually, open `https://xbox:11443/`, choose
+**File explorer** from the portal's tool menu, then **LocalAppData** -> the
+`PvZ2Reflourished` package -> **LocalState**, and download the files. The
+equivalent REST request is:
+
+```powershell
+$full = (curl.exe -k -sS "https://xbox:11443/api/app/packagemanager/packages" | ConvertFrom-Json).InstalledPackages |
+    Where-Object PackageRelativeId -eq 'PvZ2Reflourished_1c7sm03v380bp!App' |
+    Sort-Object { [version]"$($_.Version.Major).$($_.Version.Minor).$($_.Version.Build).$($_.Version.Revision)" } -Descending |
+    Select-Object -First 1 -ExpandProperty PackageFullName
+curl.exe -k -sS -o host.log "https://xbox:11443/api/filesystem/apps/file?knownfolderid=LocalAppData&packagefullname=$([uri]::EscapeDataString($full))&filename=host.log&path=%5CLocalState"
+```
+
+`host.log` is recreated at each launch and flushed line by line, so it can be
+read while the app is running. `jit-translations.log` is appended only by
+`build-xbox-jit` builds.
 
 ## Detached compatibility audits
 
-Phase 0 provides a Windows PowerShell 5.1-compatible entry point and requires
+The audit runner provides a Windows PowerShell 5.1-compatible entry point and requires
 Python 3.10 or later (already required by setup). It never builds or deploys
 missing prerequisites. Dot-source from any directory; custom work roots use
 the same build configuration as the other development commands:
@@ -646,6 +675,32 @@ guest, and stop before packaging if any of its 99 sorting and layout cases fail.
 the coverage checks, and saved-profile replay acceptance.
 
 ### AOT completeness and JIT discovery
+
+Only `build-xbox-jit` requests the `codeGeneration` capability. On startup it executes a
+small generated function to check the console's permission. Look for
+`JIT: fallback enabled` in `host.log`. AOT dispatch misses in verified guest
+executable sections can then compile to x64 on demand. The fallback handles
+integer instructions, common loads and stores, and branches and calls. It
+keeps up to 2,048 blocks per launch. Unsupported instructions and failed
+allocations retain the guest stop and log the failing PC.
+
+The host appends addresses, instruction counts and generated byte counts to
+`LocalState\jit-translations.log`. Each launch records the hashes of the guest
+image and DLL. Collect the log before replacing your local guest build.
+`extract-logs-xbox` retrieves it alongside `host.log` and
+`host-report.json`; the direct request is:
+
+```powershell
+./scripts/xbox-run.ps1 -JitLogPath out/console/jit-translations.log
+python tools/xbox_jit.py D:/snx/dev-xbox-guest out/console/jit-findings.json --log out/console/jit-translations.log
+python tools/aot_audit.py review out/console/jit-findings.json out/reviewed-hints --select 1
+```
+
+Choose the finding IDs from the collected report. The collector deduplicates
+addresses from matching launches and checks executable section boundaries.
+Pass the reviewed directory to `scripts/build-guest.ps1 -Hints` for an AOT
+rebuild, then replay the affected route. The desktop audit's JIT backend
+continues to use ScarletNX.
 
 The developer probe emits immediate native stop records with the service number,
 PC, caller LR, current route context and final hook count. Unsupported services,

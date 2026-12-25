@@ -148,8 +148,6 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
             (!menu_has_type(cpu, widget, GAME_HUD_TURBO_TYPE) || !gameplay_hud_visible(cpu, widget))) continue;
         auto target = gameplay_hud_target(widget, control.button, menu_surface_bounds(bounds, source, dest));
         if (control.button == GAME_MENU_B) target.anchor = GAME_MENU_SHOVEL_PROMPT;
-        if (control.button == GAME_MENU_VIEW || control.button == GAME_MENU_MENU)
-            target.anchor = GAME_MENU_TOP_CENTER;
         menu_register_control(view, target, view->surface);
         if (control.button == GAME_MENU_B) view->gameplay.shovel_enabled = target.enabled;
     }

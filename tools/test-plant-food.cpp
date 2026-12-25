@@ -30,7 +30,14 @@ static void food_callback(void *cpu, unsigned long long pc)
         delivered = *(const gameplay_pointer *)startup_host_ptr(cpu, x[1]);
         ++collected;
         break;
-    case 0x5beb44: x[0] = base + 0x4000; break; // HUD lookup
+    case 0x5beb44: {
+        const auto *name = static_cast<const char *>(startup_host_ptr(cpu, x[0])) + 1;
+        if (!strcmp(name, "UIPlantfood")) x[0] = base + 0x4000;
+        else if (!strcmp(name, "UIPauseButton")) x[0] = base + 0x5000;
+        else if (!strcmp(name, "UIFastForwardButton")) x[0] = base + 0x6000;
+        else x[0] = 0;
+        break;
+    }
     case GAME_HUD_UI_ANCHORED_BOUNDS: {
         const int32_t bounds[] = {50, 600, 220, 100};
         memcpy(startup_host_ptr(cpu, x[8]), bounds, sizeof bounds);
@@ -119,10 +126,20 @@ int main()
     pointer(base + 0x256a0d8, base + 0x1000);
     pointer(base + 0x4000, base + GAME_HUD_FOOD_TYPE);
     pointer(base + GAME_HUD_FOOD_TYPE + GAME_HUD_VISIBLE_VFUNC, base + 0x1000);
+    pointer(base + 0x6000, base + GAME_HUD_TURBO_TYPE);
+    pointer(base + GAME_HUD_TURBO_TYPE + GAME_HUD_VISIBLE_VFUNC, base + 0x1000);
     const int32_t source[] = {0, 0, 1280, 720};
     for (int height : {720, 2160}) {
         const int32_t dest[] = {0, 0, height * 16 / 9, height};
         game_menu_view view = {};
+        view.surface = {0, 0, (float)dest[2], (float)dest[3]};
+        gameplay_capture_hud(cpu, &view, source, dest, 0);
+        require_food(view.target_count == 3 &&
+                     view.targets[0].button == GAME_MENU_MENU && view.targets[0].anchor == GAME_MENU_OVERLAP &&
+                     view.targets[1].button == GAME_MENU_VIEW && view.targets[1].anchor == GAME_MENU_OVERLAP &&
+                     view.targets[2].button == GAME_MENU_Y && view.targets[2].anchor == GAME_MENU_SHOVEL_PROMPT,
+                     "Pause and Fast Forward use the upper-left anchor beside the Plant Food rim prompt");
+        view = {};
         view.surface = {0, 0, (float)dest[2], (float)dest[3]};
         gameplay_capture_food(cpu, &view, source, dest);
         require_food(view.target_count == 1 && view.targets[0].button == GAME_MENU_Y &&

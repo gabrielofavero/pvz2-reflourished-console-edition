@@ -298,8 +298,6 @@ class GameSurfaceOverlay {
         if (target.anchor == GAME_MENU_STORE_PROMPT) {
             x = bounds.x + bounds.w * 0.20f - w * 0.5f;
             y = bounds.y + bounds.h * 0.25f - h * 0.5f;
-        } else if (target.anchor == GAME_MENU_TOP_CENTER) {
-            x = bounds.x + (bounds.w - w) * 0.5f;
         } else if (dialog_close) {
             // Center B on the upper-left rim of the X button, inside the tab's top edge.
             x = bounds.x + bounds.w * 0.10f - w * 0.5f;
