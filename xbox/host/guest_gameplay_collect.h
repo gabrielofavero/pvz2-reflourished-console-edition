@@ -76,7 +76,7 @@ static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
     const gameplay_pointer pointer = {gameplay_drag_token, 0, x, y, x, y, {}, GAME_TOUCH_MOVE};
     const uint64_t event = startup_guest_ptr(cpu, &pointer);
 
-    uint64_t nearby = 0;
+    uint64_t nearby = 0, bomb = 0;
     float nearest_distance = 0, nearby_x = 0, nearby_y = 0;
     uint64_t hovered;
     if (!gameplay_find_pickup(cpu, [&](uint64_t object) {
@@ -102,7 +102,8 @@ static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
                 return false;
             }
             const unsigned long long hit_args[] = {object, event};
-            if (menu_query(cpu, GAME_COLLECT_HIT, hit_args, 2) & 1) return true;
+            const bool hit = (menu_query(cpu, GAME_COLLECT_HIT, hit_args, 2) & 1) != 0;
+            if (hit && type != GAME_COLLECT_SUN_BOMB_TYPE) return true;
             if (!(menu_read_int(cpu, object + GAME_COLLECT_BOUNDS_FLAGS) & GAME_COLLECT_BOUNDS_VALID))
                 return false;
 
@@ -112,8 +113,16 @@ static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
             const float top = (float)menu_read_int(cpu, bounds + 4);
             const int width = menu_read_int(cpu, bounds + 8);
             const int height = menu_read_int(cpu, bounds + 12);
-            if (width <= 0 || height <= 0 ||
-                board_x < left - pickup_padding || board_x >= left + width + pickup_padding ||
+            if (width <= 0 || height <= 0) return false;
+            if (type == GAME_COLLECT_SUN_BOMB_TYPE) {
+                // Require a native hit in the middle half of each axis. A direct hit
+                // on ordinary sun takes priority even if the bomb was visited first.
+                if (hit && !bomb && fabsf(board_x - (left + width * 0.5f)) <= width * 0.25f &&
+                    fabsf(board_y - (top + height * 0.5f)) <= height * 0.25f)
+                    bomb = object;
+                return false;
+            }
+            if (board_x < left - pickup_padding || board_x >= left + width + pickup_padding ||
                 board_y < top - pickup_padding || board_y >= top + height + pickup_padding) return false;
 
             const float dx = board_x - game_grid_clamp(board_x, left, left + width);
@@ -128,6 +137,7 @@ static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
             return false;
         }, &hovered)) return false;
     if (hovered) return gameplay_pointer_event(cpu, move, hovered, GAME_TOUCH_MOVE, x, y);
+    if (bomb) return gameplay_pointer_event(cpu, move, bomb, GAME_TOUCH_MOVE, x, y);
     // The native pointer handler checks the hit again, so send the pickup's center.
     return !nearby || gameplay_pointer_event(cpu, move, nearby, GAME_TOUCH_MOVE,
         (int)(nearby_x * grid.app_scale), (int)(nearby_y * grid.app_scale));

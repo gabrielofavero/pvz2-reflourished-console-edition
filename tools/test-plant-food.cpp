@@ -6,7 +6,9 @@
 #undef main
 #include <vector>
 
-static bool visited, native_hit;
+static bool native_hit;
+static unsigned visited, pickup_count = 1;
+static uint64_t delivered_pickup;
 static unsigned collected, fed, bought;
 static bool planted = true;
 static gameplay_pointer delivered;
@@ -16,10 +18,10 @@ static void food_callback(void *cpu, unsigned long long pc)
     auto *x = cpu_x(cpu);
     const uint64_t base = kGuestModules[2].base;
     switch (pc - base) {
-    case GAME_COLLECT_ITERATOR: visited = false; break;
-    case GAME_COLLECT_HAS_NEXT: x[0] = !visited; break;
-    case GAME_COLLECT_REFERENCE: x[0] = base + 0x3000; break;
-    case GAME_COLLECT_NEXT: visited = true; break;
+    case GAME_COLLECT_ITERATOR: visited = 0; break;
+    case GAME_COLLECT_HAS_NEXT: x[0] = visited < pickup_count; break;
+    case GAME_COLLECT_REFERENCE: x[0] = base + 0x3000 + visited * 8; break;
+    case GAME_COLLECT_NEXT: ++visited; break;
     case MENU_RESOLVE_HANDLE:
         *(uint64_t *)startup_host_ptr(cpu, x[8]) = menu_read_pointer(cpu, x[1]);
         break;
@@ -30,6 +32,7 @@ static void food_callback(void *cpu, unsigned long long pc)
         memcpy(startup_host_ptr(cpu, x[8]), startup_host_ptr(cpu, x[0] + GAME_COLLECT_CACHED_BOUNDS), 16);
         break;
     case GAME_COLLECT_POINTER:
+        delivered_pickup = x[0];
         delivered = *(const gameplay_pointer *)startup_host_ptr(cpu, x[1]);
         ++collected;
         break;
@@ -100,7 +103,7 @@ int main()
                                            (y - PLAY_GRID_TOP) / PLAY_GRID_CELL_H), "native pickup callback succeeds");
         require_food(collected == expected, "expected pickup inside or outside assisted bounds");
     };
-    for (unsigned type : {GAME_COLLECT_SUN_TYPE, GAME_COLLECT_SUN_BOMB_TYPE, GAME_COLLECT_COIN_TYPE, GAME_COLLECT_FOOD_TYPE,
+    for (unsigned type : {GAME_COLLECT_SUN_TYPE, GAME_COLLECT_COIN_TYPE, GAME_COLLECT_FOOD_TYPE,
                           GAME_COLLECT_GEM_TYPE, GAME_COLLECT_TICKET_TYPE, GAME_COLLECT_MINT_TYPE,
                           GAME_COLLECT_CROWN_TYPE, GAME_COLLECT_SPROUT_TYPE, GAME_COLLECT_PRESENT_TYPE}) {
         pointer(pickup, base + type);
@@ -132,13 +135,34 @@ int main()
         }
     }
     pointer(pickup, base + GAME_COLLECT_SUN_BOMB_TYPE);
-    integer(pickup + GAME_COLLECT_SUN_BOMB_FALLING, 1);
-    integer(pickup + GAME_COLLECT_BOUNDS_FLAGS, GAME_COLLECT_BOUNDS_VALID);
-    collect_at(421, 310, 0);
+    for (float scale : {1.0f, 2.5f}) {
+        gameplay_native.grid.app_scale = scale;
+        integer(pickup + GAME_COLLECT_BOUNDS_FLAGS, GAME_COLLECT_BOUNDS_VALID);
+        integer(pickup + GAME_COLLECT_SUN_BOMB_FALLING, 1);
+        native_hit = true;
+        collect_at(510, 310, 0);
+        integer(pickup + GAME_COLLECT_SUN_BOMB_FALLING, 0);
+        collect_at(510, 310, 1);
+        collect_at(506, 314, 1);
+        collect_at(504, 310, 0);
+        collect_at(510, 316, 0);
+        integer(pickup + GAME_COLLECT_BOUNDS_FLAGS, 0);
+        collect_at(510, 310, 0);
+        integer(pickup + GAME_COLLECT_BOUNDS_FLAGS, GAME_COLLECT_BOUNDS_VALID);
+        native_hit = false;
+        collect_at(421, 310, 0);
+        collect_at(510, 310, 0);
+    }
+    const uint64_t sun = base + 0x2200;
+    pointer(base + 0x3008, sun);
+    pointer(sun, base + GAME_COLLECT_SUN_TYPE);
+    memcpy(startup_host_ptr(cpu, sun + GAME_COLLECT_CACHED_BOUNDS), bounds, sizeof bounds);
+    integer(sun + GAME_COLLECT_BOUNDS_FLAGS, GAME_COLLECT_BOUNDS_VALID);
+    pickup_count = 2;
     native_hit = true;
-    collect_at(510, 310, 0);
-    integer(pickup + GAME_COLLECT_SUN_BOMB_FALLING, 0);
     collect_at(510, 310, 1);
+    require_food(delivered_pickup == sun, "ordinary sun wins when both pickups are directly under the cursor");
+    pickup_count = 1;
     native_hit = false;
     pointer(pickup, base + 0x23c7f10); // CollectableSeedPacket
     collect_at(421, 310, 0);
