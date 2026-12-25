@@ -2,6 +2,11 @@
 #ifndef PVZ2_GAME_TUTORIAL_H
 #define PVZ2_GAME_TUTORIAL_H
 
+enum {
+    TRANSITION_OVERLAY_TYPE = 0x24c3e80,
+    TRANSITION_OVERLAY_ACTIVE = 0xf8,
+};
+
 static uint64_t startup_tutorial_read_pointer(void *cpu, uint64_t address)
 {
     uint64_t value = 0;
@@ -44,7 +49,7 @@ static int startup_tutorial_draw_flag(void *cpu, uint8_t **draw_flag)
             for (unsigned i = 0; i < 64 && node && node != manager + 8; ++i) {
                 const uint64_t widget = startup_tutorial_read_pointer(cpu, node + 0x10);
                 const uint64_t type = startup_tutorial_read_pointer(cpu, widget);
-                if (type == pvz2 + 0x24c3e80) transition = widget; /* TransitionOverlayWidget */
+                if (type == pvz2 + TRANSITION_OVERLAY_TYPE) transition = widget;
                 if (type == pvz2 + 0x24bc2c0) busy = widget; /* BusyAnimationManager */
                 if (transition && busy) break;
                 node = startup_tutorial_read_pointer(cpu, node + 8);
@@ -54,7 +59,7 @@ static int startup_tutorial_draw_flag(void *cpu, uint8_t **draw_flag)
             if (!transition || !busy) return 1;
             memcpy(&busy_requests, startup_host_ptr(cpu, busy + 0x110), sizeof busy_requests);
             if (busy_requests || !*(const uint8_t *)startup_host_ptr(cpu, busy + 0x115) ||
-                !*(const uint8_t *)startup_host_ptr(cpu, transition + 0xf8)) return 1;
+                !*(const uint8_t *)startup_host_ptr(cpu, transition + TRANSITION_OVERLAY_ACTIVE)) return 1;
             if (!startup_has_code(finish_transition) || !startup_has_code(hide_busy_animation)) return 1;
 
             /* The tutorial choice can become modal before the loading widgets finish.

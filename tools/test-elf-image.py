@@ -57,6 +57,30 @@ class JumpTableTests(unittest.TestCase):
         struct.pack_into("<6B", image, 0xA00, 0, 0, 35, 40, 47, 53)
         return image
 
+    def interpolation_switch(self):
+        # libPVZ2.so+0x1884758, with the table relocated into the fixture.
+        image = bytearray(0x1000)
+        struct.pack_into("<6I", image, 0x40,
+                         0x710020BF, 0x1E223871, 0xBD400472, 0xBD400490,
+                         0x1E311821, 0x540002C9)
+        struct.pack_into("<6I", image, 0xAC,
+                         0x90000003, 0x91280063, 0x38654863, 0x10000064,
+                         0x8B238883, 0xD61F0060)
+        image[0xA00:0xA09] = bytes((115, 101, 93, 75, 72, 59, 51, 38, 122))
+        return image
+
+    def test_distant_guard_with_interpolation_before_branch(self):
+        tables = relative_jump_tables(self.interpolation_switch(), 0, [(0, 0x900)])
+        self.assertEqual(tables, {0xC0: [0x15C, 0x190, 0x1B0, 0x1E4, 0x1F0,
+                                         0x238, 0x258, 0x290, 0x2AC]})
+
+    def test_interpolation_guard_rejects_modified_flags_or_selector(self):
+        for word in (0x1E202000, 0x2A0003E5):  # fcmp s0,s0 or mov w5,w0
+            with self.subTest(word=word):
+                image = self.interpolation_switch()
+                struct.pack_into("<I", image, 0x48, word)
+                self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {})
+
     def test_compact_table_with_distant_64_bit_guard(self):
         self.assertEqual(relative_jump_tables(self.distant_compact_switch(), 0, [(0, 0x900)]),
                          {0x514: [0x518, 0x5A4, 0x5B8, 0x5D4, 0x5EC]})

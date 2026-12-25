@@ -973,7 +973,22 @@ static void menu_capture_confirmation(void *cpu, game_menu_view *view, const int
 #include "guest_almanac.h"
 #include "guest_store.h"
 
-static void startup_capture_main_menu(void *cpu, game_menu_view *view, bool collect_info_art = false)
+static bool menu_transition_active(void *cpu, uint64_t manager)
+{
+    const uint64_t end = manager + 8;
+    uint64_t node = menu_read_pointer(cpu, end + 8);
+    for (unsigned i = 0; i < 128 && node && node != end; ++i) {
+        const uint64_t widget = menu_read_pointer(cpu, node + 16);
+        if (menu_has_type(cpu, widget, TRANSITION_OVERLAY_TYPE))
+            return menu_flag(cpu, widget, TRANSITION_OVERLAY_ACTIVE);
+        node = menu_read_pointer(cpu, node + 8);
+    }
+    return false;
+}
+
+enum class menu_capture_pass { input, before_draw, after_draw };
+
+static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capture_pass pass = menu_capture_pass::input)
 {
     memset(view, 0, sizeof *view);
     if (!startup.menu_layout_supported) return;
@@ -981,7 +996,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, bool coll
         view->screen = "keyboard";
         return;
     }
-    view->collect_info_art = collect_info_art;
+    view->collect_info_art = pass == menu_capture_pass::before_draw;
     __try {
         const uint64_t title = menu_visible_title(cpu);
         const uint64_t app = menu_read_pointer(cpu,
@@ -989,6 +1004,9 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, bool coll
         if (!app) return;
         const uint64_t manager = menu_read_pointer(cpu, app + MAP_APP_MANAGER);
         if (!menu_has_type(cpu, manager, MENU_MANAGER_TYPE)) return;
+        // The outgoing widgets can remain actionable while the native fade covers them.
+        // Suppress their focus and glyphs on both sides of the guest draw.
+        if (pass != menu_capture_pass::input && menu_transition_active(cpu, manager)) return;
         int32_t source[4], dest[4];
         memcpy(source, startup_host_ptr(cpu, manager + MENU_MANAGER_UI_RECT), sizeof source);
         menu_read_surface_rect(cpu, manager, dest);

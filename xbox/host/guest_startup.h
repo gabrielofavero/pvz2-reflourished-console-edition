@@ -3465,7 +3465,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             if (draw_flag) *draw_flag = 0;
             game_menu_view view = {0};
             if (video && video->menu_present && (startup.input.menu_pad.device || startup.input.menu_mouse.active))
-                startup_capture_main_menu(cpu, &view, true);
+                startup_capture_main_menu(cpu, &view, menu_capture_pass::before_draw);
             const uint64_t draw_selected = startup_menu_frame_selection(view);
             startup_capture_button_focus(cpu, view, draw_selected);
             startup.narration_glyphs = {};
@@ -3497,7 +3497,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             if (video->menu_present) {
                 view = {};
                 if (startup.input.menu_pad.device || startup.input.menu_mouse.active || startup.menu_announcements || startup.map_events_owner)
-                    startup_capture_main_menu(cpu, &view);
+                    startup_capture_main_menu(cpu, &view, menu_capture_pass::after_draw);
                 const uint64_t selected = startup_menu_frame_selection(view);
                 startup_present_inline_text(view, selected);
                 video->menu_present(video->context, &view, selected, startup.menu_activity);
