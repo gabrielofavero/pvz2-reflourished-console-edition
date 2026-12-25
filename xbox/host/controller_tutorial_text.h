@@ -12,6 +12,10 @@ struct gameplay_advice_instruction {
     std::u32string_view native_text;
 };
 
+// The narrator strips its speaker tags before handing the body to the font renderer.
+#define ESCAPE_ROOT_LESSON U"Press the right stick on Escape Root. Press A on another plant to swap. Press B to cancel."
+static constexpr std::u32string_view escape_root_lesson = ESCAPE_ROOT_LESSON;
+
 static constexpr gameplay_advice_instruction controller_tutorial_instructions[] = {
     {U"[ADVICE_CLICK_SEED_PACKET]", U"Use the left stick or D-pad to move, then press {button} to plant", GAME_MENU_A},
     {U"[ADVICE_CLICK_ON_GRASS]", U"Press {button} on the grass to plant", GAME_MENU_A},
@@ -121,12 +125,12 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
     {U"[POWERUP_IZOMBIE_OCTO_DESCRIPTION]", U"Press A on a cardboard plant to disable it with an octopus in I, Zombie!", GAME_MENU_BUTTONS},
     {U"[POWERUP_IZOMBIE_POTION_DESCRIPTION]", U"Press A on a zombie to boost its health in I, Zombie!", GAME_MENU_BUTTONS},
     {U"[NARRATIVE_BUY_POWERUPS_2]", U"{LONG}Choose a Power Up with LT or RT, then press X and you're in business!", GAME_MENU_BUTTONS},
-    {U"[NARRATIVE_ESCAPEROOT_LOD_1]", U"{NPC_ENTER:winnie}{SAY:winnie}Press the right stick on Escape Root, then press A on another plant to swap them.", GAME_MENU_BUTTONS},
+    {U"[NARRATIVE_ESCAPEROOT_LOD_1]", U"{NPC_ENTER:winnie}{SAY:winnie}" ESCAPE_ROOT_LESSON, GAME_MENU_BUTTONS},
     {U"[NARRATIVE_HOLLY_INTRO_1]", U"{NPC_ENTER:winnie}Press the right stick on Holly Barrier, then press A on the target to launch a barrier leaf.", GAME_MENU_BUTTONS},
     {U"[NARRATIVE_JACKOLANTERN_LOD_1]", U"{NPC_ENTER:winnie}{SAY:winnie}Press the right stick on Jack O' Lantern for a burst of flame.", GAME_MENU_BUTTONS},
     {U"[NARRATIVE_JACKOLANTERN_LOD_2]", U"{SAY:winnie}Keep the right stick pressed for a longer, stronger burst!", GAME_MENU_BUTTONS},
     {U"[NARRATIVE_MISSILETOE_LOD_1]", U"{NPC_ENTER:Winnie}{SAY:Winnie}Press the right stick on Missile Toe to arm her, then press A on the target to fire.", GAME_MENU_BUTTONS},
-    {U"[NARRATIVE_MODERN_19_INTRO_2]", U"{SAY:winnie}Press the right stick on Escape Root, then press A on another plant to swap them!", GAME_MENU_BUTTONS},
+    {U"[NARRATIVE_MODERN_19_INTRO_2]", U"{SAY:winnie}" ESCAPE_ROOT_LESSON, GAME_MENU_BUTTONS},
     {U"[NARRATIVE_RIFT_UNLOCK_1]", U"{NPC_ENTER:winnieicon}{SAY}Select a Thymed Event icon and press A to return to it!", GAME_MENU_BUTTONS},
     {U"[NARRATIVE_RIFT_UNLOCK_2]", U"{SAY:winnieicon}For now, let's return to Adventure.", GAME_MENU_BUTTONS},
     {U"[NARRATIVE_STRAWBURST_LOD_1]", U"{NPC_ENTER:winnie}{SAY:winnie}Press the right stick on Strawburst to fire.", GAME_MENU_BUTTONS},
@@ -136,6 +140,7 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
     {U"[NARRATIVE_HOLIDAY_31_INTRO_12]", U"{SAY:winnie}Press the right stick on Strawburst to fire an explosive projectile.", GAME_MENU_BUTTONS},
     {U"[NARRATIVE_N3XTUNIVERSE_31_INTRO_537]", U"{SAY:missinfo}To defeat him, hold A and move across him rapidly, as with Power Toss.", GAME_MENU_BUTTONS},
 };
+#undef ESCAPE_ROOT_LESSON
 
 static const gameplay_advice_instruction *controller_tutorial_instruction(std::u32string_view key)
 {

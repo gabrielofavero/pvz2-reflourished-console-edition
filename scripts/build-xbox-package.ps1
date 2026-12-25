@@ -96,7 +96,7 @@ Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\mouse.png') -Destination 
 Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\corner.png') -Destination (Join-Path $stage 'Assets\SelectionCorner.png')
 Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\arrow.png') -Destination (Join-Path $stage 'Assets\LawnArrow.png')
 $buttons = New-Item -ItemType Directory -Path (Join-Path $stage 'Assets\Buttons')
-foreach ($button in @('00 A', '01 B', '02 X', '03 Y', '13 Left Stick Down Arrow Above', '18 Right Stick Down Arrow Above', '19 Left Stick Press', '21 LT', '22 RT', '23 LB', '24 RB', '25 View', '26 Menu')) {
+foreach ($button in @('00 A', '01 B', '02 X', '03 Y', '13 Left Stick Down Arrow Above', '18 Right Stick Down Arrow Above', '19 Left Stick Press', '20 Right Stick Press', '21 LT', '22 RT', '23 LB', '24 RB', '25 View', '26 Menu')) {
     Copy-Item -LiteralPath (Join-Path $root "assets\buttons\$button.png") -Destination $buttons.FullName
 }
 

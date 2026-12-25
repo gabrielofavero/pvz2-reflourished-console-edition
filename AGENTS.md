@@ -22,6 +22,9 @@
 
 # Controller UI visual checks
 
+- When creating or editing any label, prompt, tutorial, or dialogue that names
+  a controller input, always use the matching controller artwork inline at
+  the input's position in the text.
 - Before changing a shared prompt, text hook, overlay, or viewport transform,
   identify the affected screens and compare against the last accepted captures
   or the screen-specific requirements in `docs/plans/done/ui-improvement-pack-1.md`.

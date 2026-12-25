@@ -118,6 +118,8 @@ static void startup_capture_narration_inline_text(void *cpu, uint64_t actor)
 
 static void startup_present_inline_text(game_menu_view &view, uint64_t selected)
 {
+    if (view.inline_notice.inline_widget == startup.narration_glyphs.actor)
+        view.narration_glyphs = startup.narration_glyphs;
     const auto &drawn = startup.menu_inline_drawn;
     if (!drawn.kind) return;
     const auto *target = menu_inline_target(view, selected);
@@ -406,16 +408,33 @@ static uint64_t menu_inline_make_run(void *cpu, uint64_t font, uint64_t color, s
     return menu_inline_call(cpu, INLINE_LAYOUT_LINE, args, 4, &layout, positions, 3) ? layout : 0;
 }
 
-static bool menu_inline_draw_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
-                                  game_menu_rect line, float baseline, const char32_t *text,
-                                  bool center_in_rect)
+struct menu_inline_line {
+    uint64_t left, right;
+    game_menu_inline_glyph art;
+
+    bool draw(void *cpu, uint64_t graphics) const
+    {
+        return art.kind && (!left || menu_inline_draw_layout(cpu, left, graphics)) &&
+               (!right || menu_inline_draw_layout(cpu, right, graphics));
+    }
+
+    void release(void *cpu) const
+    {
+        menu_inline_free_layout(cpu, left);
+        menu_inline_free_layout(cpu, right);
+    }
+};
+
+static menu_inline_line menu_inline_prepare_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
+                                                 game_menu_rect line, float baseline, const char32_t *text,
+                                                 bool center_in_rect, unsigned button)
 {
-    if (!(line.w > 0)) return false;
+    if (!(line.w > 0)) return {};
     constexpr std::u32string_view token = U"{button}";
     const std::u32string_view instruction = text;
     const size_t at = instruction.find(token);
     if (at == std::u32string_view::npos || instruction.find(token, at + token.size()) != std::u32string_view::npos)
-        return false;
+        return {};
     auto before = instruction.substr(0, at), after = instruction.substr(at + token.size());
     while (!before.empty() && before.back() == U' ') before.remove_suffix(1);
     while (!after.empty() && after.front() == U' ') after.remove_prefix(1);
@@ -423,12 +442,13 @@ static bool menu_inline_draw_line(void *cpu, uint64_t font, uint64_t graphics, u
     const uint64_t left = menu_inline_make_run(cpu, font, color, before, baseline, rect);
     const uint64_t right = menu_inline_make_run(cpu, font, color, after, baseline, rect);
     const auto a = menu_inline_measure_layout(cpu, left), b = menu_inline_measure_layout(cpu, right);
-    bool drawn = false;
+    menu_inline_line prepared{left, right, {}};
     if ((before.empty() || a.address) && (after.empty() || b.address) && (a.address || b.address)) {
         const float upper = a.address && b.address ? fminf(a.ink.y, b.ink.y) : a.address ? a.ink.y : b.ink.y;
         const float lower = a.address && b.address ? fmaxf(a.ink.y + a.ink.h, b.ink.y + b.ink.h) :
                             a.address ? a.ink.y + a.ink.h : b.ink.y + b.ink.h;
-        const float glyph_h = lower - upper, glyph_w = glyph_h * INLINE_ART_WIDTH / INLINE_ART_HEIGHT;
+        const float glyph_h = lower - upper;
+        const float glyph_w = button == GAME_MENU_RS ? glyph_h * 145 / 157 : glyph_h * INLINE_ART_WIDTH / INLINE_ART_HEIGHT;
         const float measured_space = menu_inline_space(cpu, font);
         // Some native fonts do not report a space advance for an inline image.
         const float space = measured_space > 0 ? measured_space : glyph_h * 0.25f;
@@ -442,14 +462,72 @@ static bool menu_inline_draw_line(void *cpu, uint64_t font, uint64_t graphics, u
             if (a.address) menu_inline_move_layout(a, scale, start - a.ink.x * scale, baseline);
             if (b.address) menu_inline_move_layout(b, scale,
                 start + (start_width + glyph_w + space - b.ink.x) * scale, baseline);
-            drawn = (!a.address || menu_inline_draw_layout(cpu, left, graphics)) &&
-                    (!b.address || menu_inline_draw_layout(cpu, right, graphics));
-            if (drawn) startup.menu_inline_drawn = art;
+            prepared.art = art;
+            prepared.art.button = button;
         }
     }
-    menu_inline_free_layout(cpu, left);
-    menu_inline_free_layout(cpu, right);
+    return prepared;
+}
+
+static bool menu_inline_draw_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
+                                  game_menu_rect line, float baseline, const char32_t *text,
+                                  bool center_in_rect)
+{
+    const auto prepared = menu_inline_prepare_line(cpu, font, graphics, color, line, baseline, text,
+                                                   center_in_rect, startup.menu_inline_target.button);
+    const bool drawn = prepared.draw(cpu, graphics);
+    if (drawn) startup.menu_inline_drawn = prepared.art;
+    prepared.release(cpu);
     return drawn;
+}
+
+static bool menu_inline_escape_root(void *cpu)
+{
+    const auto *x = cpu_x(cpu);
+    const uint64_t actor = x[20];
+    if (x[3] != actor + DIALOG_ACTOR_TEXT || menu_narration_guest_text(cpu, x[3]) != escape_root_lesson)
+        return false;
+    constexpr unsigned required = (1u << GAME_MENU_RS) | (1u << GAME_MENU_A) | (1u << GAME_MENU_B);
+    if (!startup.video || (startup.video->inline_glyphs & required) != required) return false;
+    startup_capture_narration_inline_text(cpu, actor);
+    if (!menu_inline_matches(cpu, GAME_MENU_INLINE_NARRATION, actor)) return false;
+
+    // R02 supplies a centered text rectangle for the body, separate from the advance hint.
+    int32_t rect[4];
+    memcpy(rect, startup_host_ptr(cpu, x[2]), sizeof rect);
+    if (rect[2] <= 0 || rect[3] <= 0) return false;
+    static constexpr struct { unsigned button; const char32_t *text; } lines[] = {
+        {GAME_MENU_RS, U"Press {button} on Escape Root."},
+        {GAME_MENU_A, U"Press {button} on another plant to swap."},
+        {GAME_MENU_B, U"Press {button} to cancel."},
+    };
+    menu_inline_line prepared[_countof(lines)] = {};
+    const float height = rect[3] / (float)_countof(lines);
+    bool ready = true;
+    for (unsigned i = 0; i < _countof(lines); ++i) {
+        const game_menu_rect row = {(float)rect[0], rect[1] + i * height, (float)rect[2], height};
+        prepared[i] = menu_inline_prepare_line(cpu, x[0], x[1], x[6], row, row.y + height * 0.5f,
+                                               lines[i].text, true, lines[i].button);
+        ready &= prepared[i].art.kind != 0;
+    }
+    // Fall back to readable native text as a whole if any of the three rows cannot fit.
+    if (ready) {
+        startup.narration_glyphs.actor = actor;
+        for (unsigned i = 0; i < _countof(lines); ++i)
+            if (prepared[i].draw(cpu, x[1])) startup.narration_glyphs.lines[i] = prepared[i].art;
+    }
+    for (const auto &row : prepared) row.release(cpu);
+    return ready;
+}
+
+static void menu_draw_narration_body(void *cpu, unsigned long long pc)
+{
+    const uint64_t continuation = kGuestModules[3].base + DIALOG_RFL_NARRATION_BODY_RETURN;
+    if (cpu_x(cpu)[30] == continuation && menu_inline_escape_root(cpu)) {
+        cpu_u64(cpu, SNX_CPU_PC, continuation);
+        return;
+    }
+    ((void (*)(void *, unsigned long long))startup.menu_native_narration_body)(cpu, pc);
 }
 
 static bool menu_inline_font_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,

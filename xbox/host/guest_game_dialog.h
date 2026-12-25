@@ -17,6 +17,7 @@ enum {
     DIALOG_NARRATION_INSTRUCTION_RETURN = 0x1115260, DIALOG_NARRATION_FONT_DRAW = 0x16b3a3c,
     // R02 calls the font renderer indirectly at 0x472fac for [CLICK_TO_CONTINUE].
     DIALOG_RFL_NARRATION_INSTRUCTION_RETURN = 0x472fb0,
+    DIALOG_NARRATION_BODY_DRAW = 0x16b41f4, DIALOG_RFL_NARRATION_BODY_RETURN = 0x472ec8,
     DIALOG_TRANSLATE = 0x14a2f54, DIALOG_DELETE_STRING_DATA = 0x531570,
     DIALOG_HOT_CONFIRM_TYPE = 0x237a280, DIALOG_HOT_TUTORIAL_TYPE = 0x2428280,
     DIALOG_AWARD_TYPE = 0x24d0c90, DIALOG_DEFEAT_TYPE = 0x248d010,
@@ -176,9 +177,13 @@ static void menu_draw_narration_font(void *cpu, unsigned long long pc)
     ((void (*)(void *, unsigned long long))startup.menu_native_narration_font)(cpu, pc);
 }
 
+static void menu_draw_narration_body(void *cpu, unsigned long long pc);
+
 static void startup_set_narration_inline_drawing(bool install)
 {
     if (!startup.menu_layout_supported) return;
+    menu_set_guest_hook(kGuestModules[2].base + DIALOG_NARRATION_BODY_DRAW, (void *)menu_draw_narration_body,
+                        &startup.menu_native_narration_body, install);
     menu_set_guest_hook(kGuestModules[2].base + DIALOG_NARRATION_FONT_DRAW, (void *)menu_draw_narration_font,
                         &startup.menu_native_narration_font, install);
 }

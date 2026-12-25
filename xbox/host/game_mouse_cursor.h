@@ -75,7 +75,7 @@ class GameSurfaceOverlay {
     enum { sprite, fill, dot, clipped_sprite, focus_sprite, mower_progress, shovel_progress };
     Image mouse_{}, corner_{}, lawn_arrow_{}, buttons_[GAME_MENU_BUTTONS]{};
     Image footer_[3]{}, events_label_{}, events_stick_{}, loading_{}, unavailable_{};
-    Image almanac_scroll_label_{};
+    Image almanac_scroll_label_{}, right_stick_press_{};
     AnnouncementDownload announcement_download_;
     std::vector<Banner> banners_;
     unsigned banner_ = 0;
@@ -334,7 +334,7 @@ class GameSurfaceOverlay {
     void draw_glyph_ink(unsigned button, game_menu_rect bounds, game_menu_rect clip, int width, int height) const
     {
         if (button >= GAME_MENU_BUTTONS || bounds.w <= 0 || bounds.h <= 0 || clip.w <= 0 || clip.h <= 0) return;
-        const auto &art = buttons_[button];
+        const auto &art = button == GAME_MENU_RS ? right_stick_press_ : buttons_[button];
         if (!art.texture || art.width <= 4 || art.height <= 4) return;
         // Restore the two pixels of PNG padding on each edge around the visible ink.
         const float sx = bounds.w / (art.width - 4), sy = bounds.h / (art.height - 4);
@@ -580,6 +580,7 @@ public:
         footer_[1] = load(L"Assets\\AnnouncementsBack.png");
         footer_[2] = load(L"Assets\\AnnouncementsNews.png");
         events_stick_ = load(L"Assets\\Buttons\\19 Left Stick Press.png");
+        right_stick_press_ = load(L"Assets\\Buttons\\20 Right Stick Press.png");
         events_label_ = load(L"Assets\\MapEvents.png");
         almanac_scroll_label_ = load(L"Assets\\AlmanacScrollDetails.png");
         loading_ = load(L"Assets\\AnnouncementsLoading.png");
@@ -593,6 +594,8 @@ public:
     {
         unsigned available = 0;
         if (!ready_) return available;
+        if (right_stick_press_.texture && right_stick_press_.width == 149 && right_stick_press_.height == 161)
+            available |= 1u << GAME_MENU_RS;
         for (const unsigned button : {GAME_MENU_A, GAME_MENU_B, GAME_MENU_X, GAME_MENU_Y})
             if (buttons_[button].texture && buttons_[button].width == 143 && buttons_[button].height == 151)
                 available |= 1u << button;
@@ -706,6 +709,8 @@ public:
         const auto &inline_label = view.inline_label;
         if (inline_label.kind)
             draw_glyph_ink(inline_label.button, inline_label.bounds, inline_label.clip, width, height);
+        for (const auto &glyph : view.narration_glyphs.lines)
+            if (glyph.kind) draw_glyph_ink(glyph.button, glyph.bounds, glyph.clip, width, height);
         const auto &header_hint = view.chooser_header_hint;
         if (header_hint.enabled)
             draw_glyph_ink(header_hint.button, header_hint.bounds, header_hint.hit_bounds, width, height);

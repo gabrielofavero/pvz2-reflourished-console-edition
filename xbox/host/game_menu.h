@@ -96,6 +96,11 @@ struct game_menu_inline_glyph {
     game_menu_rect bounds, clip;
 };
 
+struct game_narration_glyphs {
+    uint64_t actor;
+    game_menu_inline_glyph lines[3];
+};
+
 enum {
     GAME_MENU_FOCUS_NONE, GAME_MENU_FOCUS_TITLE, GAME_MENU_FOCUS_EDITOR,
     GAME_MENU_FOCUS_CONFIRMATION, GAME_MENU_FOCUS_PAUSE, GAME_MENU_FOCUS_GAME_DIALOG,
@@ -141,6 +146,7 @@ typedef struct {
     /* Native UI coordinates mapped to top-left surface coordinates. */
     game_menu_rect surface;
     game_menu_inline_glyph inline_label;
+    game_narration_glyphs narration_glyphs;
     game_menu_target inline_notice;
     float scale;
     game_menu_target targets[GAME_MENU_TARGETS];

@@ -561,10 +561,12 @@ typedef struct {
     void *menu_native_list_draw[2];
     void *menu_native_button_draw, *menu_native_button_icon, *menu_native_button_text;
     void *menu_native_world_draw, *menu_native_narration_font;
+    void *menu_native_narration_body;
     void *menu_native_text_draw, *menu_native_tutorial_translate;
     uint64_t menu_world_drawing, menu_inline_button, menu_inline_button_drawing;
     game_menu_target menu_inline_target;
     game_menu_inline_glyph menu_inline_drawn;
+    game_narration_glyphs narration_glyphs;
     game_menu_rect menu_inline_transform, menu_inline_clip;
     uint64_t menu_face_widget, menu_button_drawing, menu_empty_heart_widget, menu_pause_volume_label;
     game_menu_rect menu_face_icon;
@@ -3459,6 +3461,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
                 startup_capture_main_menu(cpu, &view, true);
             const uint64_t draw_selected = startup_menu_frame_selection(view);
             startup_capture_button_focus(cpu, view, draw_selected);
+            startup.narration_glyphs = {};
             startup_capture_inline_text(cpu, view, draw_selected);
             startup_capture_menu_highlight(cpu, view);
             menu_draw_flags hidden_widgets = {};
