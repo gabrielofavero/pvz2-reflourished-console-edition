@@ -535,8 +535,9 @@ typedef struct {
     float snowball_launch_time;
     double snowball_press_time;
     uint64_t chooser_pending_remove;
+    uint64_t chooser_bank_owner, chooser_bank_packet;
     struct {
-        uint64_t owner, plant, selection;
+        uint64_t owner, plant, selection, unlock_type;
         int scroll;
     } chooser_details;
     uint64_t level_map_owner, level_map_selected;

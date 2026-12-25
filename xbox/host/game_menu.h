@@ -158,6 +158,7 @@ typedef struct {
     bool collect_info_art;
     game_menu_rect viewport, scrollbar;
     game_menu_target chooser_header_hint;
+    uint64_t chooser_bank_slot;
     bool chooser_slot_offer, chooser_plant_details;
     float scroll, scroll_min, scroll_max;
     int modal, settings, settings_subpage, free_scroll, scroll_with_dpad;

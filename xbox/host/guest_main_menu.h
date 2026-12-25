@@ -1440,12 +1440,17 @@ static int startup_update_main_menu(void *cpu)
         startup.level_map_owner = 0;
         startup.chooser_pending_remove = 0;
         chooser_clear_plant_focus();
+        chooser_clear_bank_focus();
         startup.menu_focus[GAME_MENU_FOCUS_CHOOSER_SLOT] = {};
         return 1;
     }
+    const auto &mouse = startup.input.menu_mouse;
+    if (mouse.active && startup.chooser_bank_owner) {
+        chooser_clear_bank_focus();
+        startup.chooser_pending_remove = 0;
+    }
     game_menu_view view;
     startup_capture_main_menu(cpu, &view);
-    const auto &mouse = startup.input.menu_mouse;
     if (mouse.active) {
         const unsigned row = game_menu_hover_row(view, mouse.x, mouse.y);
         startup.menu_selection_group = view.selection_group;
@@ -1474,6 +1479,8 @@ static int startup_update_main_menu(void *cpu)
         if (!leave_plant_details) return 1;
     }
     chooser_update_focus_state(view);
+    if (view.chooser_plant_details && chooser_profile_owns_plant(cpu, startup.chooser_details.unlock_type))
+        return chooser_leave_plant_details(cpu, view, startup.menu_selections[GAME_MENU_LIST_CHOOSER], true);
     if (view.announcements) return startup_update_announcements(cpu, &view, intent);
     startup.menu_announcements = 0;
     if (view.map_events.open) return menu_update_map_events(view, intent);
@@ -1542,6 +1549,10 @@ static int startup_update_main_menu(void *cpu)
         selected = game_menu_step(&view, view.preferred_row, 0);
     selection->selected = selected;
     if (view.selection_group == GAME_MENU_LIST_CHOOSER) {
+        if (startup.chooser_bank_owner == view.owner && !view.chooser_bank_slot) {
+            chooser_clear_plant_focus();
+            return chooser_return_to_grid(cpu, view, *selection);
+        }
         constexpr unsigned detail_buttons = (1u << GAME_MENU_A) | (1u << GAME_MENU_B);
         if (view.chooser_plant_details &&
             (!view.focus.selected || intent.step || intent.adjust || (intent.pressed & detail_buttons)))
@@ -1552,15 +1563,20 @@ static int startup_update_main_menu(void *cpu)
         }
     }
     const game_menu_target *action = menu_target(&view, selected, intent.pressed);
+    if (view.chooser_bank_slot && (intent.step || intent.adjust > 0)) startup.chooser_pending_remove = 0;
     if (!action && startup.chooser_pending_remove) {
         const auto *remove = menu_target(&view, selected, 1u << GAME_MENU_B);
+        if (view.chooser_bank_slot) {
+            const auto *bank_remove = menu_target(&view, selected, 1u << GAME_MENU_A);
+            if (bank_remove && bank_remove->widget == startup.chooser_pending_remove) remove = bank_remove;
+        }
         if (!remove || remove->widget != startup.chooser_pending_remove) startup.chooser_pending_remove = 0;
         else if (menu_read_int(cpu, remove->action_argument + CHOOSER_CARD_STATE) == CHOOSER_SLOT_PLANT) action = remove;
     }
     if (action) {
         startup.menu_activity = 1;
         if (action->action_pc && startup_has_code(action->action_pc)) {
-            if (view.selection_group == GAME_MENU_LIST_CHOOSER) return chooser_run_action(cpu, *action, selected);
+            if (view.selection_group == GAME_MENU_LIST_CHOOSER) return chooser_run_action(cpu, view, *action, *selection);
             const unsigned long long args[] = {action->listener, action->action_argument};
             if (action->action_pc == map_call_entry(DIALOG_NPC_CLICK)) {
                 // The last narration line may start a board/chooser transition
