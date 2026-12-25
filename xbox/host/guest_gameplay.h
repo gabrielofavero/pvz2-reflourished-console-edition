@@ -232,20 +232,20 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         if (!gameplay_hover_collect(cpu, state.aim_x, state.aim_y)) return 0;
     }
     if (!board.seed_count) return gameplay_cancel_preview(cpu, state);
-    if (input.confirm) {
-        state.preview_seed = 0;
-        return gameplay_apply_plant(cpu, board.board, state.seed, state.column, state.row, GAME_PLAY_PLANT);
-    }
-
     const uint64_t seed = board.seed_ids[state.seed];
     const bool ready = (board.seed_ready & (1u << state.seed)) != 0;
-    if (state.preview_seed == seed && state.preview_column == state.column && state.preview_row == state.row &&
-        state.preview_ready == ready) return 1;
-    state.preview_seed = seed;
+    if (!input.confirm && state.preview_seed == seed && state.preview_column == state.column &&
+        state.preview_row == state.row && state.preview_ready == ready) return 1;
+
+    const unsigned action = input.confirm ? GAME_PLAY_PLANT : GAME_PLAY_PREVIEW;
+    if (!gameplay_apply_plant(cpu, board.board, state.seed, state.column, state.row, action)) return 0;
+    // A rejected placement keeps the native drag alive, including Intensive Carrot's revival ghosts.
+    // Keep it cancellable until the guest actually releases the packet.
+    state.preview_seed = input.confirm && !gameplay_native.preview ? 0 : seed;
     state.preview_column = state.column;
     state.preview_row = state.row;
     state.preview_ready = ready;
-    return gameplay_apply_plant(cpu, board.board, state.seed, state.column, state.row, GAME_PLAY_PREVIEW);
+    return 1;
 }
 
 #endif
