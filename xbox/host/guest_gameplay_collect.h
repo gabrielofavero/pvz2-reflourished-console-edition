@@ -6,13 +6,27 @@ enum {
     GAME_COLLECT_ITERATOR = 0x11beef0, GAME_COLLECT_ITERATOR_TYPE = 0x48,
     GAME_COLLECT_HAS_NEXT = 0x14ea3cc, GAME_COLLECT_REFERENCE = 0x14ea38c,
     GAME_COLLECT_NEXT = 0x14ea3b0, GAME_COLLECT_DESTROY = 0x14ea1fc,
-    GAME_COLLECT_SUN_TYPE = 0x2395208, GAME_COLLECT_COIN_TYPE = 0x23bb9b8,
+    GAME_COLLECT_TICKET_TYPE = 0x2388a48, GAME_COLLECT_SUN_TYPE = 0x2395208,
+    GAME_COLLECT_GEM_TYPE = 0x2399d48, GAME_COLLECT_COIN_TYPE = 0x23bb9b8,
+    GAME_COLLECT_SUN_BOMB_TYPE = 0x23c96b0, GAME_COLLECT_PRESENT_TYPE = 0x23ca528,
     GAME_COLLECT_FOOD_TYPE = 0x24250b8,
+    GAME_COLLECT_CROWN_TYPE = 0x242c6c8, GAME_COLLECT_MINT_TYPE = 0x24bbd68,
+    GAME_COLLECT_SPROUT_TYPE = 0x24d5ce0,
     GAME_COLLECT_FLAGS = 0x88, GAME_COLLECT_UNAVAILABLE = 0xd0, GAME_COLLECT_LEVEL_REWARD = 0x100,
     GAME_COLLECT_STATE = 0x90, GAME_COLLECT_IN_FLIGHT = 1,
+    GAME_COLLECT_SUN_BOMB_FALLING = 0x1c8,
     GAME_COLLECT_CACHED_BOUNDS = 0x58, GAME_COLLECT_BOUNDS_FLAGS = 0x68, GAME_COLLECT_BOUNDS_VALID = 4,
     GAME_COLLECT_BOUNDS = 0xa0, GAME_COLLECT_POINTER = 0x64f804, GAME_COLLECT_HIT = 0x64f86c,
 };
+
+// Replanted pads its controller pickup rectangle by 100 units on an 80-unit tile.
+static constexpr float pickup_padding = 1.25f * PLAY_GRID_CELL_W;
+
+static bool gameplay_pickup_available(void *cpu, uint64_t object)
+{
+    return object && !(menu_read_int(cpu, object + GAME_COLLECT_FLAGS) & GAME_COLLECT_UNAVAILABLE) &&
+           menu_read_int(cpu, object + GAME_COLLECT_STATE) != GAME_COLLECT_IN_FLIGHT;
+}
 
 template <typename Matches>
 static bool gameplay_find_pickup(void *cpu, Matches matches, uint64_t *found, bool unique = false)
@@ -36,9 +50,7 @@ static bool gameplay_find_pickup(void *cpu, Matches matches, uint64_t *found, bo
     for (unsigned i = 0; i < 256 && menu_query(cpu, GAME_COLLECT_HAS_NEXT, iter_args, 1); ++i) {
         const uint64_t ref = menu_query(cpu, GAME_COLLECT_REFERENCE, iter_args, 1);
         const uint64_t object = ref ? menu_reflected_object(cpu, ref) : 0;
-        if (object &&
-            !(menu_read_int(cpu, object + GAME_COLLECT_FLAGS) & GAME_COLLECT_UNAVAILABLE) &&
-            menu_read_int(cpu, object + GAME_COLLECT_STATE) != GAME_COLLECT_IN_FLIGHT && matches(object)) {
+        if (gameplay_pickup_available(cpu, object) && matches(object)) {
             if (*found) {
                 *found = 0;
                 break;
@@ -64,20 +76,34 @@ static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
     const gameplay_pointer pointer = {gameplay_drag_token, 0, x, y, x, y, {}, GAME_TOUCH_MOVE};
     const uint64_t event = startup_guest_ptr(cpu, &pointer);
 
-    // Replanted pads its controller pickup rectangle by 100 units on an 80-unit tile.
-    constexpr float pickup_padding = 1.25f * PLAY_GRID_CELL_W;
     uint64_t nearby = 0;
     float nearest_distance = 0, nearby_x = 0, nearby_y = 0;
     uint64_t hovered;
     if (!gameplay_find_pickup(cpu, [&](uint64_t object) {
-            const bool can_assist = menu_has_type(cpu, object, GAME_COLLECT_SUN_TYPE) ||
-                                    menu_has_type(cpu, object, GAME_COLLECT_COIN_TYPE) ||
-                                    menu_has_type(cpu, object, GAME_COLLECT_FOOD_TYPE);
-            if (!can_assist) return false;
+            // Interactive seed packets and level rewards have separate input paths.
+            if (menu_read_int(cpu, object + GAME_COLLECT_FLAGS) & GAME_COLLECT_LEVEL_REWARD) return false;
+            const uint64_t type = menu_read_pointer(cpu, object) - kGuestModules[2].base;
+            switch (type) {
+            case GAME_COLLECT_SUN_BOMB_TYPE:
+                // The guest clears this field on landing. Collecting earlier detonates the bomb.
+                if (menu_read_int(cpu, object + GAME_COLLECT_SUN_BOMB_FALLING)) return false;
+                break;
+            case GAME_COLLECT_SUN_TYPE:
+            case GAME_COLLECT_COIN_TYPE:
+            case GAME_COLLECT_FOOD_TYPE:
+            case GAME_COLLECT_GEM_TYPE:
+            case GAME_COLLECT_TICKET_TYPE:
+            case GAME_COLLECT_MINT_TYPE:
+            case GAME_COLLECT_CROWN_TYPE:
+            case GAME_COLLECT_SPROUT_TYPE:
+            case GAME_COLLECT_PRESENT_TYPE:
+                break;
+            default:
+                return false;
+            }
             const unsigned long long hit_args[] = {object, event};
             if (menu_query(cpu, GAME_COLLECT_HIT, hit_args, 2) & 1) return true;
-            if ((menu_read_int(cpu, object + GAME_COLLECT_FLAGS) & GAME_COLLECT_LEVEL_REWARD) ||
-                !(menu_read_int(cpu, object + GAME_COLLECT_BOUNDS_FLAGS) & GAME_COLLECT_BOUNDS_VALID))
+            if (!(menu_read_int(cpu, object + GAME_COLLECT_BOUNDS_FLAGS) & GAME_COLLECT_BOUNDS_VALID))
                 return false;
 
             // The native hit test refreshes this rectangle when the pickup moves.
@@ -132,9 +158,10 @@ static void gameplay_capture_level_reward(void *cpu, game_menu_view *view, uint6
 
     gameplay_capture_lawn(play, grid, source, dest);
     play.reward = reward;
-    play.reward_bounds = {(bounds[0] - PLAY_GRID_LEFT) / (float)PLAY_GRID_CELL_W,
-                          (bounds[1] - PLAY_GRID_TOP) / (float)PLAY_GRID_CELL_H,
-                          bounds[2] / (float)PLAY_GRID_CELL_W, bounds[3] / (float)PLAY_GRID_CELL_H};
+    play.reward_bounds = {(bounds[0] - PLAY_GRID_LEFT - pickup_padding) / PLAY_GRID_CELL_W,
+                          (bounds[1] - PLAY_GRID_TOP - pickup_padding) / PLAY_GRID_CELL_H,
+                          (bounds[2] + 2 * pickup_padding) / PLAY_GRID_CELL_W,
+                          (bounds[3] + 2 * pickup_padding) / PLAY_GRID_CELL_H};
     // The native pointer callback still expects a point inside the pickup's hit rectangle.
     play.reward_touch_x = (int)((bounds[0] + bounds[2] * 0.5f) * grid.app_scale);
     play.reward_touch_y = (int)((bounds[1] + bounds[3] * 0.5f) * grid.app_scale);

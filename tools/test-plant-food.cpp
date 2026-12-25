@@ -26,6 +26,9 @@ static void food_callback(void *cpu, unsigned long long pc)
     case MENU_REFLECTION_TYPE: x[0] = 1; break;
     case MENU_REFLECTION_OBJECT: x[0] = menu_read_pointer(cpu, x[1]); break;
     case GAME_COLLECT_HIT: x[0] = native_hit; break;
+    case 0x1004: // Native reward bounds
+        memcpy(startup_host_ptr(cpu, x[8]), startup_host_ptr(cpu, x[0] + GAME_COLLECT_CACHED_BOUNDS), 16);
+        break;
     case GAME_COLLECT_POINTER:
         delivered = *(const gameplay_pointer *)startup_host_ptr(cpu, x[1]);
         ++collected;
@@ -82,7 +85,7 @@ int main()
         GAME_COLLECT_NEXT, GAME_COLLECT_DESTROY, MENU_RESOLVE_HANDLE, MENU_RELEASE_HANDLE,
         MENU_REFLECTION_TYPE, MENU_REFLECTION_OBJECT, GAME_COLLECT_HIT, GAME_COLLECT_POINTER,
         0x5beb44, GAME_HUD_UI_ANCHORED_BOUNDS, MENU_UI_HIT_TEST,
-        GAME_HUD_FOOD_HIT_TEST, GAME_HUD_FOOD_BUY_BOUNDS, 0x1000,
+        GAME_HUD_FOOD_HIT_TEST, GAME_HUD_FOOD_BUY_BOUNDS, 0x1000, 0x1004,
         PLAY_PLANT_AT_CELL, PLAY_APPLY_FOOD_AT_POSITION, GAME_HUD_FOOD_BUY};
     for (unsigned pc : entries) dispatch[pc / 4] = (void *)food_callback;
     pointer(base + MENU_REFLECTION_SLOT, base + 0x1000);
@@ -97,7 +100,9 @@ int main()
                                            (y - PLAY_GRID_TOP) / PLAY_GRID_CELL_H), "native pickup callback succeeds");
         require_food(collected == expected, "expected pickup inside or outside assisted bounds");
     };
-    for (unsigned type : {GAME_COLLECT_SUN_TYPE, GAME_COLLECT_COIN_TYPE, GAME_COLLECT_FOOD_TYPE}) {
+    for (unsigned type : {GAME_COLLECT_SUN_TYPE, GAME_COLLECT_SUN_BOMB_TYPE, GAME_COLLECT_COIN_TYPE, GAME_COLLECT_FOOD_TYPE,
+                          GAME_COLLECT_GEM_TYPE, GAME_COLLECT_TICKET_TYPE, GAME_COLLECT_MINT_TYPE,
+                          GAME_COLLECT_CROWN_TYPE, GAME_COLLECT_SPROUT_TYPE, GAME_COLLECT_PRESENT_TYPE}) {
         pointer(pickup, base + type);
         for (float scale : {1.0f, 2.5f}) {
             gameplay_native.grid.app_scale = scale;
@@ -110,6 +115,9 @@ int main()
             collect_at(510, 219, 0);
             integer(pickup + GAME_COLLECT_FLAGS, GAME_COLLECT_LEVEL_REWARD);
             collect_at(421, 310, 0);
+            native_hit = true;
+            collect_at(510, 310, 0);
+            native_hit = false;
             integer(pickup + GAME_COLLECT_FLAGS, GAME_COLLECT_UNAVAILABLE);
             collect_at(421, 310, 0);
             integer(pickup + GAME_COLLECT_FLAGS, 0);
@@ -123,6 +131,17 @@ int main()
             native_hit = false;
         }
     }
+    pointer(pickup, base + GAME_COLLECT_SUN_BOMB_TYPE);
+    integer(pickup + GAME_COLLECT_SUN_BOMB_FALLING, 1);
+    integer(pickup + GAME_COLLECT_BOUNDS_FLAGS, GAME_COLLECT_BOUNDS_VALID);
+    collect_at(421, 310, 0);
+    native_hit = true;
+    collect_at(510, 310, 0);
+    integer(pickup + GAME_COLLECT_SUN_BOMB_FALLING, 0);
+    collect_at(510, 310, 1);
+    native_hit = false;
+    pointer(pickup, base + 0x23c7f10); // CollectableSeedPacket
+    collect_at(421, 310, 0);
     pointer(base + 0x256a0d8, base + 0x1000);
     pointer(base + 0x4000, base + GAME_HUD_FOOD_TYPE);
     pointer(base + GAME_HUD_FOOD_TYPE + GAME_HUD_VISIBLE_VFUNC, base + 0x1000);
@@ -234,6 +253,35 @@ int main()
     require_food(!state.holding_food && !state.food_progress && bought == 1 &&
                  !menu_flag(cpu, base + 0x4000, GAME_HUD_FOOD_OFFER_OPEN),
                  "Pause interrupts a purchase before completion");
+    // Exercise the separate level-win capture and cursor through the normal gameplay entry point.
+    const uint64_t app = base + 0x12000, board = view.gameplay.board;
+    integer(board + PLAY_BOARD_PHASE, PLAY_LEVEL_WON);
+    integer(board + PLAY_BOARD_DIMENSIONS, 9);
+    integer(board + PLAY_BOARD_DIMENSIONS + 4, 5);
+    const float app_scale = 2, camera_scale = 1;
+    memcpy(startup_host_ptr(cpu, app + PLAY_APP_SCALE), &app_scale, sizeof app_scale);
+    memcpy(startup_host_ptr(cpu, board + PLAY_BOARD_CAMERA), &camera_scale, sizeof camera_scale);
+    pointer(pickup, base + GAME_COLLECT_GEM_TYPE);
+    pointer(base + GAME_COLLECT_GEM_TYPE + GAME_COLLECT_BOUNDS, base + 0x1004);
+    integer(pickup + GAME_COLLECT_FLAGS, GAME_COLLECT_LEVEL_REWARD);
+    view = {};
+    view.surface = {0, 0, 1280, 720};
+    gameplay_capture_level_reward(cpu, &view, app, board, source, source);
+    require_food(view.gameplay.reward == pickup, "level reward uses the dedicated cursor");
+    state = {};
+    state.board = board;
+    state.reward = pickup;
+    state.aim_x = (419 - PLAY_GRID_LEFT) / (float)PLAY_GRID_CELL_W;
+    state.aim_y = (310 - PLAY_GRID_TOP) / (float)PLAY_GRID_CELL_H;
+    collected = 0;
+    update(14, 0, 0);
+    require_food(!collected, "cursor outside the reward assist range");
+    update(14.05, GAME_MENU_RIGHT, GAME_MENU_RIGHT);
+    require_food(collected == 1 && delivered.action == GAME_TOUCH_DOWN && delivered.x == 1020 && delivered.y == 620,
+                 "nearby reward sends one native press at its scaled center");
+    integer(pickup + GAME_COLLECT_STATE, GAME_COLLECT_IN_FLIGHT);
+    update(14.1, 1u << GAME_MENU_A, 1u << GAME_MENU_A);
+    require_food(collected == 1, "stale reward view cannot collect an in-flight item twice");
     LeaveCriticalSection(&startup.execution);
     DeleteCriticalSection(&startup.execution);
     puts("PASS: pickup guards/scale, HD/4K plus geometry, native Y tap, hold/cancel/buy-once, disabled stock/purchase and device interruption");

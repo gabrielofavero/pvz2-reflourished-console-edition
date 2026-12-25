@@ -195,7 +195,7 @@ static inline bool gameplay_move_reward_cursor(game_gameplay_controller &state, 
 
 static inline bool gameplay_cursor_reached_reward(const game_gameplay_view &view, float x, float y, float dx, float dy)
 {
-    // Intersect the cursor's path with the native pickup rectangle, including stationary hover.
+    // Intersect the cursor's path with the assisted pickup rectangle, including stationary hover.
     const auto &bounds = view.reward_bounds;
     if (bounds.w <= 0 || bounds.h <= 0) return false;
     const float origin[] = {x, y}, delta[] = {dx, dy};

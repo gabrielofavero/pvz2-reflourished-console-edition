@@ -93,7 +93,7 @@ static int gameplay_update_level_reward(void *cpu, const game_menu_view &view, c
         state.aim_x = state.aim_y = 0.5f;
     }
     if (startup.input.count) state.pointer_active = true;
-    if (!play.reward || !pad.enabled || startup.input.count) {
+    if (!pad.enabled || startup.input.count || !gameplay_pickup_available(cpu, play.reward)) {
         gameplay_suspend(state);
         return 1;
     }
