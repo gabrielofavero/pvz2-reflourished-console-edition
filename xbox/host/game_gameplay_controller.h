@@ -70,7 +70,7 @@ static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &
         return input;
     }
 
-    const int first = board.mower_enabled && (board.mower_lanes || state.column < 0) ? -1 : 0;
+    const int first = !board.aiming_plant && board.mower_enabled && (board.mower_lanes || state.column < 0) ? -1 : 0;
     const int previous_column = state.column, previous_row = state.row;
     const bool moved = game_grid_move(state, pad, first, board.columns, board.rows);
     constexpr double food_tap_seconds = 0.25, food_hold_seconds = 1.0;

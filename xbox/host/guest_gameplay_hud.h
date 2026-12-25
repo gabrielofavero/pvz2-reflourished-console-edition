@@ -18,7 +18,7 @@ enum {
     GAME_HUD_IS_POWER_ACTIVE = 0x8e2e60, GAME_HUD_BOARD_CURSOR = 0x408,
     GAME_HUD_SHOVEL_CURSOR = PLAY_CURSOR_SHOVEL, GAME_HUD_FOOD_CURSOR = 0x241d3a0,
     GAME_HUD_BANANA_CURSOR = 0x23aa320, GAME_HUD_MISSILETOE_CURSOR = 0x2437470,
-    GAME_HUD_LAUNCHER_CURSOR = 0x24c6430,
+    GAME_HUD_LAUNCHER_CURSOR = 0x24c6430, GAME_HUD_ESCAPE_ROOT_CURSOR = 0x243f9a0,
 };
 
 static bool gameplay_hud_bounds(void *cpu, uint64_t widget, unsigned offset, game_menu_rect *bounds)
@@ -157,7 +157,8 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
     const uint64_t cursor = menu_read_pointer(cpu, board ? board + GAME_HUD_BOARD_CURSOR : 0);
     view->gameplay.aiming_plant = menu_has_type(cpu, cursor, GAME_HUD_BANANA_CURSOR) ||
         menu_has_type(cpu, cursor, GAME_HUD_MISSILETOE_CURSOR) ||
-        menu_has_type(cpu, cursor, GAME_HUD_LAUNCHER_CURSOR);
+        menu_has_type(cpu, cursor, GAME_HUD_LAUNCHER_CURSOR) ||
+        menu_has_type(cpu, cursor, GAME_HUD_ESCAPE_ROOT_CURSOR);
     view->gameplay.tool_active = view->gameplay.aiming_plant || menu_has_type(cpu, cursor, GAME_HUD_SHOVEL_CURSOR) ||
                                  menu_has_type(cpu, cursor, GAME_HUD_FOOD_CURSOR);
     if (board) {
