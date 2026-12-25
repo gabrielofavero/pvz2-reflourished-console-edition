@@ -132,20 +132,37 @@ Save-ControllerLabel 'AnnouncementsLoading' 'Loading announcements'
 Save-ControllerLabel 'AnnouncementsUnavailable' 'Announcements unavailable'
 Save-ControllerLabel 'AlmanacScrollDetails' 'Scroll details'
 
-function Save-ShellImage([System.Drawing.Image]$image, [string]$name, [int]$width, [int]$height = $width) {
+function Save-ShellImage([System.Drawing.Image]$image, [string]$name, [int]$width, [int]$height = $width, [switch]$Fit) {
     $tile = [System.Drawing.Bitmap]::new($width, $height)
     try {
         $graphics = [System.Drawing.Graphics]::FromImage($tile)
         try {
             $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-            $cropHeight = [single]($image.Width * $height / $width)
-            $cropTop = [single](($image.Height - $cropHeight) / 2)
-            $bounds = [System.Drawing.Rectangle]::new(0, 0, $width, $height)
-            $graphics.DrawImage($image, $bounds, [single]0, $cropTop, [single]$image.Width,
-                               $cropHeight, [System.Drawing.GraphicsUnit]::Pixel)
+            if ($Fit) {
+                $scale = [Math]::Min($width / $image.Width, $height / $image.Height)
+                $drawWidth = $image.Width * $scale
+                $drawHeight = $image.Height * $scale
+                $graphics.DrawImage($image, ($width - $drawWidth) / 2, ($height - $drawHeight) / 2,
+                                    $drawWidth, $drawHeight)
+            } else {
+                $cropHeight = [single]($image.Width * $height / $width)
+                $cropTop = [single](($image.Height - $cropHeight) / 2)
+                $bounds = [System.Drawing.Rectangle]::new(0, 0, $width, $height)
+                $graphics.DrawImage($image, $bounds, [single]0, $cropTop, [single]$image.Width,
+                                   $cropHeight, [System.Drawing.GraphicsUnit]::Pixel)
+            }
         } finally { $graphics.Dispose() }
         $tile.Save((Join-Path $stage "Assets\$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     } finally { $tile.Dispose() }
+}
+
+# UWP centers the launch logo while the host loads its full-screen StartupArtwork.
+$logo = [System.Drawing.Image]::FromFile((Join-Path $root 'assets\logo.png'))
+try {
+    Save-ShellImage $logo 'SplashScreen' 620 300 -Fit
+    Save-ShellImage $logo 'SplashScreen.scale-200' 1240 600 -Fit
+} finally {
+    $logo.Dispose()
 }
 
 $cover = [System.Drawing.Image]::FromFile((Join-Path $app "Assets\reflourished-tile-ensemble.png"))
