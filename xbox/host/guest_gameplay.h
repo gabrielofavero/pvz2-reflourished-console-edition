@@ -17,7 +17,6 @@ static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t boar
     auto &state = startup.gameplay_controller;
     gameplay_capture_mowers(cpu, view, source, dest);
     gameplay_capture_hud(cpu, view, source, dest, state.board == board ? state.power : 0);
-    gameplay_capture_tutorial_advice(cpu, view);
     gameplay_present_cursor(view->gameplay, state);
     gameplay_align_seed_focus(cpu, view->gameplay.seed_focus, gameplay_seed_index(state, view->gameplay), source, dest);
 }

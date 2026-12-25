@@ -116,6 +116,11 @@ int main()
                       "presented inline glyph suppresses the legacy corner badge when A becomes ready");
     startup.menu_inline_drawn = {};
     startup.input.menu_pad.enabled = 0;
+    startup.input.retain_controller_prompts = true;
+    startup_capture_narration_inline_text(cpu, next_actor);
+    require_narration(menu_inline_matches(cpu, GAME_MENU_INLINE_NARRATION, next_actor),
+                      "Guide keeps the inline instruction while controller input is suspended");
+    startup.input.retain_controller_prompts = false;
     startup_capture_narration_inline_text(cpu, next_actor);
     require_narration(!startup.menu_inline_target.inline_glyph, "pointer mode keeps native rendering");
     startup.input.menu_pad.enabled = 1;

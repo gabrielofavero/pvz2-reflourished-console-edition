@@ -548,10 +548,12 @@ typedef struct {
     void *menu_native_title_release, *menu_native_settings_release;
     void *menu_native_editor_keyboard_done;
     uint64_t menu_tap_owner, menu_tap_widget;
+    bool menu_tap_automatic;
     struct {
         uint64_t owner, widget, device;
         unsigned button, action;
         int x, y;
+        bool automatic;
     } menu_touch;
     uint64_t menu_highlight_widget;
     uint64_t menu_hidden_title_quest;

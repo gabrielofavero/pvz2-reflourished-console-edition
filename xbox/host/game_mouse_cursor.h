@@ -296,8 +296,13 @@ class GameSurfaceOverlay {
         float x = bounds.x - w * 0.35f;
         float y = bounds.y - h * 0.33f;
         if (target.anchor == GAME_MENU_STORE_PROMPT) {
-            x = bounds.x + bounds.w * 0.20f - w * 0.5f;
-            y = bounds.y + bounds.h * 0.25f - h * 0.5f;
+            // The cart extends beyond the green frame. Place View just inside its corner.
+            x = bounds.x + bounds.w * 0.12f - w * 0.5f;
+            y = bounds.y + bounds.h * 0.19f - h * 0.5f;
+        } else if (target.anchor == GAME_MENU_BOARD_CORNER) {
+            // Pause and Fast Forward have padding around the visible button frame.
+            x = bounds.x - w * 0.14f;
+            y = bounds.y - h * 0.19f;
         } else if (dialog_close) {
             // Center B on the upper-left rim of the X button, inside the tab's top edge.
             x = bounds.x + bounds.w * 0.10f - w * 0.5f;

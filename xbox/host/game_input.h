@@ -40,7 +40,13 @@ typedef struct {
     struct { int x, y; bool active; } menu_mouse;
     game_edit_field edit_field;
     game_menu_pad menu_pad;
+    bool retain_controller_prompts, pause_requested;
 } game_input_queue;
+
+static inline bool game_controller_prompts(const game_input_queue &queue)
+{
+    return queue.menu_pad.enabled || queue.retain_controller_prompts;
+}
 
 typedef void (*game_input_poll)(void *, game_input_queue *, int *keyboard);
 

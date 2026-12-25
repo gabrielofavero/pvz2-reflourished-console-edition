@@ -19,23 +19,16 @@ static const gameplay_advice_instruction *gameplay_tutorial_instruction(void *cp
     return length < 128 ? controller_tutorial_advice({text, length}) : nullptr;
 }
 
-static void gameplay_capture_tutorial_advice(void *cpu, game_menu_view *view)
+static void gameplay_capture_tutorial_advice(void *cpu, game_menu_view *view, uint64_t board)
 {
-    const uint64_t board = view->gameplay.board;
     const auto &state = startup.gameplay_controller;
-    if (!startup.input.menu_pad.enabled || (state.board == board && state.pointer_active)) return;
+    if (!game_controller_prompts(startup.input) || (state.board == board && state.pointer_active)) return;
     const uint64_t advice = menu_read_pointer(cpu, board + PLAY_BOARD_ADVICE);
     const auto *instruction = gameplay_tutorial_instruction(cpu, advice);
     if (!instruction) return;
 
     view->inline_notice = gameplay_hud_target(advice, instruction->button, view->surface);
     view->inline_notice.inline_glyph = GAME_MENU_INLINE_TUTORIAL_ADVICE;
-    if (instruction->button == GAME_MENU_Y) {
-        for (unsigned i = 0; i < view->target_count; ++i) {
-            auto &target = view->targets[i];
-            if (target.button == GAME_MENU_Y || target.button == GAME_MENU_MENU) target.compact_prompt = 1;
-        }
-    }
 }
 
 #endif

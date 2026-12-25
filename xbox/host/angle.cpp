@@ -307,11 +307,13 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
         if (core_window) {
             activation = core_window.Activated(winrt::auto_revoke,
                 [&state](auto const &, auto const &args) {
-                    state.window_active = args.WindowActivationState() != CoreWindowActivationState::Deactivated;
-                    if (!state.window_active) {
+                    const bool active = args.WindowActivationState() != CoreWindowActivationState::Deactivated;
+                    if (state.window_active && !active) {
+                        state.pause_requested = !state.metrics->game_keyboard && !state.keyboard.visible();
                         state.input_reset = true;
                         set_system_cursor_hidden(state, false);
                     }
+                    state.window_active = active;
                 });
             bind_external_input(state, core_window);
         }

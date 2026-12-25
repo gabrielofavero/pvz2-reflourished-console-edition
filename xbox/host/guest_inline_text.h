@@ -52,7 +52,7 @@ static void startup_capture_inline_text(void *cpu, const game_menu_view &view, u
     startup.menu_inline_target = {};
     startup.menu_inline_button = 0;
     if (!startup.menu_layout_supported || !startup.video || !startup.video->inline_glyphs ||
-        !startup.input.menu_pad.enabled || startup.keyboard || !view.manager) return;
+        !game_controller_prompts(startup.input) || startup.keyboard || !view.manager) return;
     const auto *target = menu_inline_target(view, selected);
     if (!target || !target->widget) return;
     const bool text_only = target->inline_glyph == GAME_MENU_INLINE_TUTORIAL_ADVICE &&

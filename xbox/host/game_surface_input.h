@@ -64,7 +64,7 @@ struct GameSurface {
     bool pointer_down = false, guest_pointer_down = false, pointer_is_mouse = false, mouse_captured = false;
     bool mouse_visible = false, relative_mouse = false, previous_stick_active = false;
     bool system_cursor_hidden = false, cursor_control_failed = false;
-    bool window_active = true, input_reset = false;
+    bool window_active = true, input_reset = false, pause_requested = false;
     CoreWindow::PointerPressed_revoker pointer_pressed;
     CoreWindow::PointerReleased_revoker pointer_released;
     CoreWindow::PointerMoved_revoker pointer_moved;
@@ -412,7 +412,12 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
     queue->menu_mouse = {pointer_pixel(state.mouse_position.X, state.egl.width),
                          pointer_pixel(state.mouse_position.Y, state.egl.height),
                          owns_pointer && !reset && state.mouse_visible};
-    const bool pad_enabled = state.menu_pad_device && owns_pointer && !reset &&
+    // A Guide open/close can occur between polls. Deliver the loss of focus once.
+    queue->pause_requested |= state.pause_requested;
+    state.pause_requested = false;
+    queue->retain_controller_prompts = state.menu_pad_device && !editing && !m.game_keyboard_visible &&
+                                       (!window_ready || reset || queue->pause_requested);
+    const bool pad_enabled = state.menu_pad_device && owns_pointer && !reset && !queue->pause_requested &&
                              !state.pointer_down && !state.guest_pointer_down;
     queue->menu_pad = {state.menu_pad_device, mask, pad.ly, now, pad_enabled, pad.lx, pad.ry};
     m.pad_connected = state.menu_pad_device != 0;

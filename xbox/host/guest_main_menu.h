@@ -1019,6 +1019,9 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, bool coll
             if (!view->owner) menu_capture_seed_chooser(cpu, view, source, dest);
             if (!view->owner) gameplay_capture_level_reward(cpu, view, app, board, source, dest);
             if (!view->owner) menu_capture_gameplay(cpu, view, board, source, dest);
+            // The lawn can still draw its advice behind the native Pause dialog.
+            if (view->gameplay.board || view->focus.group == GAME_MENU_FOCUS_PAUSE)
+                gameplay_capture_tutorial_advice(cpu, view, board);
             return;
         }
         if (!title && menu_capture_world_preview(cpu, view, app, modal, source, dest)) return;
@@ -1405,10 +1408,14 @@ static int menu_adjust_slider(void *cpu, uint64_t slider, int direction)
 static int startup_update_main_menu(void *cpu)
 {
     startup.menu_tap_widget = 0;
+    startup.menu_tap_automatic = false;
+    const bool pause_requested = startup.input.pause_requested;
+    startup.input.pause_requested = false;
     startup.menu_activity = 0;
     startup.menu_announcement_step = startup.menu_announcement_select = 0;
     const game_menu_pad *pad = &startup.input.menu_pad;
-    if (!pad->device && !startup.input.menu_mouse.active && !startup.menu_touch.widget && !startup.menu_announcements && !startup.map_events_owner &&
+    if (!pause_requested && !pad->device && !startup.input.menu_mouse.active && !startup.menu_touch.widget &&
+        !startup.menu_announcements && !startup.map_events_owner &&
         !startup.gameplay_controller.input_active &&
         !startup.gameplay_controller.preview_seed && !startup.gameplay_power_touch) {
         startup.menu_edges.device = 0;
@@ -1428,15 +1435,23 @@ static int startup_update_main_menu(void *cpu)
             startup.menu_selections[view.selection_group] = {view.scroll_widget, view.rows[row].id, view.scroll};
     }
     const game_menu_intent intent = game_menu_read_pad(&startup.menu_edges, pad, view.input_owner);
+    // Only the live lawn's Pause control can handle a focus loss. Menu also resumes
+    // from the pause dialog, so never inject it into the controller button mask.
+    const auto *pause = pause_requested && view.gameplay.board && !view.gameplay.level_won && !view.modal
+        ? menu_target(&view, 0, 1u << GAME_MENU_MENU) : nullptr;
     auto &touch = startup.menu_touch;
     if (touch.widget) {
+        if (pause && touch.widget == pause->widget && touch.owner == view.input_owner)
+            touch.automatic = true;
+        else if (pause)
+            startup.input.pause_requested = true;
         const bool leave_plant_details = view.chooser_plant_details && touch.owner == view.input_owner &&
                                          (intent.pressed & (1u << GAME_MENU_B));
         if (leave_plant_details || touch.owner != view.input_owner || startup.input.count ||
-            (touch.button != GAME_MENU_BUTTONS && (!pad->enabled || touch.device != pad->device)))
+            (!touch.automatic && touch.button != GAME_MENU_BUTTONS && (!pad->enabled || touch.device != pad->device)))
             touch.action = GAME_TOUCH_CANCEL;
         else if (touch.action == GAME_TOUCH_DOWN &&
-                 (touch.button == GAME_MENU_BUTTONS || !(pad->buttons & (1u << touch.button))))
+                 (touch.automatic || touch.button == GAME_MENU_BUTTONS || !(pad->buttons & (1u << touch.button))))
             touch.action = GAME_TOUCH_UP;
         if (!leave_plant_details) return 1;
     }
@@ -1468,7 +1483,21 @@ static int startup_update_main_menu(void *cpu)
     if (startup.input.count) startup.store_tab_requested = 0;
     if (!view.almanac.tab && !view.modal)
         startup.almanac_power_page = startup.almanac_power_card = 0;
-    if (view.gameplay.board) return menu_update_gameplay(cpu, view, *pad, intent);
+    if (view.gameplay.board) {
+        if (!menu_update_gameplay(cpu, view, *pad, intent)) return 0;
+        if (pause) {
+            // Drain any cancelled lawn gesture before starting the native tap.
+            if (startup.input.count) {
+                startup.input.pause_requested = true;
+            } else {
+                startup.menu_tap_owner = view.input_owner;
+                startup.menu_tap_widget = pause->widget;
+                startup.menu_tap_button = GAME_MENU_MENU;
+                startup.menu_tap_automatic = true;
+            }
+        }
+        return 1;
+    }
     gameplay_cancel_touch(pad->time);
     gameplay_food_offer(cpu, startup.gameplay_controller.food_widget, false);
     gameplay_suspend(startup.gameplay_controller);
@@ -1669,7 +1698,8 @@ static int startup_drain_menu_tap(void *cpu, unsigned char *buffer, size_t capac
         const unsigned button = startup.menu_tap_button;
         if (!menu_tap_point(cpu, owner, widget, button, false, x, y)) return 0;
         // Finish the gesture on a later frame so the native pressed state can be drawn.
-        touch = {owner, widget, startup.input.menu_pad.device, button, GAME_TOUCH_DOWN, x, y};
+        touch = {owner, widget, startup.input.menu_pad.device, button, GAME_TOUCH_DOWN, x, y,
+                 startup.menu_tap_automatic};
     }
     const uint32_t records = 1;
     memset(buffer, 0, 16);

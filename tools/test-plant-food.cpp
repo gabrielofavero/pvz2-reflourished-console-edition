@@ -172,16 +172,26 @@ int main()
     pointer(base + 0x6000, base + GAME_HUD_TURBO_TYPE);
     pointer(base + GAME_HUD_TURBO_TYPE + GAME_HUD_VISIBLE_VFUNC, base + 0x1000);
     const int32_t source[] = {0, 0, 1280, 720};
-    for (int height : {720, 2160}) {
+    const uint64_t tutorial_board = base + 0x8000, advice = base + 0x16000;
+    pointer(tutorial_board + PLAY_BOARD_ADVICE, advice);
+    const char32_t lesson[] = U"Drag the Plant Food onto the plant";
+    memcpy(startup_host_ptr(cpu, advice + PLAY_ADVICE_TEXT), lesson, sizeof lesson);
+    startup.input.retain_controller_prompts = true;
+    for (int height : {720, 1080, 2160}) {
         const int32_t dest[] = {0, 0, height * 16 / 9, height};
         game_menu_view view = {};
         view.surface = {0, 0, (float)dest[2], (float)dest[3]};
         gameplay_capture_hud(cpu, &view, source, dest, 0);
+        gameplay_capture_tutorial_advice(cpu, &view, tutorial_board);
+        require_food(view.inline_notice.inline_glyph == GAME_MENU_INLINE_TUTORIAL_ADVICE &&
+                     view.inline_notice.button == GAME_MENU_Y, "Guide retains controller advice");
         require_food(view.target_count == 3 &&
-                     view.targets[0].button == GAME_MENU_MENU && view.targets[0].anchor == GAME_MENU_OVERLAP &&
-                     view.targets[1].button == GAME_MENU_VIEW && view.targets[1].anchor == GAME_MENU_OVERLAP &&
+                     view.targets[0].button == GAME_MENU_MENU && view.targets[0].anchor == GAME_MENU_BOARD_CORNER &&
+                     view.targets[1].button == GAME_MENU_VIEW && view.targets[1].anchor == GAME_MENU_BOARD_CORNER &&
                      view.targets[2].button == GAME_MENU_Y && view.targets[2].anchor == GAME_MENU_SHOVEL_PROMPT,
                      "Pause and Fast Forward use the upper-left anchor beside the Plant Food rim prompt");
+        require_food(!view.targets[0].compact_prompt && !view.targets[2].compact_prompt,
+                     "Plant Food advice keeps the normal Pause and Y badge sizes");
         view = {};
         view.surface = {0, 0, (float)dest[2], (float)dest[3]};
         gameplay_capture_food(cpu, &view, source, dest);
@@ -200,8 +210,9 @@ int main()
                      view.gameplay.food_buy.y == 610.0f * height / 720,
                      "hold wheel retains plus bounds at HD/4K");
     }
+    startup.input.retain_controller_prompts = false;
     game_menu_view view = {};
-    view.gameplay.board = gameplay_native.board = base + 0x8000;
+    view.gameplay.board = gameplay_native.board = tutorial_board;
     view.gameplay.columns = gameplay_native.grid.columns = 9;
     view.gameplay.rows = gameplay_native.grid.rows = 5;
     view.gameplay.food_widget = base + 0x4000;
@@ -306,6 +317,45 @@ int main()
     integer(pickup + GAME_COLLECT_STATE, GAME_COLLECT_IN_FLIGHT);
     update(14.1, 1u << GAME_MENU_A, 1u << GAME_MENU_A);
     require_food(collected == 1, "stale reward view cannot collect an in-flight item twice");
+
+    const uint64_t manager = base + 0x18000, modal = base + 0x1a000;
+    pointer(base + MENU_APP_SLOT, base + 0x1000);
+    pointer(base + 0x1000, app);
+    pointer(app + MAP_APP_MANAGER, manager);
+    pointer(app + MENU_APP_BOARD, board);
+    pointer(manager, base + MENU_MANAGER_TYPE);
+    memcpy(startup_host_ptr(cpu, manager + MENU_MANAGER_UI_RECT), source, sizeof source);
+    memcpy(startup_host_ptr(cpu, manager + MENU_MANAGER_SURFACE_RECT), source, sizeof source);
+    startup.menu_layout_supported = 1;
+    startup.surface = game_surface_dimensions(1280, 720);
+    startup.input.menu_pad = {};
+    startup.input.pause_requested = true;
+    require_food(startup_update_main_menu(cpu) && !startup.menu_tap_widget,
+                 "Guide ignores the level reward");
+    integer(board + PLAY_BOARD_PHASE, PLAY_PLAYING_LEVEL);
+    pointer(base + 0x256a0d8, 0);
+    startup.input.pause_requested = true;
+    require_food(startup_update_main_menu(cpu) && !startup.menu_tap_widget, "Guide respects an unavailable Pause control");
+    pointer(base + 0x256a0d8, base + 0x1000);
+    startup.input.pause_requested = true;
+    unsigned char events[64] = {};
+    const auto tap = [&](unsigned action) {
+        require_food(startup_update_main_menu(cpu) && startup_drain_menu_tap(cpu, events, sizeof events) &&
+                     events[16 + 9 * 4] == action, "Guide sends the native Pause gesture");
+    };
+    tap(GAME_TOUCH_DOWN);
+    require_food(startup.menu_touch.widget == base + 0x5000, "Guide targets the live Pause button");
+    tap(GAME_TOUCH_UP);
+    require_food(startup_update_main_menu(cpu) && !startup.menu_tap_widget && !startup.menu_touch.widget,
+                 "Guide pauses only once");
+    pointer(manager + MENU_MANAGER_MODAL, modal);
+    pointer(modal, base + DIALOG_PAUSE_TYPE);
+    startup.input.retain_controller_prompts = true;
+    startup_capture_main_menu(cpu, &view);
+    require_food(view.focus.group == GAME_MENU_FOCUS_PAUSE && view.inline_notice.widget == advice,
+                 "Pause retains inline advice for the lawn behind it");
+    startup.input.pause_requested = true;
+    require_food(startup_update_main_menu(cpu) && !startup.menu_tap_widget, "Guide never resumes a paused game");
     LeaveCriticalSection(&startup.execution);
     DeleteCriticalSection(&startup.execution);
     puts("PASS: pickup guards/scale, HD/4K plus geometry, native Y tap, hold/cancel/buy-once, disabled stock/purchase and device interruption");
