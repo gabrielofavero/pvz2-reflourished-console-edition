@@ -26,9 +26,13 @@ enum {
     MAP_LEVEL_NODE_KIND = 0x14, MAP_LEVEL_NODE_FIRST_PLAYABLE = 1, MAP_LEVEL_NODE_LAST_PLAYABLE = 4,
     MAP_LEVEL_NODE_VISIBLE = 0x170, MAP_LEVEL_NODE_UNLOCKED = 0x171,
     MAP_LEVEL_NODE_PLAYABLE = 0x172,
+    MAP_LEVEL_POPUP = 0x278, MAP_POPUP_TYPE = 0x239af70, MAP_POPUP_BOUNDS = 0x1c,
+    MAP_POPUP_OPEN = 0x48, MAP_POPUP_BUTTON = 0xe8, MAP_POPUP_BUTTON_TYPE = 0x24e1380,
+    MAP_VIEW_IN_ALMANAC_KEY = 0x1ba8838, MAP_ALMANAC_LABEL_RETURN = 0x7a22a4,
     MAP_EVENT_BAR_TYPE = 0x24cb520, MAP_EVENT_BAR_ACTIVE = 0x1ea, MAP_EVENT_PLAY_BUTTON = 0x1f8,
     MAP_EVENT_REPLAY_COST = 0x200, MAP_EVENT_BUTTON_TEXT = 0x168,
-    MAP_PLAY_NOW_KEY = 0x1c3b204, MAP_TRANSLATE = 0x14a2f54, MAP_FREE_TEXT = 0x531570,
+    MAP_PLAY_NOW_KEY = 0x1c3b204, MAP_RESUME_EVENT_KEY = 0x1c3b26c,
+    MAP_TRANSLATE = 0x14a2f54, MAP_FREE_TEXT = 0x531570,
     MAP_LOCALE_MANAGER_SLOT = 0x25110e0, MAP_LOCALE_TREE_ROOT = 0x758,
     MAP_EVENT_BUTTON_TYPE = 0x237a730,
 };
@@ -141,29 +145,31 @@ static void map_capture_hud(void *cpu, game_menu_view *view, const int32_t *sour
     }
 }
 
-static struct {
+struct map_label_cache {
     uint64_t catalog, widget;
     char32_t text[96];
     size_t length;
-    bool play_now;
-} map_event_label_cache;
+    bool matches;
+};
+
+static struct {
+    map_label_cache play, resume, almanac;
+} map_labels;
 
 static std::u32string_view map_label_text(void *cpu, uint64_t address)
 {
     const auto *object = (const uint8_t *)startup_host_ptr(cpu, address);
     const bool heap = (object[0] & 1) != 0;
     const uint64_t count = heap ? menu_read_pointer(cpu, address + 8) : object[0] >> 1;
-    if (!count || count > (heap ? _countof(map_event_label_cache.text) : 4)) return {};
+    if (!count || count > (heap ? _countof(map_labels.play.text) : 4)) return {};
     if (!heap) return {(const char32_t *)(object + 4), (size_t)count};
     const uint64_t data = menu_read_pointer(cpu, address + 16);
     return data ? std::u32string_view((const char32_t *)startup_host_ptr(cpu, data), (size_t)count) :
                   std::u32string_view{};
 }
 
-static bool map_event_is_play_now(void *cpu, uint64_t bar, uint64_t button)
+static bool map_label_matches(void *cpu, uint64_t button, unsigned key, map_label_cache &cached)
 {
-    // Resume, event replay and Retry reuse the banner's native button slot.
-    if (menu_read_int(cpu, bar + MAP_EVENT_REPLAY_COST) != 0) return false;
     const auto label = map_label_text(cpu, button + MAP_EVENT_BUTTON_TEXT);
     if (label.empty()) return false;
     const uint64_t base = kGuestModules[2].base;
@@ -171,17 +177,16 @@ static bool map_event_is_play_now(void *cpu, uint64_t bar, uint64_t button)
     const uint64_t catalog = manager ? menu_read_pointer(cpu, manager + MAP_LOCALE_TREE_ROOT) : 0;
     if (!catalog) return false;
 
-    auto &cached = map_event_label_cache;
     if (cached.catalog == catalog && cached.widget == button &&
-        label == std::u32string_view(cached.text, cached.length)) return cached.play_now;
+        label == std::u32string_view(cached.text, cached.length)) return cached.matches;
 
     const uint64_t translate = map_call_entry(MAP_TRANSLATE), free_text = map_call_entry(MAP_FREE_TEXT);
     if (!translate || !free_text) return false;
     alignas(16) uint64_t translated[3] = {};
-    const unsigned long long args[] = {base + MAP_PLAY_NOW_KEY};
+    const unsigned long long args[] = {base + key};
     const uint64_t result = startup_guest_ptr(cpu, translated);
     const bool translated_ok = !startup_guest_callback_args(cpu, translate, args, 1, nullptr, result, nullptr);
-    const bool play_now = translated_ok && label == map_label_text(cpu, result);
+    const bool matches = translated_ok && label == map_label_text(cpu, result);
     if (translated[0] & 1) {
         const unsigned long long free_args[] = {translated[2]};
         startup_guest_callback(cpu, free_text, free_args, 1);
@@ -191,9 +196,12 @@ static bool map_event_is_play_now(void *cpu, uint64_t bar, uint64_t button)
     cached.widget = button;
     cached.length = label.size();
     memcpy(cached.text, label.data(), label.size() * sizeof(char32_t));
-    cached.play_now = play_now;
-    return play_now;
+    cached.matches = matches;
+    return matches;
 }
+
+static void menu_fit_inline_button(void *cpu, uint64_t button, float available_width,
+                                   unsigned glyph, bool keep_right);
 
 static void map_capture_play_event(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
 {
@@ -204,13 +212,62 @@ static void map_capture_play_event(void *cpu, game_menu_view *view, const int32_
         menu_flag(cpu, button, MENU_WIDGET_DISABLED)) return;
     game_menu_rect origin;
     if (!map_hud_bounds(cpu, bar, &origin)) return;
+    const bool resume = map_label_matches(cpu, button, MAP_RESUME_EVENT_KEY, map_labels.resume);
+    if (resume) {
+        // Keep the right edge clear of the event title and description.
+        const int x = menu_read_int(cpu, button + MENU_WIDGET_BOUNDS);
+        const int width = menu_read_int(cpu, button + MENU_WIDGET_BOUNDS + 8);
+        const int height = menu_read_int(cpu, button + MENU_WIDGET_BOUNDS + 12);
+        if (x > 0 && height > 0)
+            menu_fit_inline_button(cpu, button, width + fminf((float)x, height * 0.25f), GAME_MENU_Y, true);
+    }
     int32_t rect[4];
     memcpy(rect, startup_host_ptr(cpu, button + MENU_WIDGET_BOUNDS), sizeof rect);
     if (rect[2] <= 0 || rect[3] <= 0) return;
     const game_menu_rect bounds = {origin.x + rect[0], origin.y + rect[1], (float)rect[2], (float)rect[3]};
-    const unsigned placement = map_event_is_play_now(cpu, bar, button) ?
+    const bool play = !menu_read_int(cpu, bar + MAP_EVENT_REPLAY_COST) &&
+                      map_label_matches(cpu, button, MAP_PLAY_NOW_KEY, map_labels.play);
+    const unsigned placement = (resume || play) ?
         GAME_MENU_INLINE_BUTTON : GAME_MENU_INLINE_NONE;
     map_register_hud(view, button, GAME_MENU_Y, bounds, source, dest, placement);
+}
+
+static void map_capture_popup(void *cpu, game_menu_view *view, uint64_t map,
+                              const int32_t *source, const int32_t *dest)
+{
+    const uint64_t popup = menu_read_pointer(cpu, map + MAP_LEVEL_POPUP);
+    if (!menu_has_type(cpu, popup, MAP_POPUP_TYPE) || !menu_flag(cpu, popup, MAP_POPUP_OPEN)) return;
+    game_menu_rect map_bounds;
+    if (!menu_widget_rect(cpu, map, view->manager, &map_bounds)) return;
+    // The popup draws in map coordinates with the native camera translation removed.
+    const float x = map_bounds.x - view->camera[0], y = map_bounds.y - view->camera[1];
+    int32_t rect[4];
+    memcpy(rect, startup_host_ptr(cpu, popup + MAP_POPUP_BOUNDS), sizeof rect);
+    const auto body = menu_surface_bounds({x + rect[0], y + rect[1], (float)rect[2], (float)rect[3]}, source, dest);
+    if (body.w <= 0 || body.h <= 0) return;
+    for (unsigned i = 0; i < view->row_count; ++i) view->rows[i].foreground[0] = {body, 0};
+
+    const uint64_t button = menu_read_pointer(cpu, popup + MAP_POPUP_BUTTON);
+    if (!menu_has_type(cpu, button, MAP_POPUP_BUTTON_TYPE) || !menu_flag(cpu, button, MENU_WIDGET_VISIBLE) ||
+        !map_label_matches(cpu, button, MAP_VIEW_IN_ALMANAC_KEY, map_labels.almanac)) return;
+    auto &notice = view->inline_notice;
+    notice.widget = button;
+    notice.inline_widget = popup;
+    notice.bounds = body;
+    notice.button = GAME_MENU_A;
+    notice.inline_glyph = GAME_MENU_INLINE_MAP_ALMANAC;
+    notice.enabled = 1;
+
+    // The popup lays out the button during its draw. Route A through the same
+    // touch path as pointer input once that rectangle is on screen.
+    memcpy(rect, startup_host_ptr(cpu, button + MENU_WIDGET_BOUNDS), sizeof rect);
+    game_menu_target action{};
+    action.widget = button;
+    action.bounds = menu_surface_bounds({x + rect[0], y + rect[1], (float)rect[2], (float)rect[3]}, source, dest);
+    action.button = GAME_MENU_A;
+    action.enabled = rect[2] > 0 && rect[3] > 0 && game_menu_contains(body, action.bounds);
+    action.hide_prompt = 1;
+    menu_register_control(view, action, view->surface);
 }
 
 static void map_capture_events(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
@@ -232,7 +289,6 @@ static void map_capture_events(void *cpu, game_menu_view *view, const int32_t *s
         event.widget = widget;
         event.hit_x = (int)(hit.x + hit.w * 0.5f);
         event.hit_y = (int)(hit.y + hit.h * 0.5f);
-        event.bounds = hit;
         if (widget == startup.map_event_selected) events.selected = events.count - 1;
     }
     if (events.count && view->owner == startup.map_events_owner) {
@@ -243,6 +299,7 @@ static void map_capture_events(void *cpu, game_menu_view *view, const int32_t *s
         view->target_count = 0;
         view->row_count = 0;
         view->corner_focus = 0;
+        view->inline_notice = {};
     }
 }
 
@@ -421,8 +478,9 @@ static void menu_capture_map(void *cpu, game_menu_view *view, const int32_t *sou
         if (menu_flag(cpu, level_map, MAP_LEVEL_INPUT_READY) &&
             menu_read_float(cpu, level_map + MAP_LEVEL_TRANSITION) ==
                 menu_read_float(cpu, kGuestModules[2].base + MAP_NO_TRANSITION_VALUE)) {
-            map_capture_play_event(cpu, view, source, dest);
             map_capture_levels(cpu, view, level_map, source, dest);
+            if (view->map == GAME_MENU_MAP_LEVELS) map_capture_popup(cpu, view, level_map, source, dest);
+            map_capture_play_event(cpu, view, source, dest);
         }
     }
     if (view->map) map_capture_events(cpu, view, source, dest);
@@ -592,7 +650,7 @@ static bool menu_draw_map_world_details_inline(void *cpu)
 
 static void startup_set_map_inline_drawing(bool install)
 {
-    map_event_label_cache = {};
+    map_labels = {};
     if (!startup.menu_layout_supported) return;
     menu_set_guest_hook(kGuestModules[2].base + MAP_WORLD_DRAW, (void *)menu_draw_map_world,
                         &startup.menu_native_world_draw, install);

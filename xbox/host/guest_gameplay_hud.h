@@ -7,6 +7,8 @@
 enum {
     GAME_HUD_UI_ANCHORED_BOUNDS = 0x5c1788, GAME_HUD_VISIBLE_VFUNC = 0xa8,
     GAME_HUD_CHILDREN = 0x78,
+    GAME_HUD_POSITION = 0x58, GAME_HUD_BOTTOM_INSET = 12,
+    GAME_HUD_SHOVEL_TYPE = 0x24ccf70, GAME_HUD_POWER_HOLDER_TYPE = 0x2421250,
     GAME_HUD_TURBO_TYPE = 0x24b2dc0,
     GAME_HUD_FOOD_TYPE = 0x24c21b0, GAME_HUD_FOOD_BUY_ENABLED = 0x1a5,
     GAME_HUD_FOOD_OFFER_OPEN = 0x1b1, GAME_HUD_FOOD_OFFER_IMAGE = 0x2590ee0,
@@ -21,6 +23,25 @@ enum {
     GAME_HUD_BANANA_CURSOR = 0x23aa320, GAME_HUD_MISSILETOE_CURSOR = 0x2437470,
     GAME_HUD_LAUNCHER_CURSOR = 0x24c6430, GAME_HUD_ESCAPE_ROOT_CURSOR = 0x243f9a0,
 };
+
+static void gameplay_store_hud_position(void *cpu)
+{
+    // Replace the final native anchor store. Art, hit testing and child
+    // positions then use the same origin, including during HUD animations.
+    const uint64_t widget = cpu_x(cpu)[19];
+    int32_t position[2];
+    memcpy(position, (const char *)cpu + SNX_CPU_V, sizeof position);
+    if (startup.menu_layout_supported) {
+        const uint64_t base = kGuestModules[2].base;
+        const uint64_t type = menu_read_pointer(cpu, widget) - base;
+        if (type == GAME_HUD_POWER_HOLDER_TYPE || type == GAME_HUD_FOOD_TYPE || type == GAME_HUD_SHOVEL_TYPE) {
+            const uint64_t scale_source = menu_read_pointer(cpu, menu_read_pointer(cpu, base + MENU_UI_SCALE_SLOT));
+            const float scale = scale_source ? menu_read_float(cpu, scale_source + MENU_UI_PIXEL_SCALE) : 0;
+            if (scale > 0 && scale < 16) position[1] -= (int)(scale * GAME_HUD_BOTTOM_INSET);
+        }
+    }
+    memcpy(startup_host_ptr(cpu, widget + GAME_HUD_POSITION), position, sizeof position);
+}
 
 static bool gameplay_hud_bounds(void *cpu, uint64_t widget, unsigned offset, game_menu_rect *bounds)
 {
@@ -148,7 +169,10 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
         if (control.button == GAME_MENU_VIEW &&
             (!menu_has_type(cpu, widget, GAME_HUD_TURBO_TYPE) || !gameplay_hud_visible(cpu, widget))) continue;
         auto target = gameplay_hud_target(widget, control.button, menu_surface_bounds(bounds, source, dest));
-        if (control.button == GAME_MENU_B) target.anchor = GAME_MENU_SHOVEL_PROMPT;
+        if (control.button == GAME_MENU_B) {
+            target.anchor = GAME_MENU_SHOVEL_PROMPT;
+            target.hide_prompt = view->gameplay.rail_mode;
+        }
         if (control.button == GAME_MENU_MENU || control.button == GAME_MENU_VIEW)
             target.anchor = GAME_MENU_BOARD_CORNER;
         menu_register_control(view, target, view->surface);

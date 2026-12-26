@@ -96,13 +96,25 @@ int wmain(int argc, wchar_t **argv)
         check(guest_jit_run(x, 0x5a000106b408ull, failure), "indirect call");
         check(last_target == 0x5a000106b41cull && x[0] == data && !x[1], "BLR continuation");
 
-        // The gameplay switch must be covered by AOT. If reached by the
-        // integer JIT, report the conversion after ADD and discard the block.
+        // The board transition's missing case sets the state to 2 and then
+        // rejoins the ahead-of-time code at the switch's default destination.
+        set_aot(0x5a000090062cull);
+        x[19] = data;
+        x[8] = 1;
+        run(0x5a0000900624ull);
+        check(scratch[15] == 2 && x[8] == 2 && last_target == 0x5a000090062cull,
+              "board transition fallback");
+
+        // Reproduce the logged Modern Day case with its ADD and SCVTF both
+        // missing from dispatch. Only the real AOT join is stubbed.
+        set_aot(0x5a0000fe4524ull);
         x[8] = 7;
         x[10] = 3;
-        check(!guest_jit_run(x, 0x5a0000fe4508ull, failure) &&
-              failure.pc == 0x5a0000fe450cull && failure.instruction == 0x1e220101 &&
-              x[8] == 7, "gameplay SCVTF diagnosis");
+        run(0x5a0000fe4508ull);
+        uint64_t value;
+        memcpy(&value, reinterpret_cast<uint8_t *>(x) + SNX_CPU_V + 16, sizeof value);
+        check(x[8] == 10 && value == 0x41200000 && last_target == 0x5a0000fe4524ull,
+              "Modern Day SCVTF fallback");
         puts("R02 JIT targets PASS");
     }
     // Keep synthetic cases independent of the exact game version.
@@ -111,11 +123,49 @@ int wmain(int argc, wchar_t **argv)
     words[0] = 0xd2800540; // MOV X0, #42
     words[1] = 0xd65f03c0; // RET
     words[2] = 0xffffffff;
+    words[3] = 0x1e220003; // SCVTF S3, W0
+    words[4] = 0xd65f03c0;
+    words[5] = 0x1e2203e3; // SCVTF S3, WZR
+    words[6] = 0xd65f03c0;
     run(pc);
     check(x[0] == 42, "translated constant");
     run(pc);
     check(!guest_jit_run(x, pc + 8, failure) && failure.pc == pc + 8 &&
           failure.instruction == words[2], "unknown instruction");
+    auto *state = reinterpret_cast<uint8_t *>(x);
+    constexpr unsigned fpcr_offset = SNX_CPU_TPIDR - 8, fpsr_offset = fpcr_offset + 4;
+    struct Conversion {
+        uint32_t input, rounding, result, fpsr;
+    };
+    for (const auto &sample : {
+             Conversion{0x80000000, 0, 0xcf000000, 1},  // INT32_MIN is exact.
+             Conversion{0x7fffffff, 0, 0x4f000000, 17}, // Rounding carries into the exponent.
+             Conversion{0x01000001, 0, 0x4b800000, 17}, // Nearest even.
+             Conversion{0x01000003, 0, 0x4b800002, 17},
+             Conversion{0x01000001, 1, 0x4b800001, 17}, // Toward +infinity.
+             Conversion{0xfeffffff, 1, 0xcb800000, 17},
+             Conversion{0xfeffffff, 2, 0xcb800001, 17}, // Toward -infinity.
+             Conversion{0x01000001, 2, 0x4b800000, 17},
+             Conversion{0xfeffffff, 3, 0xcb800000, 17}, // Toward zero.
+         }) {
+        const uint32_t fpcr = sample.rounding << 22;
+        uint32_t fpsr = 1;
+        memcpy(state + fpcr_offset, &fpcr, sizeof fpcr);
+        memcpy(state + fpsr_offset, &fpsr, sizeof fpsr);
+        memset(state + SNX_CPU_V + 3 * 16, 0xff, 16);
+        x[0] = 0x89abcdef00000000ull | sample.input;
+        run(pc + 12);
+        uint64_t vector[2];
+        memcpy(vector, state + SNX_CPU_V + 3 * 16, sizeof vector);
+        memcpy(&fpsr, state + fpsr_offset, sizeof fpsr);
+        check(vector[0] == sample.result && !vector[1] && fpsr == sample.fpsr,
+              "SCVTF result, cleared vector lanes and sticky FPSR");
+    }
+    x[31] = 17;
+    run(pc + 20);
+    uint64_t zero[2];
+    memcpy(zero, state + SNX_CPU_V + 3 * 16, sizeof zero);
+    check(!zero[0] && !zero[1], "SCVTF reads WZR");
     guest_jit_close();
     free(x);
     puts("JIT PASS");

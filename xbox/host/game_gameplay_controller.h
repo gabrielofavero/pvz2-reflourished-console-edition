@@ -6,6 +6,7 @@
 
 struct game_gameplay_controller : game_grid_cursor {
     uint64_t board, preview_seed, conveyor_seed, shovel_device, shovel_plant, reward, food_widget, food_device;
+    uint64_t railcart;
     unsigned seed, power;
     int preview_column, preview_row;
     double hold_start, collect_at, shovel_start, food_start;
@@ -53,6 +54,7 @@ static inline void gameplay_suspend(game_gameplay_controller &state)
     gameplay_cancel_shovel(state);
     state.holding_food = false;
     state.food_progress = 0;
+    state.railcart = 0;
 }
 
 static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &state, const game_gameplay_view &board,
@@ -141,6 +143,7 @@ static inline void gameplay_present_cursor(game_gameplay_view &view, const game_
     const int column = (int)game_grid_clamp((float)state.column, -1, (float)(view.columns - 1));
     const int row = (int)game_grid_clamp((float)state.row, 0, (float)(view.rows - 1));
     view.show_cursor = true;
+    view.rail_mode = state.railcart != 0;
     view.cell = {view.lawn.x + w * column, view.lawn.y + h * row, w, h};
     view.aim_x = view.lawn.x + w * state.aim_x;
     view.aim_y = view.lawn.y + h * (state.aim_y - 0.5f);

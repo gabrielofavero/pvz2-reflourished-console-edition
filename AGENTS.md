@@ -77,6 +77,12 @@
   runner's cancellation and recovery paths before cleaning owned scratch;
   verify process identity and inactivity before removing stale artifacts.
 
+# Xbox guest translation triage
+
+- When investigating an Xbox guest dispatch miss or reviewing JIT logs for
+  missing AOT translations, follow the
+  [Xbox translation triage skill](.agents/skills/xbox-translation-triage/SKILL.md).
+
 # Xbox package identity
 
 - After a successful Xbox build or rebuild, deploy the verified signed package

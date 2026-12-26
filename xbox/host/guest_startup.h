@@ -26,6 +26,7 @@ enum {
     STARTUP_JNI_BASE = 3848,
     STARTUP_JNI_SLOTS = 233,
     STARTUP_LEGACY_GAME_SOUND = 4098,
+    STARTUP_BOTTOM_HUD_POSITION = 4107,
     JNI_FIND_CLASS = 6,
     JNI_PUSH_LOCAL_FRAME = 19,
     JNI_POP_LOCAL_FRAME = 20,
@@ -568,12 +569,11 @@ typedef struct {
     void *menu_native_world_draw, *menu_native_narration_font;
     void *menu_native_narration_body;
     void *menu_native_text_draw, *menu_native_tutorial_translate;
-    void *menu_native_power_demo, *menu_native_power_bar, *menu_native_power_text;
-    uint64_t power_demo_bar;
-    const char32_t *power_demo_instruction;
     uint64_t menu_world_drawing, menu_inline_button, menu_inline_button_drawing;
     game_menu_target menu_inline_target;
-    game_menu_inline_glyph menu_inline_drawn, menu_inline_extra;
+    game_menu_inline_glyph menu_inline_drawn;
+    game_menu_target map_popup_inline_target;
+    game_menu_inline_glyph map_popup_inline_drawn;
     game_narration_glyphs narration_glyphs;
     game_menu_rect menu_inline_transform, menu_inline_clip;
     uint64_t menu_face_widget, menu_button_drawing, menu_empty_heart_widget, menu_pause_volume_label;
@@ -2098,11 +2098,16 @@ static void startup_qsort(void *cpu, const unsigned long long *x)
 }
 
 static bool startup_inline_draw_svc(void *cpu, uint32_t imm);
+static void gameplay_store_hud_position(void *cpu);
 
 static void startup_svc_locked(void *cpu, uint32_t imm)
 {
     /* Existing AOT images may still call the retired controller sound observer. */
     if (imm == STARTUP_LEGACY_GAME_SOUND) return;
+    if (imm == STARTUP_BOTTOM_HUD_POSITION) {
+        gameplay_store_hud_position(cpu);
+        return;
+    }
     if (startup_inline_draw_svc(cpu, imm)) return;
     unsigned long long *x = cpu_x(cpu);
     const char *name = imm < SNX_GUEST_STUB_COUNT ? kStubSymbols[imm] : NULL;

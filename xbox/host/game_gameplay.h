@@ -13,7 +13,7 @@ typedef struct {
     unsigned seed_native_focus;
     bool conveyor, mower_enabled, shovel_enabled, tool_active, power_active, aiming_plant;
 
-    bool level_won, show_cursor, shovel_holding, food_holding;
+    bool level_won, show_cursor, shovel_holding, food_holding, rail_mode;
     uint64_t food_widget;
     game_menu_rect food_buy;
     game_menu_rect cell, seed_focus, mower_hold;

@@ -81,6 +81,27 @@ int main()
     const auto integer = [&](uint64_t address, int value) {
         memcpy(startup_host_ptr(cpu, address), &value, sizeof value);
     };
+    const uint64_t hud = base + 0x4000, scale_slot = base + 0x7000, scale_source = base + 0x8000;
+    pointer(base + MENU_UI_SCALE_SLOT, scale_slot);
+    pointer(scale_slot, scale_source);
+    const float hud_scale = 2.5f;
+    memcpy(startup_host_ptr(cpu, scale_source + MENU_UI_PIXEL_SCALE), &hud_scale, sizeof hud_scale);
+    cpu_x(cpu)[19] = hud;
+    const int32_t native_position[] = {50, 600};
+    memcpy(cpu + SNX_CPU_V, native_position, sizeof native_position);
+    startup.menu_layout_supported = true;
+    for (const unsigned type : {GAME_HUD_POWER_HOLDER_TYPE, GAME_HUD_FOOD_TYPE, GAME_HUD_SHOVEL_TYPE,
+                                GAME_HUD_TURBO_TYPE}) {
+        pointer(hud, base + type);
+        for (unsigned repeat = 0; repeat < 2; ++repeat) {
+            startup_svc_locked(cpu, STARTUP_BOTTOM_HUD_POSITION);
+            const int expected_y = 600 - (type == GAME_HUD_TURBO_TYPE ? 0 : 30);
+            require_food(menu_read_int(cpu, hud + GAME_HUD_POSITION) == 50 &&
+                         menu_read_int(cpu, hud + GAME_HUD_POSITION + 4) == expected_y,
+                         "only bottom HUD origins move by the scaled inset, with no accumulated offset");
+        }
+    }
+    startup.menu_layout_supported = false;
     startup.code_lo = base;
     startup.code_hi = base + dispatch.size() * 4;
     startup.dispatch = dispatch.data();

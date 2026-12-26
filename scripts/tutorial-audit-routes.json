@@ -94,8 +94,8 @@
     "id": "railcart",
     "profile": "cowboy1",
     "screen": "Wild West 1 • Occupied railcart",
-    "controller": "Start with the planted cart in the top lane. Drag it down and check both tiles.",
-    "steps": "title:a:gameplay/cowboy1,gameplay/cowboy1:seek-plant:gameplay/cowboy1?plant=1&row=0,gameplay/cowboy1?plant=1&row=0:hold=rs+down*3:gameplay/cowboy1?plant=1&row=1,gameplay/cowboy1?plant=1&row=1:up:gameplay/cowboy1?plant=0&row=0"
+    "controller": "Press A on the empty rail above the planted cart. Check that the cart arrives, Left and Right stay on the track, and B exits rail mode.",
+    "steps": "title:a:gameplay/cowboy1,gameplay/cowboy1:seek-plant:gameplay/cowboy1?plant=1&column=2&row=2,gameplay/cowboy1?plant=1&column=2&row=2:up:gameplay/cowboy1?cart=0&column=2&row=1,gameplay/cowboy1?cart=0&column=2&row=1:a:gameplay/cowboy1?rail=1&cart=1&plant=1&row=1,gameplay/cowboy1?rail=1&cart=1&plant=1&row=1:ignore=left:gameplay/cowboy1?rail=1&cart=1&plant=1&row=1,gameplay/cowboy1?rail=1&cart=1&plant=1&row=1:ignore=right:gameplay/cowboy1?rail=1&cart=1&plant=1&row=1,gameplay/cowboy1?rail=1&cart=1&plant=1&row=1:down:gameplay/cowboy1?rail=1&cart=1&plant=1&row=2,gameplay/cowboy1?rail=1&cart=1&plant=1&row=2:b:gameplay/cowboy1?rail=0&cart=1&plant=1&row=2,gameplay/cowboy1?rail=0&cart=1&plant=1&row=2:up:gameplay/cowboy1?rail=0&plant=0&row=1"
   },
   {
     "id": "potato-mine",
@@ -184,8 +184,8 @@
   {
     "id": "railcart-stick",
     "profile": "cowboy1",
-    "screen": "Wild West 1 • Railcart stick drag",
-    "controller": "Start on the occupied top cart. Hold the right stick down while moving with the left stick.",
-    "steps": "title:a:gameplay/cowboy1?plant=1&row=0,gameplay/cowboy1?plant=1&row=0:hold=rs+stick-down*30:gameplay/cowboy1?plant=1&row=4,gameplay/cowboy1?plant=1&row=4:up:gameplay/cowboy1?row=3&plant=0"
+    "screen": "Wild West 1 • Railcart stick movement",
+    "controller": "Enter rail mode on the planted cart. Move it to the far end with the left stick, then exit with B.",
+    "steps": "title:a:gameplay/cowboy1,gameplay/cowboy1:seek-plant:gameplay/cowboy1?plant=1&column=2&row=2,gameplay/cowboy1?plant=1&column=2&row=2:a:gameplay/cowboy1?rail=1&cart=1&plant=1&row=2,gameplay/cowboy1?rail=1&cart=1&plant=1&row=2:hold=stick-down*45:gameplay/cowboy1?rail=1&cart=1&plant=1&row=3,gameplay/cowboy1?rail=1&cart=1&plant=1&row=3:b:gameplay/cowboy1?rail=0&cart=1&plant=1&row=3,gameplay/cowboy1?rail=0&cart=1&plant=1&row=3:up:gameplay/cowboy1?rail=0&row=2&plant=0"
   }
 ]

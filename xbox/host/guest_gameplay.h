@@ -5,6 +5,7 @@
 #include "guest_gameplay_board.h"
 #include "guest_gameplay_collect.h"
 #include "guest_gameplay_mowers.h"
+#include "guest_gameplay_rail.h"
 #include "guest_gameplay_hud.h"
 #include "guest_tutorial_advice.h"
 
@@ -16,8 +17,8 @@ static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t boar
     view->owner = view->input_owner = board;
     auto &state = startup.gameplay_controller;
     gameplay_capture_mowers(cpu, view, source, dest);
-    gameplay_capture_hud(cpu, view, source, dest, state.board == board ? state.power : 0);
     gameplay_present_cursor(view->gameplay, state);
+    gameplay_capture_hud(cpu, view, source, dest, state.board == board ? state.power : 0);
     gameplay_align_seed_focus(cpu, view->gameplay.seed_focus, gameplay_seed_index(state, view->gameplay), source, dest);
 }
 
@@ -113,6 +114,7 @@ static int gameplay_update_level_reward(void *cpu, const game_menu_view &view, c
     auto &state = startup.gameplay_controller;
     const auto &play = view.gameplay;
     gameplay_cancel_touch(pad.time);
+    state.railcart = 0;
     if (!gameplay_cancel_preview(cpu, state)) return 0;
     if (state.board != play.board) {
         state = {};
@@ -156,7 +158,26 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         gameplay_suspend(state);
         return 1;
     }
-    const auto input = gameplay_read_input(state, board, pad, intent.pressed, pointer_active);
+    if (state.railcart && (state.board != board.board || state.device != pad.device || pointer_active ||
+        !pad.enabled || !gameplay_rail_available(cpu, board) ||
+        !gameplay_rail_tile(cpu, board, state.column, state.row) ||
+        gameplay_rail_cart(cpu, state.column, state.row) != state.railcart ||
+        menu_read_pointer(cpu, state.railcart + RAIL_CART_CONTACT))) state.railcart = 0;
+    if (state.railcart && (intent.pressed & (1u << GAME_MENU_B))) {
+        state.railcart = 0;
+        state.holding_food = false;
+        state.food_progress = 0;
+        state.aim_y = state.row + 0.5f;
+        startup.menu_activity = 1;
+        return gameplay_cancel_preview(cpu, state);
+    }
+    const int previous_row = state.row;
+    auto lawn_pad = pad;
+    if (state.railcart) {
+        lawn_pad.x = 0;
+        lawn_pad.buttons &= ~(GAME_MENU_LEFT | GAME_MENU_RIGHT);
+    }
+    const auto input = gameplay_read_input(state, board, lawn_pad, intent.pressed, pointer_active);
     if (input.activity) startup.menu_activity = 1;
     if (!pad.enabled || pointer_active) {
         gameplay_cancel_touch(pad.time);
@@ -165,6 +186,19 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     if (startup.gameplay_power_touch && startup.gameplay_touch_button == GAME_MENU_RS) {
         gameplay_update_board_touch(cpu, board, pad, GAME_MENU_RS, false);
         return 1;
+    }
+    if (state.railcart && state.row != previous_row) {
+        if (!gameplay_cancel_preview(cpu, state) ||
+            !gameplay_move_rail_cart(cpu, board, state, previous_row, state.row)) return 0;
+        if (!state.railcart) return 1;
+    }
+    if (state.railcart) {
+        // Clamp continuous stick aim at short track ends as well as the lawn edges.
+        const float center = state.row + 0.5f;
+        const float top = gameplay_rail_tile(cpu, board, state.column, state.row - 1) ? (float)state.row : center;
+        const float bottom = gameplay_rail_tile(cpu, board, state.column, state.row + 1) ? state.row + 1.0f : center;
+        state.aim_x = state.column + 0.5f;
+        state.aim_y = game_grid_clamp(state.aim_y, top, bottom);
     }
 
     if (input.feed && !board.power_active && !board.tool_active &&
@@ -227,8 +261,20 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     if (board.tool_active)
         return !input.confirm || gameplay_apply_plant(cpu, board.board, state.seed, state.column, state.row, GAME_PLAY_USE_TOOL);
 
-    // The board handles taps on usable plants and props, and keeps its own railcart drag state.
-    if (intent.pressed & (1u << GAME_MENU_RS)) {
+    if (!state.railcart && input.confirm && gameplay_rail_available(cpu, board)) {
+        const uint64_t cart = gameplay_find_rail_cart(cpu, board, state.column, state.row);
+        if (cart && !menu_read_pointer(cpu, cart + RAIL_CART_CONTACT)) {
+            gameplay_cancel_shovel(state);
+            if (!gameplay_cancel_preview(cpu, state)) return 0;
+            state.railcart = cart;
+            state.aim_x = state.column + 0.5f;
+            state.aim_y = state.row + 0.5f;
+            return gameplay_move_rail_cart(cpu, board, state, menu_read_int(cpu, cart + RAIL_CART_ROW), state.row);
+        }
+    }
+
+    // The board handles right-stick taps and drags on usable plants and props.
+    if (!state.railcart && (intent.pressed & (1u << GAME_MENU_RS))) {
         gameplay_cancel_shovel(state);
         if (!gameplay_cancel_preview(cpu, state)) return 0;
         gameplay_update_board_touch(cpu, board, pad, GAME_MENU_RS, true);

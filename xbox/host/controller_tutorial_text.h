@@ -66,8 +66,10 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
      U"Tile Turnip cannot be planted on a Power Tile."},
     {U"[ADVICE_TILE_PLANTS_ON_TILES]", U"Press {button} on a square without a special tile", GAME_MENU_A,
      U"Tile plants cannot be planted on existing tiles."},
-    {U"[MINECART_TUTORIAL_1]", U"Hold {button} on the cart and move it along the rails", GAME_MENU_RS},
-    {U"[MINECART_TUTORIAL_2]", U"Great! Press {button} to plant on an empty cart", GAME_MENU_A},
+    {U"[MINECART_TUTORIAL_1]", U"Press {button} on the rails, then move up or down to move the cart", GAME_MENU_A,
+     U"Drag the mine cart to a new location"},
+    {U"[MINECART_TUTORIAL_2]", U"In rail mode, press {button} to plant on an empty cart", GAME_MENU_A,
+     U"Great work! You can plant on empty mine carts"},
     {U"[MIRROR_TUTORIAL_2]", U"Move to the Mirror and hold {button}", GAME_MENU_RS},
     {U"[MIRROR_TUTORIAL_3]", U"Keep holding {button} and move to the marked tile", GAME_MENU_RS},
     {U"[CAMEL_MINIGAME_TUTORIAL_1]", U"Press {button} on a zombie to flip its panel", GAME_MENU_RS},
@@ -82,7 +84,8 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
     {U"[ADVICE_USE_MOVEVASE_POWERUP_SELECT_VASE]", U"Press {button} on the vase to select it", GAME_MENU_A},
     {U"[ADVICE_USE_MOVEVASE_POWERUP_SELECT_LOCATION]", U"Press {button} in the row protected by Repeaters", GAME_MENU_A},
     {U"[ADVICE_USE_MOVEVASE_POWERUP_BREAK_VASE]", U"Press {button} on the vase to break it", GAME_MENU_RS},
-    {U"[TUTORIAL_POWERUPS_USE_POWERUP]", U"Use {button} on the lawn to apply the power", GAME_MENU_A},
+    {U"[TUTORIAL_POWERUPS_USE_POWERUP]", U"Great! Now press {button} to use the Power Up!", GAME_MENU_A,
+     U"Great! Now use the Power Up!"},
     {U"[TUTORIAL_POWERUPS_TAP_TO_CONTINUE]", U"Press {button} on the lawn to continue", GAME_MENU_RS},
     {U"[ADVICE_USE_FLICK]", U"Press {button} on a zombie to lift it", GAME_MENU_A},
     {U"[ADVICE_USE_FLICK_BETTER]", U"Press {button} again to send it flying", GAME_MENU_A},
@@ -106,9 +109,6 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
     {U"[ADVICE_USE_PINCH]", U"Use Power Pinch to destroy a zombie", GAME_MENU_BUTTONS},
     {U"[ADVICE_USE_PINCH_BETTER]", U"Aim Power Pinch directly at a zombie", GAME_MENU_BUTTONS},
     {U"[TUTORIAL_PINCH_HELP]", U"Try Power Pinch on these zombies!", GAME_MENU_BUTTONS},
-    {U"[TUTORIAL_FLICK_HELP]", U"Press {button} to select, then press {action} twice on a zombie", GAME_MENU_X},
-    {U"[TUTORIAL_WIZARDFINGER_HELP]", U"Press {button} to select, then hold {action} over zombies to zap them", GAME_MENU_X},
-    {U"[TUTORIAL_SNOWBALL_HELP]", U"Press {button} to select, then press {action} to throw snowballs", GAME_MENU_X},
     {U"[ZEN_GARDEN_BEE_TUTORIAL_USE_BEE]", U"Select a plant and press A. The bee will speed it up!", GAME_MENU_BUTTONS},
     {U"[ZEN_GARDEN_INTRO_TUTORIAL_PLACE_SPROUT_ADVICE]", U"Select an empty pot and press A to plant another sprout", GAME_MENU_BUTTONS},
     {U"[ZEN_GARDEN_MARIGOLD_TUTORIAL_PLACE_SPROUT_ADVICE]", U"Select an empty pot and press A to plant the sprout", GAME_MENU_BUTTONS},
@@ -183,9 +183,6 @@ static std::u32string controller_tutorial_plain_text(const gameplay_advice_instr
     static_assert(sizeof buttons / sizeof *buttons == GAME_MENU_BUTTONS);
     if (at != std::u32string::npos && instruction.button < GAME_MENU_BUTTONS)
         text.replace(at, token.size(), buttons[instruction.button]);
-    constexpr std::u32string_view action_token = U"{action}";
-    const auto action = text.find(action_token);
-    if (action != std::u32string::npos) text.replace(action, action_token.size(), buttons[GAME_MENU_A]);
     return text;
 }
 

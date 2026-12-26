@@ -308,7 +308,7 @@ static int audit_parse(screen_audit *audit, const char *spec)
     return audit->count != 0;
 }
 
-static int audit_target_available(const game_menu_view *view, uint64_t selected, const audit_step *step)
+static int audit_target_available(void *cpu, const game_menu_view *view, uint64_t selected, const audit_step *step)
 {
     if (step->level[0]) return view->owner && (!strncmp(step->from, "initialized/", 12) ?
         view->input_owner != 0 : !view->modal && !view->gameplay.board);
@@ -327,9 +327,14 @@ static int audit_target_available(const game_menu_view *view, uint64_t selected,
         return !view->gameplay.tool_active && !view->gameplay.power_active;
     if (view->gameplay.board && (step->buttons & (1u << GAME_MENU_Y)))
         return view->gameplay.food_widget || (!view->gameplay.tool_active && !view->gameplay.power_active);
-    if (view->gameplay.board && step->buttons == (1u << GAME_MENU_A))
+    if (view->gameplay.rail_mode && step->buttons == (1u << GAME_MENU_B)) return true;
+    if (view->gameplay.board && step->buttons == (1u << GAME_MENU_A)) {
+        const auto &cursor = startup.gameplay_controller;
         return view->gameplay.reward || view->gameplay.seed_count || view->gameplay.tool_active ||
-               view->gameplay.power_active;
+               view->gameplay.power_active ||
+               (cursor.board == view->gameplay.board && gameplay_rail_available(cpu, view->gameplay) &&
+                gameplay_rail_tile(cpu, view->gameplay, cursor.column, cursor.row));
+    }
     if (view->gameplay.seed_count && (step->buttons & ((1u << GAME_MENU_LB) | (1u << GAME_MENU_RB)))) return 1;
     return step->buttons == (1u << GAME_MENU_A) && row < view->row_count && view->rows[row].action.enabled;
 }
@@ -421,6 +426,12 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
         } else if (key == "sun") actual = menu_read_int(cpu, board + 0x184);
         else if (key == "phase") actual = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
         else if (key == "cursor") actual = view.gameplay.show_cursor;
+        else if (key == "rail") actual = view.gameplay.rail_mode;
+        else if (key == "cart") {
+            if (view.gameplay.board != board || !map_call_entry(RAIL_FIND_CART)) return false;
+            actual = gameplay_rail_tile(cpu, view.gameplay, cursor.column, cursor.row) &&
+                     gameplay_rail_cart(cpu, cursor.column, cursor.row) != 0;
+        }
         else if (key == "shovel") actual = view.gameplay.shovel_enabled;
         else if (key == "food-wheel") actual = view.gameplay.food_holding;
         else if (key == "prompt-ls") {
@@ -907,7 +918,7 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
             audit->last_food = food;
         }
     }
-    audit->advance_ready = step->advance && source && audit_target_available(view, selected, step);
+    audit->advance_ready = step->advance && source && audit_target_available(audit->cpu, view, selected, step);
     audit->row_direction = 0;
     if (!audit->sent && step->row_id && !strcmp(screen, step->from)) {
         const unsigned row = game_menu_row_index(view, selected);
@@ -932,7 +943,7 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
     }
     const int matches = audit->sent ? destination && !audit->unexpected_transition &&
                                      (!step->link || audit->web_requests == audit->expected_link) :
-        source && audit_target_available(view, selected, step);
+        source && audit_target_available(audit->cpu, view, selected, step);
     audit->stable = matches ? audit->stable + 1 : 0;
 }
 

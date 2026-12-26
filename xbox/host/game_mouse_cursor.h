@@ -465,14 +465,19 @@ class GameSurfaceOverlay {
             draw_lawn_arrow(board, width, height);
         }
 
-        if (board.seed_count) {
+        if (board.rail_mode || board.seed_count) {
             const auto &surface = view.surface;
             const float glyph = surface.h * 0.029f;
             const float x = surface.x + glyph * 0.58f;
             const float y = surface.y + surface.h - glyph * 1.32f;
-            label(buttons_[GAME_MENU_LB], x, y, glyph, width, height);
-            label(buttons_[GAME_MENU_RB], x + glyph * 1.72f, y, glyph, width, height);
-            label(footer_[0], x + glyph * 3.5f, y + glyph * 0.13f, glyph * 0.74f, width, height);
+            if (board.rail_mode) {
+                label(buttons_[GAME_MENU_B], x, y, glyph, width, height);
+                label(footer_[1], x + glyph * 1.08f, y + glyph * 0.13f, glyph * 0.74f, width, height);
+            } else {
+                label(buttons_[GAME_MENU_LB], x, y, glyph, width, height);
+                label(buttons_[GAME_MENU_RB], x + glyph * 1.72f, y, glyph, width, height);
+                label(footer_[0], x + glyph * 3.5f, y + glyph * 0.13f, glyph * 0.74f, width, height);
+            }
         }
     }
 
@@ -647,6 +652,7 @@ public:
               double time, int width, int height) const
     {
         if (!ready_ || (!cursor && !view.target_count && !selected && !view.announcements && !view.map &&
+                        !view.inline_label.kind && !view.map_popup_label.kind && !view.narration_glyphs.actor &&
                         !view.gameplay.show_cursor && !view.zen.show_cursor && !view.chooser_header_hint.enabled)) return;
         int previous_framebuffer, previous_viewport[4], previous_program, previous_vertices;
         int previous_active_texture, previous_texture, factors[4], equations[2];
@@ -714,9 +720,9 @@ public:
         const auto &inline_label = view.inline_label;
         if (inline_label.kind)
             draw_glyph_ink(inline_label.button, inline_label.bounds, inline_label.clip, width, height);
-        const auto &extra = view.inline_label_extra;
-        if (extra.kind)
-            draw_glyph_ink(extra.button, extra.bounds, extra.clip, width, height);
+        const auto &map_popup_label = view.map_popup_label;
+        if (map_popup_label.kind)
+            draw_glyph_ink(map_popup_label.button, map_popup_label.bounds, map_popup_label.clip, width, height);
         for (const auto &glyph : view.narration_glyphs.lines)
             if (glyph.kind) draw_glyph_ink(glyph.button, glyph.bounds, glyph.clip, width, height);
         const auto &header_hint = view.chooser_header_hint;

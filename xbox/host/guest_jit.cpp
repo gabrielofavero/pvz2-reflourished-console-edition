@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include <intrin.h>
 #include <initializer_list>
 #include "guest_jit.h"
 #include "snx_offsets.h"
@@ -12,6 +13,8 @@ namespace {
 static_assert(SNX_CPU_ABI == 18 && SNX_CPU_PC == 256 && SNX_CPU_MEM == 848);
 constexpr unsigned n = SNX_CPU_PC + 8, z = n + 4, carry = z + 4, overflow = carry + 4;
 static_assert(overflow + 4 == SNX_CPU_V);
+constexpr unsigned fpcr_offset = SNX_CPU_V + 32 * 16, fpsr_offset = fpcr_offset + 4;
+static_assert(fpsr_offset + 4 == SNX_CPU_TPIDR);
 
 enum class Exit { branch, call, ret };
 using BlockFn = uint64_t (*)(void *);
@@ -22,6 +25,7 @@ struct Block {
     BlockFn execute;
     Exit exit;
     uint64_t resume;
+    uint32_t signed_to_single;
 };
 
 struct Cache {
@@ -54,6 +58,44 @@ int64_t sign_extend(uint64_t value, unsigned bits)
 {
     const uint64_t sign = 1ull << (bits - 1);
     return static_cast<int64_t>((value ^ sign) - sign);
+}
+
+void convert_signed_to_single(void *cpu, uint32_t instruction)
+{
+    auto *state = static_cast<uint8_t *>(cpu);
+    const unsigned source = (instruction >> 5) & 31, destination = instruction & 31;
+    uint32_t value = 0;
+    if (source != 31) memcpy(&value, state + source * 8, sizeof value);
+    const bool negative = (value >> 31) != 0;
+    const uint32_t magnitude = negative ? 0u - value : value;
+    uint64_t vector[2]{};
+    unsigned long exponent;
+    if (_BitScanReverse(&exponent, magnitude)) {
+        // Round the integer significand in the guest's FP mode, independently of MXCSR.
+        uint32_t significand;
+        if (exponent <= 23) {
+            significand = magnitude << (23 - exponent);
+        } else {
+            const unsigned shift = exponent - 23;
+            significand = magnitude >> shift;
+            const uint32_t remainder = magnitude & ((1u << shift) - 1);
+            if (remainder) {
+                uint32_t fpcr, fpsr;
+                memcpy(&fpcr, state + fpcr_offset, sizeof fpcr);
+                memcpy(&fpsr, state + fpsr_offset, sizeof fpsr);
+                const unsigned rounding = (fpcr >> 22) & 3;
+                const uint32_t halfway = 1u << (shift - 1);
+                const bool nearest_up = remainder > halfway || (remainder == halfway && (significand & 1));
+                significand += (rounding == 0 && nearest_up) || (rounding == 1 && !negative) ||
+                               (rounding == 2 && negative);
+                fpsr |= 1u << 4; // IXC is sticky.
+                memcpy(state + fpsr_offset, &fpsr, sizeof fpsr);
+            }
+        }
+        // Adding the leading 1 advances the biased exponent, as does a rounding carry.
+        vector[0] = (value & 0x80000000u) | (((exponent + 126u) << 23) + significand);
+    }
+    memcpy(state + SNX_CPU_V + destination * sizeof vector, vector, sizeof vector);
 }
 
 // Windows x64 leaf functions. RCX holds CPU*, RAX and RDX are operands,
@@ -404,6 +446,14 @@ bool compile(Block &block, uint64_t pc, jit_failure &failure)
             ++instructions;
             break;
         }
+        if ((w & 0xfffffc00) == 0x1e220000) { // SCVTF Sd, Wn
+            // Finish in the dispatcher so the generated function stays a leaf.
+            block.signed_to_single = w;
+            block.resume = pc + 4;
+            code.constant(block.resume);
+            ++instructions;
+            break;
+        }
         if ((w & 0x1f000000) == 0x10000000) {
             const int64_t delta = sign_extend(((w >> 5) & 0x7ffff) * 4 + ((w >> 29) & 3), 21);
             code.constant(w >> 31 ? (pc & ~4095ull) + delta * 4096 : pc + delta);
@@ -471,6 +521,7 @@ bool run(void *cpu, uint64_t pc, jit_failure &failure, unsigned depth)
         const Block *block = resolve(pc, failure);
         if (!block) return false;
         const uint64_t next = block->execute(cpu);
+        if (block->signed_to_single) convert_signed_to_single(cpu, block->signed_to_single);
         current = next;
         if (block->exit == Exit::ret) return true;
         if (block->exit == Exit::call) {

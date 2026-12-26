@@ -21,7 +21,8 @@ enum { GAME_MENU_OVERLAP, GAME_MENU_CENTER, GAME_MENU_TAB_LEFT, GAME_MENU_TAB_RI
        GAME_MENU_STORE_PROMPT, GAME_MENU_BOARD_CORNER };
 enum { GAME_MENU_INFO_WIDGETS = GAME_MENU_ROWS + 1 };
 enum { GAME_MENU_INLINE_NONE, GAME_MENU_INLINE_BUTTON, GAME_MENU_INLINE_WORLD_DETAILS,
-       GAME_MENU_INLINE_NARRATION, GAME_MENU_INLINE_ROCK, GAME_MENU_INLINE_ADD_PLAYER, GAME_MENU_INLINE_TUTORIAL_ADVICE };
+       GAME_MENU_INLINE_NARRATION, GAME_MENU_INLINE_ROCK, GAME_MENU_INLINE_ADD_PLAYER, GAME_MENU_INLINE_TUTORIAL_ADVICE,
+       GAME_MENU_INLINE_MAP_ALMANAC };
 
 struct game_announcement_footer_item {
     unsigned button;
@@ -145,7 +146,8 @@ typedef struct {
     unsigned selection_group;
     /* Native UI coordinates mapped to top-left surface coordinates. */
     game_menu_rect surface;
-    game_menu_inline_glyph inline_label, inline_label_extra;
+    game_menu_inline_glyph inline_label;
+    game_menu_inline_glyph map_popup_label;
     game_narration_glyphs narration_glyphs;
     game_menu_target inline_notice;
     float scale;

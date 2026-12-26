@@ -23,12 +23,6 @@ static void gameplay_capture_tutorial_advice(void *cpu, game_menu_view *view, ui
 {
     const auto &state = startup.gameplay_controller;
     if (!game_controller_prompts(startup.input) || (state.board == board && state.pointer_active)) return;
-    if (startup.power_demo_instruction && startup.power_demo_bar == map_hud_widget(cpu, "UITutorialDemoBar") &&
-        gameplay_hud_visible(cpu, startup.power_demo_bar)) {
-        view->inline_notice = gameplay_hud_target(startup.power_demo_bar, GAME_MENU_X, view->surface);
-        view->inline_notice.inline_glyph = GAME_MENU_INLINE_TUTORIAL_ADVICE;
-        return;
-    }
     const uint64_t advice = menu_read_pointer(cpu, board + PLAY_BOARD_ADVICE);
     const auto *instruction = gameplay_tutorial_instruction(cpu, advice);
     if (!instruction) return;

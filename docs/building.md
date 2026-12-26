@@ -208,10 +208,11 @@ removed. Build without installation to retain a pending signed package:
 deploy-xbox -ConsoleIp xbox
 ```
 
-Dot-source `dev.ps1` and run `build-xbox` for AOT only or `build-xbox-jit` for
-AOT with the runtime fallback. Both accept the same options. These commands
-and `build-pc-uwp` install by default. Use `-PackageOnly` to build without
-deployment. `build-pc` is the separate portable desktop host.
+Dot-source `dev.ps1` and run `build-xbox` or `build-pc-uwp` for AOT with the
+JIT fallback. Use `build-xbox-aot` or `build-pc-uwp-aot` for AOT-only packages.
+`build-xbox-jit` is an alias for `build-xbox`. The dev commands install by
+default and accept `-PackageOnly` to skip deployment. `build.ps1` builds
+AOT-only packages. `build-pc` is the separate portable desktop host.
 
 ### Xbox logs
 
@@ -237,8 +238,8 @@ curl.exe -k -sS -o host.log "https://xbox:11443/api/filesystem/apps/file?knownfo
 ```
 
 `host.log` is recreated at each launch and flushed line by line, so it can be
-read while the app is running. `jit-translations.log` is appended only by
-`build-xbox-jit` builds.
+read while the app is running. JIT-enabled builds append to
+`jit-translations.log`.
 
 ## Detached compatibility audits
 
@@ -676,11 +677,12 @@ the coverage checks, and saved-profile replay acceptance.
 
 ### AOT completeness and JIT discovery
 
-Only `build-xbox-jit` requests the `codeGeneration` capability. On startup it executes a
-small generated function to check the console's permission. Look for
+`build-xbox` and `build-pc-uwp` request the `codeGeneration` capability. On
+startup the host executes a small generated function to check permission. Look for
 `JIT: fallback enabled` in `host.log`. AOT dispatch misses in verified guest
 executable sections can then compile to x64 on demand. The fallback handles
-integer instructions, common loads and stores, and branches and calls. It
+integer instructions, common loads and stores, branches and calls, and signed
+32-bit integer to single-precision `SCVTF`. It
 keeps up to 2,048 blocks per launch. Unsupported instructions and failed
 allocations retain the guest stop and log the failing PC.
 

@@ -5,32 +5,35 @@
 #include <vector>
 
 enum {
-    MAP_PICKER_EVENT_DRAW = 0x5e7294, MAP_PICKER_WIDGET_ORIGIN = 0x5bdd40,
+    MAP_PICKER_EVENT_DRAW = 0x5e7294, MAP_PICKER_DRAW_ICON = 0x154fec4,
     MAP_PICKER_IMAGE = 0x5e7aa4, MAP_PICKER_DRAW_IMAGE = 0x1550598,
     MAP_PICKER_FRAME = 0x258f988, MAP_PICKER_BORDER = 0x258f960,
     MAP_PICKER_CLOSE = 0x256aca8,
     MAP_PICKER_PUSH = 0x154e9ac, MAP_PICKER_POP = 0x154eb48,
+    MAP_PICKER_ICON_RETURN = 0xd11680,
+    MAP_PICKER_ACTIVE_RIBBON_RETURN = 0x5e74a4, MAP_PICKER_UPCOMING_RIBBON_RETURN = 0x5e74e4,
+    MAP_PICKER_COUNTDOWN_RETURN = 0x5e75bc,
+    MAP_PICKER_IMAGE_SIZE = 0x48,
 };
 
-static void *map_picker_native_event_draw, *map_picker_native_origin;
-static uint64_t map_picker_drawing_widget;
-static game_menu_rect map_picker_widget_transform;
-static game_menu_rect map_picker_drawing_card;
+static void *map_picker_native_event_draw, *map_picker_native_draw_icon, *map_picker_native_draw_image;
+static uint64_t map_picker_widget_graphics;
+static game_menu_rect map_picker_icon, map_picker_timer;
 
 static bool map_picker_countdown(void *cpu, uint64_t label, uint64_t graphics, uint64_t caller)
 {
-    if (!startup.map_events_owner || caller != 0x5e75bc) return false;
-    if (!map_picker_drawing_widget) return true;
+    if (!startup.map_events_owner || caller != MAP_PICKER_COUNTDOWN_RETURN) return false;
+    if (map_picker_widget_graphics != graphics) return true;
     const unsigned long long args[] = {label};
     if (!menu_inline_call(cpu, INLINE_TEXT_ENSURE_LAYOUT, args, 1)) return false;
     const auto layout = menu_inline_measure_layout(cpu, menu_read_pointer(cpu, label + INLINE_TEXT_CACHE));
     if (!layout.address) return false;
     const size_t bytes = layout.count * 3 * INLINE_VERTEX_STRIDE;
     std::vector<char> saved(layout.vertices, layout.vertices + bytes);
-    const auto &card = map_picker_drawing_card;
-    const float scale = fminf(card.w * 0.84f / layout.ink.w, card.h * 0.15f / layout.ink.h);
-    const float left = card.x + (card.w - layout.ink.w * scale) * 0.5f;
-    const float top = card.y + card.h * 0.68f;
+    const auto &timer = map_picker_timer;
+    const float scale = fminf(timer.w * 0.90f / layout.ink.w, timer.h / layout.ink.h);
+    const float left = timer.x + (timer.w - layout.ink.w * scale) * 0.5f;
+    const float top = timer.y + (timer.h - layout.ink.h * scale) * 0.5f;
     for (unsigned i = 0; i < layout.count * 3; ++i) {
         auto *point = (float *)(layout.vertices + i * INLINE_VERTEX_STRIDE);
         point[0] = left + (point[0] - layout.ink.x) * scale;
@@ -47,18 +50,38 @@ static bool map_picker_countdown(void *cpu, uint64_t label, uint64_t graphics, u
     return drawn;
 }
 
-static void map_picker_origin(void *cpu, unsigned long long pc)
+static void map_picker_draw_icon(void *cpu, unsigned long long pc)
 {
-    auto *x = cpu_x(cpu);
-    if (map_picker_drawing_widget && x[0] == map_picker_drawing_widget &&
+    const auto *x = cpu_x(cpu);
+    if (map_picker_widget_graphics && x[0] == map_picker_widget_graphics &&
+        x[1] && x[30] == kGuestModules[2].base + MAP_PICKER_ICON_RETURN &&
         startup_current_thread(cpu) == &startup.main_thread) {
-        const auto &t = map_picker_widget_transform;
-        const float transform[] = {t.x, t.y, t.w, t.w, 0, 0};
-        memcpy(startup_host_ptr(cpu, x[1] + MENU_GRAPHICS_OFFSET), transform, sizeof transform);
+        int32_t size[2];
+        memcpy(size, startup_host_ptr(cpu, x[1] + MAP_PICKER_IMAGE_SIZE), sizeof size);
+        if (size[0] > 0 && size[1] > 0) {
+            // Fit the live sprite instead of scaling the map widget's hit rectangle.
+            const float scale = fminf(map_picker_timer.w / size[0], map_picker_icon.h / size[1]);
+            const float left = map_picker_icon.x + (map_picker_icon.w - size[0] * scale) * 0.5f;
+            const float top = map_picker_icon.y + (map_picker_icon.h - size[1] * scale) * 0.5f;
+            const float transform[] = {left / scale, top / scale, scale, scale, 0, 0};
+            // The guest already saves and restores this transform around its icon draw.
+            memcpy(startup_host_ptr(cpu, x[0] + MENU_GRAPHICS_OFFSET), transform, sizeof transform);
+        }
+    }
+    ((void (*)(void *, unsigned long long))map_picker_native_draw_icon)(cpu, pc);
+}
+
+static void map_picker_draw_image(void *cpu, unsigned long long pc)
+{
+    const auto *x = cpu_x(cpu);
+    const uint64_t caller = x[30] - kGuestModules[2].base;
+    if (map_picker_widget_graphics && x[0] == map_picker_widget_graphics &&
+        (caller == MAP_PICKER_ACTIVE_RIBBON_RETURN || caller == MAP_PICKER_UPCOMING_RIBBON_RETURN) &&
+        startup_current_thread(cpu) == &startup.main_thread) {
         cpu_u64(cpu, SNX_CPU_PC, x[30]);
         return;
     }
-    ((void (*)(void *, unsigned long long))map_picker_native_origin)(cpu, pc);
+    ((void (*)(void *, unsigned long long))map_picker_native_draw_image)(cpu, pc);
 }
 
 static void map_picker_panel(void *cpu, uint64_t graphics, unsigned resource, game_menu_rect rect)
@@ -79,20 +102,16 @@ static void map_picker_panel(void *cpu, uint64_t graphics, unsigned resource, ga
 }
 
 static void map_picker_widget(void *cpu, uint64_t graphics, uint64_t widget,
-                              game_menu_rect native_bounds, game_menu_rect card)
+                              game_menu_rect icon, game_menu_rect timer)
 {
-    if (!widget || native_bounds.w <= 0 || native_bounds.h <= 0) return;
-    // Keep one uniform scale for the animation, its gold rim, and the entire countdown.
-    const float scale = fminf(card.w / (native_bounds.w * 1.6f), card.h / (native_bounds.h * 1.6f));
-    map_picker_drawing_widget = widget;
-    map_picker_drawing_card = card;
-    map_picker_widget_transform = {
-        (card.x + (card.w - native_bounds.w * 1.5f * scale) * 0.5f) / scale,
-        (card.y + (card.h - native_bounds.h * 1.5f * scale) * 0.5f) / scale, scale, scale};
+    if (!widget) return;
+    map_picker_widget_graphics = graphics;
+    map_picker_icon = icon;
+    map_picker_timer = timer;
     const uint64_t draw = menu_read_pointer(cpu, menu_read_pointer(cpu, widget) + 0x68);
     const unsigned long long args[] = {widget, graphics};
     if (startup_has_code(draw)) startup_guest_callback(cpu, draw, args, 2);
-    map_picker_drawing_widget = 0;
+    map_picker_widget_graphics = 0;
 }
 
 static void map_picker_dialog_frame(void *cpu, uint64_t graphics, game_menu_rect frame)
@@ -151,12 +170,13 @@ static void map_picker_draw(void *cpu, uint64_t graphics, const game_menu_view &
         const int32_t yellow[] = {255, 243, 150, 255};
         const unsigned long long args[] = {font, graphics, startup_guest_ptr(cpu, text), 1,
                                            startup_guest_ptr(cpu, yellow), 0};
-        const float positions[] = {frame.x + frame.w * 0.1f, frame.y + frame.h * 0.20f, frame.w * 0.8f};
+        const float positions[] = {frame.x + frame.w * 0.1f, frame.y + frame.h * 0.105f, frame.w * 0.8f};
         menu_inline_call(cpu, 0x16b3a3c, args, 6, nullptr, positions, 3);
     }
     for (unsigned i = 0; i < view.map_events.count; ++i) {
         const auto &event = view.map_events.entries[i];
-        map_picker_widget(cpu, graphics, event.widget, to_guest(event.bounds), to_guest(layout.cards[i]));
+        map_picker_widget(cpu, graphics, event.widget, to_guest(game_map_event_icon(layout.cards[i])),
+                          to_guest(game_map_event_timer(layout.cards[i])));
     }
     map_picker_panel(cpu, graphics, MAP_PICKER_CLOSE, to_guest(layout.close));
     menu_inline_call(cpu, MAP_PICKER_POP, graphics_args, 1);
@@ -166,7 +186,7 @@ static void map_picker_event_draw(void *cpu, unsigned long long pc)
 {
     const auto *x = cpu_x(cpu);
     const uint64_t widget = x[0], graphics = x[1], continuation = x[30];
-    if (startup.map_events_owner && !map_picker_drawing_widget && graphics &&
+    if (startup.map_events_owner && !map_picker_widget_graphics && graphics &&
         startup_current_thread(cpu) == &startup.main_thread) {
         game_menu_view view{};
         startup_capture_main_menu(cpu, &view);
@@ -185,8 +205,10 @@ static void startup_set_map_picker_drawing(bool install)
     if (!startup.menu_layout_supported) return;
     menu_set_guest_hook(kGuestModules[2].base + MAP_PICKER_EVENT_DRAW, (void *)map_picker_event_draw,
                         &map_picker_native_event_draw, install);
-    menu_set_guest_hook(kGuestModules[2].base + MAP_PICKER_WIDGET_ORIGIN, (void *)map_picker_origin,
-                        &map_picker_native_origin, install);
+    menu_set_guest_hook(kGuestModules[2].base + MAP_PICKER_DRAW_ICON, (void *)map_picker_draw_icon,
+                        &map_picker_native_draw_icon, install);
+    menu_set_guest_hook(kGuestModules[2].base + MAP_PICKER_DRAW_IMAGE, (void *)map_picker_draw_image,
+                        &map_picker_native_draw_image, install);
 }
 
 #endif

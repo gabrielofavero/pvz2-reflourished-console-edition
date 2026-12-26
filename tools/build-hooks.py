@@ -55,6 +55,14 @@ INLINE_DRAWS = (
     (0x7EE3AC, 0x16B3724, 4103, "inline_rock"),
     (0x5F6AE4, 0x16B3DF4, 4104, "inline_add_player"),
 )
+MAP_ALMANAC_DRAW = (0x7A22A0, 0x16B3DF4, 4105, "inline_map_almanac")
+# mov w1, #160 before the popup's UI scaling calls.
+MAP_POPUP_WIDTHS = (0x7A20B4, 0x7A20D8, 0x7A20F4, 0x7A211C, 0x7A21A0, 0x7A2208)
+MAP_POPUP_NATIVE_WIDTH = 0x52801401
+SVC_MAP_POPUP_WIDTH = 4106
+BOTTOM_HUD_POSITION_STORE = 0x5BD890
+HUD_POSITION_STORE = 0xFD002E60  # str d0, [x19, #0x58]
+SVC_BOTTOM_HUD_POSITION = 4107
 AIM_CROSS_DRAW = 0xABA7F4
 AIM_CROSS_CALLS = (0xA25F1C, 0xAB99D8)
 CODE_VADDR = 0x1000   # the synthetic module's code, after its headers
@@ -406,11 +414,20 @@ def main(argv):
     symbols.append(("hook_selftest_tramp", victim_tramp_vaddr))
 
     inline_sites = []
+    map_popup_width_offsets = [file_offset(pvz2["elf"].phdrs, pc) for pc in MAP_POPUP_WIDTHS]
+    map_call, map_target, _, _ = MAP_ALMANAC_DRAW
+    map_call_offset = file_offset(pvz2["elf"].phdrs, map_call)
+    map_popup_supported = (map_call_offset is not None and
+                           struct.unpack_from("<I", pvz2_data, map_call_offset)[0] ==
+                           (enc_b(map_call, map_target) | 0x80000000) and
+                           all(off is not None and struct.unpack_from("<I", pvz2_data, off)[0] ==
+                               MAP_POPUP_NATIVE_WIDTH for off in map_popup_width_offsets))
+    inline_draws = INLINE_DRAWS + (MAP_ALMANAC_DRAW,) if map_popup_supported else INLINE_DRAWS
     if all((off := file_offset(pvz2["elf"].phdrs, call)) is not None and
            struct.unpack_from("<I", pvz2_data, off)[0] == (enc_b(call, target) | 0x80000000)
-           for call, target, _, _ in INLINE_DRAWS):
+           for call, target, _, _ in inline_draws):
         thunks = {}
-        for call, target, imm, name in INLINE_DRAWS:
+        for call, target, imm, name in inline_draws:
             if name not in thunks:
                 vaddr = CODE_VADDR + len(code)
                 pc = hooks_base + vaddr
@@ -450,6 +467,16 @@ def main(argv):
         if struct.unpack_from("<I", pvz2_data, off)[0] != (enc_b(call, target) | 0x80000000):
             die("inline draw call 0x%x overlaps a baked hook" % call)
         struct.pack_into("<I", pvz2_data, off, enc_b(pvz2_base + call, thunk) | 0x80000000)
+
+    if any(call == map_call for call, _, _ in inline_sites):
+        for pc, off in zip(MAP_POPUP_WIDTHS, map_popup_width_offsets):
+            if struct.unpack_from("<I", pvz2_data, off)[0] != MAP_POPUP_NATIVE_WIDTH:
+                die("map popup width site 0x%x overlaps a baked hook" % pc)
+            struct.pack_into("<I", pvz2_data, off, enc_svc(SVC_MAP_POPUP_WIDTH))
+
+    hud_position = file_offset(pvz2["elf"].phdrs, BOTTOM_HUD_POSITION_STORE)
+    if hud_position is not None and struct.unpack_from("<I", pvz2_data, hud_position)[0] == HUD_POSITION_STORE:
+        struct.pack_into("<I", pvz2_data, hud_position, enc_svc(SVC_BOTTOM_HUD_POSITION))
 
     # These direct calls bypass the runtime dispatch hook in the AOT image.
     removed_aim_cross_calls = []

@@ -19,8 +19,8 @@ $arguments = @{ PackageOnly = $true }
 if (-not $Version) { $Version = Get-NextDevUwpVersion -ConsoleIp $ConsoleIp -ReadXbox:('Xbox' -in $Target) }
 $arguments.Version = $Version
 foreach ($platform in $Target) {
-    if ($platform -eq 'Windows') { build-pc-uwp @arguments }
-    else { build-xbox @arguments -ConsoleIp $ConsoleIp }
+    if ($platform -eq 'Windows') { build-pc-uwp-aot @arguments }
+    else { build-xbox-aot @arguments -ConsoleIp $ConsoleIp }
 }
 if ($Install) {
     # Finish both artifacts before deployment or the Windows UAC prompt.

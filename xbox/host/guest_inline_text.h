@@ -5,11 +5,9 @@
 enum {
     INLINE_WORLD_DETAILS_SVC = 4101, INLINE_NARRATION_SVC = 4102, INLINE_ROCK_SVC = 4103,
     INLINE_ADD_PLAYER_SVC = 4104, INLINE_ADD_PLAYER_RETURN = 0x5f6ae8,
+    INLINE_MAP_ALMANAC_SVC = 4105, INLINE_MAP_ALMANAC_WIDTH_SVC = 4106,
     INLINE_TEXT_MEASURE = 0x16b5150, INLINE_LAYOUT_POINT = 0x16b386c,
     INLINE_LAYOUT_LINE = 0x16b3b9c, INLINE_LAYOUT_RECT = 0x16b3f6c,
-    INLINE_POWER_TEXT = 0x16b3df4, INLINE_POWER_TEXT_RETURN = 0x112ebd8,
-    POWER_TUTORIAL_TRANSITION = 0xde83e0, POWER_TUTORIAL_HELP = 0xd8,
-    POWER_BAR_SET_TEXT = 0x112e7dc, POWER_BAR_SHOW = 0x112ecbc,
     INLINE_LAYOUT_DRAW = 0x16b6be0, INLINE_LAYOUT_DESTROY = 0x16b5c2c, INLINE_LAYOUT_FREE = 0x531570,
     INLINE_TEXT_ENSURE_LAYOUT = 0x16511dc, INLINE_TEXT_CACHE = 0xb8,
     INLINE_TEXT_DESCRIPTION = 0xc0, INLINE_TEXT_DESCRIPTION_FONT = 0x8,
@@ -38,7 +36,8 @@ static uint64_t startup_menu_frame_selection(const game_menu_view &view)
 
 static const game_menu_target *menu_inline_target(const game_menu_view &view, uint64_t selected)
 {
-    if (view.inline_notice.enabled) return &view.inline_notice;
+    if (view.inline_notice.enabled && view.inline_notice.inline_glyph != GAME_MENU_INLINE_MAP_ALMANAC)
+        return &view.inline_notice;
     for (unsigned i = 0; i < view.target_count; ++i) {
         const auto &target = view.targets[i];
         if (target.enabled && target.inline_glyph) return &target;
@@ -52,22 +51,21 @@ static const game_menu_target *menu_inline_target(const game_menu_view &view, ui
 static void startup_capture_inline_text(void *cpu, const game_menu_view &view, uint64_t selected)
 {
     startup.menu_inline_drawn = {};
-    startup.menu_inline_extra = {};
     startup.menu_inline_target = {};
     startup.menu_inline_button = 0;
+    startup.map_popup_inline_target = {};
+    startup.map_popup_inline_drawn = {};
     if (!startup.menu_layout_supported || !startup.video || !startup.video->inline_glyphs ||
         !game_controller_prompts(startup.input) || startup.keyboard || !view.manager) return;
     const auto *target = menu_inline_target(view, selected);
-    if (!target || !target->widget) return;
-    const bool text_only = target->inline_glyph == GAME_MENU_INLINE_TUTORIAL_ADVICE &&
-                           target->button == GAME_MENU_BUTTONS;
-    if (!text_only && (target->button >= GAME_MENU_BUTTONS ||
-        !(startup.video->inline_glyphs & (1u << target->button)))) return;
+    const auto &popup = view.inline_notice;
+    const bool map_popup = popup.inline_glyph == GAME_MENU_INLINE_MAP_ALMANAC &&
+                           (startup.video->inline_glyphs & (1u << GAME_MENU_A));
+    if (!target && !map_popup) return;
     const uint64_t base = kGuestModules[2].base;
     if (!startup_has_code(base + INLINE_TEXT_MEASURE)) return;
-    if (target->inline_glyph != GAME_MENU_INLINE_BUTTON &&
-        (!startup_has_code(base + INLINE_LAYOUT_DRAW) || !startup_has_code(base + INLINE_LAYOUT_DESTROY) ||
-         !startup_has_code(base + INLINE_LAYOUT_FREE))) return;
+    const bool can_draw_layout = startup_has_code(base + INLINE_LAYOUT_DRAW) &&
+        startup_has_code(base + INLINE_LAYOUT_DESTROY) && startup_has_code(base + INLINE_LAYOUT_FREE);
 
     int32_t source[4], dest[4];
     memcpy(source, startup_host_ptr(cpu, view.manager + MENU_MANAGER_UI_RECT), sizeof source);
@@ -75,6 +73,16 @@ static void startup_capture_inline_text(void *cpu, const game_menu_view &view, u
     if (source[2] <= 0 || source[3] <= 0 || dest[2] <= 0 || dest[3] <= 0) return;
     const float sx = (float)dest[2] / source[2], sy = (float)dest[3] / source[3];
     startup.menu_inline_transform = {dest[0] - source[0] * sx, dest[1] - source[1] * sy, sx, sy};
+    if (map_popup && can_draw_layout && startup_has_code(base + INLINE_LAYOUT_RECT)) {
+        startup.map_popup_inline_target = popup;
+        startup.map_popup_inline_target.bounds = game_menu_clip(view.surface, popup.bounds);
+    }
+    if (!target || !target->widget) return;
+    const bool text_only = target->inline_glyph == GAME_MENU_INLINE_TUTORIAL_ADVICE &&
+                           target->button == GAME_MENU_BUTTONS;
+    if (!text_only && (target->button >= GAME_MENU_BUTTONS ||
+        !(startup.video->inline_glyphs & (1u << target->button)))) return;
+    if (target->inline_glyph != GAME_MENU_INLINE_BUTTON && !can_draw_layout) return;
     startup.menu_inline_clip = game_menu_clip(view.surface, target->bounds);
     const unsigned row = game_menu_row_index(&view, selected);
     if (row < view.row_count && target == &view.rows[row].action)
@@ -122,15 +130,23 @@ static void startup_capture_narration_inline_text(void *cpu, uint64_t actor)
 
 static void startup_present_inline_text(game_menu_view &view, uint64_t selected)
 {
+    const auto &popup = startup.map_popup_inline_drawn;
+    if (popup.kind && view.inline_notice.inline_glyph == popup.kind && view.inline_notice.widget == popup.widget)
+        view.map_popup_label = popup;
     if (view.inline_notice.inline_widget == startup.narration_glyphs.actor)
         view.narration_glyphs = startup.narration_glyphs;
     const auto &drawn = startup.menu_inline_drawn;
     if (!drawn.kind) return;
-    const auto *target = menu_inline_target(view, selected);
-    if (target && target->widget == drawn.widget && target->button == drawn.button && target->inline_glyph == drawn.kind) {
+    // Native_drawFrame can advance narration or change the bubble's bounds.
+    // The draw hook already positioned and clipped this frame's glyph with
+    // the text it replaced, even if the next menu snapshot has no prompt.
+    if (drawn.kind == GAME_MENU_INLINE_NARRATION) {
         view.inline_label = drawn;
-        view.inline_label_extra = startup.menu_inline_extra;
+        return;
     }
+    const auto *target = menu_inline_target(view, selected);
+    if (target && target->widget == drawn.widget && target->button == drawn.button && target->inline_glyph == drawn.kind)
+        view.inline_label = drawn;
 }
 
 static bool menu_inline_matches(void *cpu, unsigned kind, uint64_t widget)
@@ -217,10 +233,11 @@ static int menu_inline_button_width(float text_width, float text_height, float s
     return needed > width && needed <= available_width ? (int)needed : width;
 }
 
-static void menu_fit_dialog_button(void *cpu, uint64_t button, float available_width)
+static void menu_fit_inline_button(void *cpu, uint64_t button, float available_width,
+                                   unsigned glyph, bool keep_right)
 {
     if (!startup.menu_layout_supported || !startup.video ||
-        !(startup.video->inline_glyphs & (1u << GAME_MENU_A)) ||
+        !(startup.video->inline_glyphs & (1u << glyph)) ||
         !startup.input.menu_pad.enabled || startup.keyboard ||
         !startup_has_code(kGuestModules[2].base + MENU_WIDGET_RESIZE)) return;
     uint64_t face = button;
@@ -244,21 +261,27 @@ static void menu_fit_dialog_button(void *cpu, uint64_t button, float available_w
                                                bounds[2], bounds[3], content, available_width);
     const int extra = width - bounds[2];
     if (extra <= 0) return;
-    const auto resize = [&](uint64_t widget, bool center, int target_width) {
+    const auto resize = [&](uint64_t widget, int shift, int target_width) {
         int32_t rect[4];
         memcpy(rect, startup_host_ptr(cpu, widget + MENU_WIDGET_BOUNDS), sizeof rect);
-        const unsigned long long resize_args[] = {widget, (unsigned)(rect[0] - (center ? extra / 2 : 0)),
+        const unsigned long long resize_args[] = {widget, (unsigned)(rect[0] - shift),
             (unsigned)rect[1], (unsigned)target_width, (unsigned)rect[3]};
         return menu_inline_call(cpu, MENU_WIDGET_RESIZE, resize_args, 5);
     };
     // Resize through the guest so its artwork, dirty region and hit bounds agree.
     // HotUIButton owns a separate ButtonWidget face; only the outer control moves.
     const int outer_width = menu_read_int(cpu, button + MENU_WIDGET_BOUNDS + 8) + extra;
-    if (!resize(button, true, outer_width) || (face != button && !resize(face, false, width))) return;
+    if (!resize(button, keep_right ? extra : extra / 2, outer_width) ||
+        (face != button && !resize(face, 0, width))) return;
     if (content[2] > 0 && content[3] > 0) {
         content[2] += extra;
         memcpy(startup_host_ptr(cpu, face + INLINE_BUTTON_CONTENT), content, sizeof content);
     }
+}
+
+static void menu_fit_dialog_button(void *cpu, uint64_t button, float available_width)
+{
+    menu_fit_inline_button(cpu, button, available_width, GAME_MENU_A, false);
 }
 
 static game_menu_rect menu_inline_to_surface(game_menu_rect rect)
@@ -542,15 +565,10 @@ static bool menu_inline_font_line(void *cpu, uint64_t font, uint64_t graphics, u
     return !style && menu_inline_draw_line(cpu, font, graphics, color, line, baseline, text, false);
 }
 
-static bool menu_inline_power_text(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
-                                   game_menu_rect line, std::u32string_view text);
-
 static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
                                     game_menu_rect line, const gameplay_advice_instruction &instruction)
 {
     const float baseline = line.y + line.h * 0.5f;
-    if (std::u32string_view(instruction.text).find(U"{action}") != std::u32string_view::npos)
-        return menu_inline_power_text(cpu, font, graphics, color, line, instruction.text);
     if (instruction.button < GAME_MENU_BUTTONS)
         return menu_inline_draw_line(cpu, font, graphics, color, line, baseline, instruction.text, true);
 
@@ -598,144 +616,11 @@ static void menu_draw_tutorial_advice(void *cpu, unsigned long long pc)
     ((void (*)(void *, unsigned long long))startup.menu_native_text_draw)(cpu, pc);
 }
 
-// UITutorialDemoBar draws a centered font rectangle directly, bypassing the
-// regular advice label. Keep its background, animation and native dismissal.
-static bool menu_inline_power_text(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
-                                   game_menu_rect line, std::u32string_view text)
-{
-    if (!(line.w > 0 && line.h > 0) || !(startup.video->inline_glyphs & (1u << GAME_MENU_A))) return false;
-    constexpr std::u32string_view select_token = U"{button}", apply_token = U"{action}";
-    const size_t select = text.find(select_token), apply = text.find(apply_token);
-    if (select == text.npos || apply == text.npos || apply <= select + select_token.size()) return false;
-    const size_t middle = select + select_token.size();
-    const std::u32string_view parts[] = {text.substr(0, select), text.substr(middle, apply - middle),
-                                         text.substr(apply + apply_token.size())};
-    const float baseline = line.y + line.h * 0.5f;
-    menu_inline_layout runs[3] = {};
-    float width = 0, top = INFINITY, bottom = -INFINITY;
-    bool ready = true;
-    for (unsigned i = 0; i < 3; ++i) {
-        auto part = parts[i];
-        while (!part.empty() && part.front() == U' ') part.remove_prefix(1);
-        while (!part.empty() && part.back() == U' ') part.remove_suffix(1);
-        const auto layout = menu_inline_make_run(cpu, font, color, part, baseline, &line);
-        runs[i] = menu_inline_measure_layout(cpu, layout);
-        if (!runs[i].address) {
-            menu_inline_free_layout(cpu, layout);
-            ready = false;
-            break;
-        }
-        const auto &ink = runs[i].ink;
-        width += ink.w;
-        top = fminf(top, ink.y);
-        bottom = fmaxf(bottom, ink.y + ink.h);
-    }
-    if (ready) {
-        const float height = bottom - top;
-        const float glyph = height * INLINE_ART_WIDTH / INLINE_ART_HEIGHT;
-        const float space = fmaxf(menu_inline_space(cpu, font), height * 0.25f);
-        width += 2 * glyph + 4 * space;
-        const float scale = fminf(1, line.w / width);
-        float left = line.x + (line.w - width * scale) * 0.5f;
-        game_menu_inline_glyph art[2] = {};
-        for (unsigned i = 0; i < 3; ++i) {
-            const auto &run = runs[i];
-            menu_inline_move_layout(run, scale, left - run.ink.x * scale, baseline);
-            left += run.ink.w * scale;
-            if (i == 2) break;
-            art[i] = menu_inline_art(cpu, graphics, {left + space * scale, baseline + (top - baseline) * scale,
-                                                glyph * scale, height * scale});
-            ready &= art[i].kind != 0;
-            left += (glyph + 2 * space) * scale;
-        }
-        if (ready) {
-            for (const auto &run : runs) ready &= menu_inline_draw_layout(cpu, run.address, graphics);
-            if (ready) {
-                startup.menu_inline_drawn = art[0];
-                art[1].button = GAME_MENU_A;
-                startup.menu_inline_extra = art[1];
-            }
-        }
-    }
-    for (const auto &run : runs) menu_inline_free_layout(cpu, run.address);
-    return ready;
-}
-
-static void menu_draw_power_text(void *cpu, unsigned long long pc)
-{
-    const auto *x = cpu_x(cpu);
-    if (x[30] == kGuestModules[2].base + INLINE_POWER_TEXT_RETURN &&
-        x[20] == startup.power_demo_bar && startup.power_demo_instruction &&
-        menu_inline_matches(cpu, GAME_MENU_INLINE_TUTORIAL_ADVICE, x[20])) {
-        const game_menu_rect line = {menu_inline_scalar(cpu, 0), menu_inline_scalar(cpu, 1),
-                                     menu_inline_scalar(cpu, 2), menu_inline_scalar(cpu, 3)};
-        if (menu_inline_power_text(cpu, x[0], x[1], x[5], line, startup.power_demo_instruction)) {
-            cpu_u64(cpu, SNX_CPU_PC, x[30]);
-            return;
-        }
-    }
-    ((void (*)(void *, unsigned long long))startup.menu_native_power_text)(cpu, pc);
-}
-
-static void menu_set_power_bar(void *cpu, unsigned long long pc)
-{
-    auto *x = cpu_x(cpu);
-    auto key = menu_narration_guest_text(cpu, x[1]);
-    // The demo bar normally receives the name of the power. The tutorial
-    // stores its help key separately and uses it for the later lawn advice.
-    if (key == U"[POWERUP_SNOWBALL]") key = U"[TUTORIAL_SNOWBALL_HELP]";
-    if (key == U"[POWERUP_FLICK]") key = U"[TUTORIAL_FLICK_HELP]";
-    if (key == U"[POWERUP_WIZARDFINGER]") key = U"[TUTORIAL_WIZARDFINGER_HELP]";
-    const auto *instruction = controller_tutorial_instruction(key);
-    startup.power_demo_bar = x[0];
-    const bool power_lesson = instruction && std::u32string_view(instruction->text).find(U"{action}") !=
-                                            std::u32string_view::npos;
-    startup.power_demo_instruction = power_lesson ? instruction->text : nullptr;
-    const auto native = (void (*)(void *, unsigned long long))startup.menu_native_power_bar;
-    if (!power_lesson || !game_controller_prompts(startup.input) || startup.gameplay_controller.pointer_active) {
-        native(cpu, pc);
-        return;
-    }
-    // The bar copies the UTF-32 string synchronously. Supply readable text
-    // for the guest's own draw path when controller artwork is unavailable.
-    const auto text = controller_tutorial_plain_text(*instruction);
-    const size_t capacity = (text.size() + 2) & ~size_t(1);
-    const uint64_t value[] = {capacity | 1, text.size(), startup_guest_ptr(cpu, text.data())};
-    x[1] = startup_guest_ptr(cpu, value);
-    native(cpu, pc);
-}
-
-static void menu_power_tutorial_transition(void *cpu, unsigned long long pc)
-{
-    auto *x = cpu_x(cpu);
-    const uint64_t tutorial = x[0];
-    const auto &state = startup.gameplay_controller;
-    if (x[1] == 5 && game_controller_prompts(startup.input) && !state.pointer_active &&
-        startup_current_thread(cpu) == &startup.main_thread) {
-        // Redirect the demonstration before the guest creates the glove or
-        // schedules its scripted inputs. The practice stage spawns the targets.
-        x[1] = 6;
-        const uint64_t bar = map_hud_widget(cpu, "UITutorialDemoBar");
-        const uint64_t set = map_call_entry(POWER_BAR_SET_TEXT), show = map_call_entry(POWER_BAR_SHOW);
-        if (bar && set && show) {
-            const unsigned long long args[] = {bar, tutorial + POWER_TUTORIAL_HELP};
-            if (!startup_guest_callback(cpu, set, args, 2))
-                startup_guest_callback(cpu, show, args, 1);
-        }
-    }
-    ((void (*)(void *, unsigned long long))startup.menu_native_power_demo)(cpu, pc);
-}
-
 static void startup_set_tutorial_advice_drawing(bool install)
 {
     if (!startup.menu_layout_supported) return;
     menu_set_guest_hook(kGuestModules[2].base + INLINE_TEXT_DRAW, (void *)menu_draw_tutorial_advice,
                         &startup.menu_native_text_draw, install);
-    const uint64_t base = kGuestModules[2].base;
-    menu_set_guest_hook(base + POWER_TUTORIAL_TRANSITION, (void *)menu_power_tutorial_transition,
-                        &startup.menu_native_power_demo, install);
-    menu_set_guest_hook(base + POWER_BAR_SET_TEXT, (void *)menu_set_power_bar, &startup.menu_native_power_bar, install);
-    menu_set_guest_hook(base + INLINE_POWER_TEXT, (void *)menu_draw_power_text, &startup.menu_native_power_text, install);
 }
 
 // Replace at localization time as well as drawing time. Native banners, dialogue,
@@ -791,13 +676,45 @@ static bool menu_inline_add_player(void *cpu)
 
 static void menu_draw_boost_focus(void *cpu);
 
+static bool menu_inline_map_almanac(void *cpu)
+{
+    const auto &target = startup.map_popup_inline_target;
+    const auto *x = cpu_x(cpu);
+    if (!target.widget || startup.map_popup_inline_drawn.kind ||
+        x[30] != kGuestModules[2].base + MAP_ALMANAC_LABEL_RETURN ||
+        map_label_text(cpu, x[2]) != map_label_text(cpu, target.widget + MAP_EVENT_BUTTON_TEXT)) return false;
+    // Reuse the rectangle label renderer without consuming the event banner's
+    // inline glyph when both controls are visible.
+    const auto saved_target = startup.menu_inline_target;
+    const auto saved_clip = startup.menu_inline_clip;
+    const auto saved_drawn = startup.menu_inline_drawn;
+    startup.menu_inline_target = target;
+    startup.menu_inline_clip = target.bounds;
+    const bool drawn = menu_inline_font_rect(cpu, x[2]);
+    if (drawn) startup.map_popup_inline_drawn = startup.menu_inline_drawn;
+    startup.menu_inline_drawn = saved_drawn;
+    startup.menu_inline_clip = saved_clip;
+    startup.menu_inline_target = saved_target;
+    return drawn;
+}
+
 static bool startup_inline_draw_svc(void *cpu, uint32_t imm)
 {
-    if (imm < INLINE_WORLD_DETAILS_SVC || imm > INLINE_ADD_PLAYER_SVC) return false;
+    if (imm < INLINE_WORLD_DETAILS_SVC || imm > INLINE_MAP_ALMANAC_WIDTH_SVC) return false;
+    if (imm == INLINE_MAP_ALMANAC_WIDTH_SVC) {
+        // The native draw projects this width through the UI scale for the
+        // button background, hit box and centered label.
+        auto *x = cpu_x(cpu);
+        const auto &target = startup.map_popup_inline_target;
+        x[1] = target.inline_widget && target.inline_widget == x[20] &&
+               startup_current_thread(cpu) == &startup.main_thread ? 200 : 160;
+        return true;
+    }
     bool drawn = false;
     if (startup_current_thread(cpu) == &startup.main_thread) {
         if (imm == INLINE_ROCK_SVC) menu_draw_boost_focus(cpu);
-        if (startup.menu_inline_target.inline_glyph) {
+        if (imm == INLINE_MAP_ALMANAC_SVC) drawn = menu_inline_map_almanac(cpu);
+        else if (startup.menu_inline_target.inline_glyph) {
             if (imm == INLINE_WORLD_DETAILS_SVC) drawn = menu_draw_map_world_details_inline(cpu);
             else if (imm == INLINE_NARRATION_SVC)
                 drawn = menu_draw_narration_inline(cpu, kGuestModules[2].base + DIALOG_NARRATION_INSTRUCTION_RETURN);

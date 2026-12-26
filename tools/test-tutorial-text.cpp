@@ -64,6 +64,13 @@ int main()
                      "resolved Plant Food lesson uses the controller instruction");
     require_tutorial(controller_tutorial_advice(controller_tutorial_plain_text(*food)) == food,
                      "already-localized Plant Food lesson keeps its inline Y");
+    const auto *power = controller_tutorial_instruction(U"[TUTORIAL_POWERUPS_USE_POWERUP]");
+    require_tutorial(power && power->button == GAME_MENU_A &&
+                     std::u32string_view(power->text) == U"Great! Now press {button} to use the Power Up!",
+                     "Power Ups tutorial places inline A after press");
+    require_tutorial(controller_tutorial_advice(U"Great! Now use the Power Up!") == power &&
+                     controller_tutorial_advice(controller_tutorial_plain_text(*power)) == power,
+                     "native and localized Power Ups advice both use inline A");
     const auto *buy = controller_tutorial_advice(U"Spend those coins on more Plant Food!");
     require_tutorial(buy && buy == controller_tutorial_instruction(U"[ADVICE_BUY_PLANTFOOD]") &&
                      buy->button == GAME_MENU_Y &&
@@ -85,6 +92,18 @@ int main()
                      "resolved repeated shovel advice uses B");
     require_tutorial(!controller_tutorial_advice(U"Those backwards zombies are in the way!"),
                      "unrelated resolved advice is preserved");
+    const game_menu_inline_glyph drawn = {123, GAME_MENU_A, GAME_MENU_INLINE_NARRATION,
+                                         {60, 12, 20, 20}, {0, 0, 120, 60}};
+    startup.menu_inline_drawn = drawn;
+    game_menu_view transition{};
+    startup_present_inline_text(transition, 0);
+    require_tutorial(transition.inline_label.kind == drawn.kind &&
+                     transition.inline_label.bounds.x == drawn.bounds.x,
+                     "a drawn narration glyph survives a missing post-draw actor");
+    startup.menu_inline_drawn = {};
+    transition = {};
+    startup_present_inline_text(transition, 0);
+    require_tutorial(!transition.inline_label.kind, "a frame without narration drawing has no glyph");
     const auto *narrative = controller_tutorial_instruction(U"[NARRATIVE_ESCAPEROOT_LOD_1]");
     require_tutorial(narrative && std::u32string_view(narrative->text).find(U"{NPC_ENTER:winnie}{SAY:winnie}") == 0,
                      "narration control tags preserved");

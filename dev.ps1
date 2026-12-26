@@ -254,10 +254,12 @@ function build-xbox {
         [switch]$PackageOnly
     )
 
-    Build-DevUwp @PSBoundParameters
+    Build-DevUwp @PSBoundParameters -Jit
 }
 
-function build-xbox-jit {
+Set-Alias -Name build-xbox-jit -Value build-xbox
+
+function build-xbox-aot {
     [CmdletBinding()]
     param(
         [version]$Version,
@@ -271,10 +273,26 @@ function build-xbox-jit {
         [switch]$PackageOnly
     )
 
-    Build-DevUwp @PSBoundParameters -Jit
+    Build-DevUwp @PSBoundParameters
 }
 
 function build-pc-uwp {
+    [CmdletBinding()]
+    param(
+        [version]$Version,
+        [string]$Layout,
+        [string]$AngleDir,
+        [string]$Obb,
+        [string]$StartupCdnArchive,
+        [string]$SmokeRunId,
+        [ValidateRange(1,86400)][int]$SmokeMaxSeconds,
+        [switch]$PackageOnly
+    )
+
+    Build-DevUwp @PSBoundParameters -PcUwp -Jit
+}
+
+function build-pc-uwp-aot {
     [CmdletBinding()]
     param(
         [version]$Version,

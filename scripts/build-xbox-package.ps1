@@ -40,8 +40,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-if ($Jit -and ($PcUwp -or -not $AotDll -or -not $RealGuestImage)) {
-    throw 'Xbox JIT requires an Xbox package with both the AOT DLL and the guest image.'
+if ($Jit -and (-not $AotDll -or -not $RealGuestImage)) {
+    throw 'UWP JIT requires both the AOT DLL and the guest image.'
 }
 . (Join-Path $PSScriptRoot 'build-environment.ps1')
 $buildLock = Get-BuildLock
@@ -221,7 +221,7 @@ if ($Jit) {
     $guestDir = Split-Path -Parent (Resolve-Path -LiteralPath $AotDll).Path
     if ((Resolve-Path -LiteralPath $RealGuestImage).Path -ne (Join-Path $guestDir 'pvz2_guest.img') -or
         (Split-Path -Leaf $AotDll) -ne 'pvz2_native.dll') {
-        throw 'The Xbox JIT requires a verified pair of guest files from the same build.'
+        throw 'UWP JIT requires a verified pair of guest files from the same build.'
     }
     & python (Join-Path $root 'tools\xbox_jit.py') $guestDir (Join-Path $obj 'jit_ranges.h')
     if ($LASTEXITCODE) { throw 'Could not verify the JIT executable ranges.' }
