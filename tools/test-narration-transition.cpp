@@ -1,6 +1,6 @@
 /* Exercise narration presentation across A-button transitions, without video/audio.
  * cl /nologo /O2 /std:c++17 /EHsc /Fe:out/test-narration-transition.exe /Fo:out/ tools/test-narration-transition.cpp
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #define main aotprobe_main
 #include "aotprobe.c"
 #undef main

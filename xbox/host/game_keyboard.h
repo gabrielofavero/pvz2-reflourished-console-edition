@@ -1,4 +1,4 @@
-/* CoreWindow text editing for the Android game. SPDX-License-Identifier: MIT */
+/* CoreWindow text editing for the Android game. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_KEYBOARD_H
 #define PVZ2_GAME_KEYBOARD_H
 

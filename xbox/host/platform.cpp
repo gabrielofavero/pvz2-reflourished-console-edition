@@ -1,5 +1,5 @@
 /* Xbox platform services for storage, memory, input, and diagnostic reporting.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #include "host.h"
 #ifdef PVZ2_GUEST_AUDIO
 #include "guest_audio.h"

@@ -1,4 +1,4 @@
-/* Connect the controller's lawn selections to the active guest board. SPDX-License-Identifier: MIT */
+/* Connect the controller's lawn selections to the active guest board. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_GAMEPLAY_H
 #define PVZ2_GUEST_GAMEPLAY_H
 

@@ -1,4 +1,4 @@
-/* GLES host calls for the translated Android guest. SPDX-License-Identifier: MIT */
+/* GLES host calls for the translated Android guest. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef GUEST_GLES_H
 #define GUEST_GLES_H
 

@@ -1,4 +1,4 @@
-/* Controller wording for native lawn advice. SPDX-License-Identifier: MIT */
+/* Controller wording for native lawn advice. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_TUTORIAL_ADVICE_H
 #define PVZ2_GUEST_TUTORIAL_ADVICE_H
 

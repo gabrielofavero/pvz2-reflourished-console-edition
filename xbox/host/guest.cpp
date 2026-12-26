@@ -1,5 +1,5 @@
 /* Loads the packaged guest, supplies host services, and starts translated code.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #include <winsock2.h>
 #include "host.h"
 #include "guest_audio.h"

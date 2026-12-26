@@ -1,4 +1,4 @@
-/* Controller copy shared by native localization and inline lawn advice. SPDX-License-Identifier: MIT */
+/* Controller copy shared by native localization and inline lawn advice. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_CONTROLLER_TUTORIAL_TEXT_H
 #define PVZ2_CONTROLLER_TUTORIAL_TEXT_H
 

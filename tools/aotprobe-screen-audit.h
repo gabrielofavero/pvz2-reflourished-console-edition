@@ -1,4 +1,4 @@
-/* Silent desktop navigation using the same menu adapter as Xbox. SPDX-License-Identifier: MIT */
+/* Silent desktop navigation using the same menu adapter as Xbox. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef AOTPROBE_SCREEN_AUDIT_H
 #define AOTPROBE_SCREEN_AUDIT_H
 

@@ -1,4 +1,4 @@
-/* Board and seed-bank input for the pinned guest. SPDX-License-Identifier: MIT */
+/* Board and seed-bank input for the pinned guest. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_GAMEPLAY_BOARD_H
 #define PVZ2_GUEST_GAMEPLAY_BOARD_H
 

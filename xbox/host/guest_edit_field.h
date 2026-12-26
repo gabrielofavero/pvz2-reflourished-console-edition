@@ -1,4 +1,4 @@
-/* Focused Sexy::EditWidget text for the pinned Reflourished 1.5.0 guest. SPDX-License-Identifier: MIT */
+/* Focused Sexy::EditWidget text for the pinned Reflourished 1.5.0 guest. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_EDIT_FIELD_H
 #define PVZ2_GUEST_EDIT_FIELD_H
 

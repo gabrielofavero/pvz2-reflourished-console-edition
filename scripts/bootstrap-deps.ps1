@@ -1,5 +1,5 @@
 # Ignored, pinned source checkouts. Never changes .gitmodules or the parent index.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param([switch]$IncludeAngle)
 $ErrorActionPreference = 'Stop'

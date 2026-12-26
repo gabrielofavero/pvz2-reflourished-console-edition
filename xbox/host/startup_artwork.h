@@ -1,4 +1,4 @@
-/* First CoreWindow frame using the packaged startup artwork. SPDX-License-Identifier: MIT */
+/* First CoreWindow frame using the packaged startup artwork. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_STARTUP_ARTWORK_H
 #define PVZ2_STARTUP_ARTWORK_H
 

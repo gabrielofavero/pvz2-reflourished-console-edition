@@ -1,4 +1,4 @@
-/* Controller focus during the guest's native ButtonWidget draw. SPDX-License-Identifier: MIT */
+/* Controller focus during the guest's native ButtonWidget draw. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_BUTTON_FOCUS_H
 #define PVZ2_GUEST_BUTTON_FOCUS_H
 

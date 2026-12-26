@@ -6,7 +6,7 @@ Hi there! I've wanted to do this project for a long time. This is a console-opti
 
 https://github.com/user-attachments/assets/f308c65b-8745-4fb5-977e-fa12ae5ed62c
 
-The target platforms are Xbox UWP (Series X/S and One/One X) and Windows (UWP and portable build). Other platforms would take a huge amount of work and right now I just want to focus on getting a stable experience. However, the project's proprietary code is MIT-licensed, so feel free to adapt it away :)
+The target platforms are Xbox UWP (Series X/S and One/One X) and Windows (UWP and portable build). Other platforms would take a huge amount of work and right now I just want to focus on getting a stable experience. The project's original code is licensed under [GPL-2.0-only](LICENSE). Copyright (c) 2026 Gabriel Favero.
 
 https://github.com/user-attachments/assets/52b47466-aa66-497d-9439-4b82a5c7d413
 

@@ -1,4 +1,4 @@
-/* Xbox gamepad navigation and touch gestures. SPDX-License-Identifier: MIT */
+/* Xbox gamepad navigation and touch gestures. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_CONTROLLER_H
 #define PVZ2_GAME_CONTROLLER_H
 

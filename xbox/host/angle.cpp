@@ -1,4 +1,4 @@
-/* EGL/D3D11 presentation for the translated guest. SPDX-License-Identifier: MIT */
+/* EGL/D3D11 presentation for the translated guest. SPDX-License-Identifier: GPL-2.0-only */
 #define NOMINMAX
 #include "host.h"
 #include "angle_surface.h"

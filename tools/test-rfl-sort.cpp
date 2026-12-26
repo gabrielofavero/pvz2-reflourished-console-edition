@@ -1,6 +1,6 @@
 /* Execute the R02 sorting routine that exposed missing indirect destinations.
  * Run through scripts/test-rfl-sort.ps1, which checks the source library hash.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #define main aotprobe_main
 #include "aotprobe.c"
 #undef main

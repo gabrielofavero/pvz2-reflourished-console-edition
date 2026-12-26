@@ -1,5 +1,5 @@
 # Pull PvZ2 logs from the Xbox Device Portal (https://xbox:11443) into a local folder.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [string]$ConsoleIp = "xbox",

@@ -1,4 +1,4 @@
-/* Live board geometry and controller presentation. SPDX-License-Identifier: MIT */
+/* Live board geometry and controller presentation. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_GAMEPLAY_H
 #define PVZ2_GAME_GAMEPLAY_H
 

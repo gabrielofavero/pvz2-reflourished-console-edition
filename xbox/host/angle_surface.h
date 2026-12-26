@@ -1,4 +1,4 @@
-/* Shared EGL context setup for CoreWindow and the desktop AOT probe. SPDX-License-Identifier: MIT */
+/* Shared EGL context setup for CoreWindow and the desktop AOT probe. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef ANGLE_SURFACE_H
 #define ANGLE_SURFACE_H
 

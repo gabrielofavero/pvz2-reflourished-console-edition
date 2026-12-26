@@ -1,4 +1,4 @@
-/* Universe and level-map controller adapter for the pinned guest. SPDX-License-Identifier: MIT */
+/* Universe and level-map controller adapter for the pinned guest. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_MAP_MENU_H
 #define PVZ2_GUEST_MAP_MENU_H
 

@@ -1,5 +1,5 @@
 # Build the AppContainer/CoreWindow ANGLE variant; desktop release DLLs do not work here.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param([string]$WorkRoot, [switch]$SkipSync)
 $ErrorActionPreference = 'Stop'

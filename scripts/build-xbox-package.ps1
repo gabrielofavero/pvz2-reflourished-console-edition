@@ -5,7 +5,7 @@
 # keeps the gate reproducible on a machine with only the Windows SDK and the C++
 # build tools.
 #
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [string]$Version = "0.2.1.0",

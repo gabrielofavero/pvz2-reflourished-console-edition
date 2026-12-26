@@ -1,4 +1,4 @@
-/* Shared analog aim and discrete grid navigation. SPDX-License-Identifier: MIT */
+/* Shared analog aim and discrete grid navigation. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_GRID_CURSOR_H
 #define PVZ2_GAME_GRID_CURSOR_H
 

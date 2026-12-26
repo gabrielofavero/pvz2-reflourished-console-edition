@@ -1,5 +1,5 @@
 """Regression tests for AArch64 switch discovery."""
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 from pathlib import Path
 import runpy
 import struct

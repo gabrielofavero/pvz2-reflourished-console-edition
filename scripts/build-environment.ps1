@@ -1,5 +1,5 @@
 # Shared configuration and checked I/O for fresh and existing build machines.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 function Get-BuildLock {
     Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\build-lock.json') -Raw | ConvertFrom-Json
 }

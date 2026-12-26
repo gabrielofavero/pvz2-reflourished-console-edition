@@ -1,4 +1,4 @@
-/* Composite mouse and controller artwork over the guest frame. SPDX-License-Identifier: MIT */
+/* Composite mouse and controller artwork over the guest frame. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_MOUSE_CURSOR_H
 #define PVZ2_GAME_MOUSE_CURSOR_H
 

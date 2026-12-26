@@ -1,4 +1,4 @@
-/* Controller input for the native Reflourished Almanac. SPDX-License-Identifier: MIT */
+/* Controller input for the native Reflourished Almanac. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_ALMANAC_H
 #define PVZ2_GUEST_ALMANAC_H
 

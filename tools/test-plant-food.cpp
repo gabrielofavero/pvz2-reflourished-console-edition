@@ -1,6 +1,6 @@
 /* Exercise controller pickup assistance and Plant Food HUD placement without audio/video.
  * cl /nologo /O2 /std:c++17 /EHsc /Fe:out/test-plant-food.exe /Fo:out/ tools/test-plant-food.cpp
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #define main aotprobe_main
 #include "aotprobe.c"
 #undef main

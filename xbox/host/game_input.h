@@ -1,4 +1,4 @@
-/* Android UI events for pointer and keyboard input. SPDX-License-Identifier: MIT */
+/* Android UI events for pointer and keyboard input. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_INPUT_H
 #define PVZ2_GAME_INPUT_H
 

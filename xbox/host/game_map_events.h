@@ -1,4 +1,4 @@
-/* Layout for the World Map's event picker. SPDX-License-Identifier: MIT */
+/* Layout for the World Map's event picker. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_MAP_EVENTS_H
 #define PVZ2_GAME_MAP_EVENTS_H
 

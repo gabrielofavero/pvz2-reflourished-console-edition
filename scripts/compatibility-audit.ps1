@@ -1,5 +1,5 @@
 # Durable desktop compatibility audits. Python 3.10+ is an explicit prerequisite.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [ValidateSet('Start','Run','Status','Cancel','Resume','Report','Triage','Gate')][string]$Action = 'Start',

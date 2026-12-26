@@ -1,4 +1,4 @@
-/* Controller actions for the pinned guest's gameplay dialogs. SPDX-License-Identifier: MIT */
+/* Controller actions for the pinned guest's gameplay dialogs. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_GAME_DIALOG_H
 #define PVZ2_GUEST_GAME_DIALOG_H
 

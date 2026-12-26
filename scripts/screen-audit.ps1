@@ -1,5 +1,5 @@
 # Replay known routes with the silent desktop AOT probe and summarize Xbox reports.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [switch]$Replay,

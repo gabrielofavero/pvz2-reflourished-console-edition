@@ -1,5 +1,5 @@
 /* Shared Xbox host interfaces for game startup, rendering, input, and diagnostics.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_XBOX_HOST_H
 #define PVZ2_XBOX_HOST_H
 

@@ -27,7 +27,7 @@
  *
  * Exit code 0 when everything the mode ran answered as expected.
  *
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-2.0-only
  */
 #include <stdio.h>
 #include <stdint.h>

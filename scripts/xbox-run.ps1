@@ -1,5 +1,5 @@
 # Deploy the Xbox package, launch it, and read the live report.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [string]$ConsoleIp = "xbox",

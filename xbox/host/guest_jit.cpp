@@ -1,5 +1,5 @@
 /* Lightweight ARM64 to x64 block compiler for missing ScarletNX dispatch entries.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>

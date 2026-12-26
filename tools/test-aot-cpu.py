@@ -1,5 +1,5 @@
 """Translate a vector guest and reject AVX/BMI instructions in its distributed image."""
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 import argparse
 import os
 from pathlib import Path

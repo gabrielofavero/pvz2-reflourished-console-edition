@@ -1,5 +1,5 @@
 # Launch the Xbox port's exact build as a local Windows development app.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Package,

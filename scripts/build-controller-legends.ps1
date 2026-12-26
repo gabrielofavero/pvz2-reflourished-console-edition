@@ -1,4 +1,4 @@
-# Rasterize the host overlay's footer legends. SPDX-License-Identifier: MIT
+# Rasterize the host overlay's footer legends. SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]

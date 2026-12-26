@@ -1,5 +1,5 @@
 # Run real R02 sorting and layout code without graphics, audio, or a player profile.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param([string]$WorkRoot, [string]$Msys2Root, [string]$Layout, [string]$OutDir)
 $ErrorActionPreference = 'Stop'

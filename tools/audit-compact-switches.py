@@ -3,7 +3,7 @@
 Unresolved sites are review candidates, not proof of a missing runtime target.
 Use --require-resolved for a strict preflight gate after reviewing the inventory.
 """
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 import argparse
 import json
 from pathlib import Path

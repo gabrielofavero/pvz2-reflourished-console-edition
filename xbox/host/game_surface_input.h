@@ -1,4 +1,4 @@
-/* CoreWindow input for the guest surface. SPDX-License-Identifier: MIT */
+/* CoreWindow input for the guest surface. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_SURFACE_INPUT_H
 #define PVZ2_GAME_SURFACE_INPUT_H
 

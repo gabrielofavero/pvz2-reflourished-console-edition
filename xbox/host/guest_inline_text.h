@@ -1,4 +1,4 @@
-/* Compose controller glyphs with the pinned guest's native text layouts. SPDX-License-Identifier: MIT */
+/* Compose controller glyphs with the pinned guest's native text layouts. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_INLINE_TEXT_H
 #define PVZ2_GUEST_INLINE_TEXT_H
 

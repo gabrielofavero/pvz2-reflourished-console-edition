@@ -1,4 +1,4 @@
-/* Shared main-menu controller state. SPDX-License-Identifier: MIT */
+/* Shared main-menu controller state. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_MENU_H
 #define PVZ2_GAME_MENU_H
 

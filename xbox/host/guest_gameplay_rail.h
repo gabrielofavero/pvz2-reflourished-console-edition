@@ -1,4 +1,4 @@
-/* Controller minecart movement for the pinned guest. SPDX-License-Identifier: MIT */
+/* Controller minecart movement for the pinned guest. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_GAMEPLAY_RAIL_H
 #define PVZ2_GUEST_GAMEPLAY_RAIL_H
 

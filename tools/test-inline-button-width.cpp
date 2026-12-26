@@ -1,5 +1,5 @@
 /* Silent regression checks for single-action dialog button sizing.
- * Build like test-dialog-choices.cpp. SPDX-License-Identifier: MIT */
+ * Build like test-dialog-choices.cpp. SPDX-License-Identifier: GPL-2.0-only */
 #define main aotprobe_main
 #include "aotprobe.c"
 #undef main

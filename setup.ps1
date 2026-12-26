@@ -1,5 +1,5 @@
 # Bootstrap a fresh Windows x64 build machine; dot-sourcing is not required.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [ValidateSet('Doctor', 'Assets', 'Full')][string]$Mode = 'Full',

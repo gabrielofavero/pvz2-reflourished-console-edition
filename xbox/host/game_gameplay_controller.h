@@ -1,4 +1,4 @@
-/* Grid selection and continuous gameplay aim. SPDX-License-Identifier: MIT */
+/* Grid selection and continuous gameplay aim. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_GAMEPLAY_CONTROLLER_H
 #define PVZ2_GAME_GAMEPLAY_CONTROLLER_H
 

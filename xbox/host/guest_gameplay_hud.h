@@ -1,4 +1,4 @@
-/* Controller actions on the live board HUD. SPDX-License-Identifier: MIT */
+/* Controller actions on the live board HUD. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_GAMEPLAY_HUD_H
 #define PVZ2_GUEST_GAMEPLAY_HUD_H
 

@@ -1,4 +1,4 @@
-/* Silent native regression test for the Xbox block compiler. SPDX-License-Identifier: MIT */
+/* Silent native regression test for the Xbox block compiler. SPDX-License-Identifier: GPL-2.0-only */
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>

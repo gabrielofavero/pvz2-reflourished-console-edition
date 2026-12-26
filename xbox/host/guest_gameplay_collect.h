@@ -1,4 +1,4 @@
-/* Controller hover on the board's native pickups. SPDX-License-Identifier: MIT */
+/* Controller hover on the board's native pickups. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_GAMEPLAY_COLLECT_H
 #define PVZ2_GUEST_GAMEPLAY_COLLECT_H
 

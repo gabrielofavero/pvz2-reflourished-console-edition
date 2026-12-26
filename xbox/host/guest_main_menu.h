@@ -1,4 +1,4 @@
-/* Native main-menu widgets in Reflourished 1.5.0. SPDX-License-Identifier: MIT */
+/* Native main-menu widgets in Reflourished 1.5.0. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_MAIN_MENU_H
 #define PVZ2_GUEST_MAIN_MENU_H
 

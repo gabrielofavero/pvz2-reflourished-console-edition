@@ -1,5 +1,5 @@
 # Both UWP hosts share one guest translation; reuse only fully verified outputs.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param([string]$WorkRoot, [string]$Msys2Root, [string]$Layout)
 $ErrorActionPreference = 'Stop'

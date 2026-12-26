@@ -5,7 +5,7 @@
  * thing both sides agree on, so the host can be finished and proven before the
  * translator exists: any DLL that exports these two symbols is a guest.
  *
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-2.0-only
  */
 #ifndef PVZ2_GUEST_H
 #define PVZ2_GUEST_H

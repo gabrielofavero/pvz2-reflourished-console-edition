@@ -1,4 +1,4 @@
-/* Controller mapping for the Reflourished 1.5.0 seed chooser. SPDX-License-Identifier: MIT */
+/* Controller mapping for the Reflourished 1.5.0 seed chooser. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_SEED_CHOOSER_H
 #define PVZ2_GUEST_SEED_CHOOSER_H
 

@@ -1,5 +1,5 @@
 # Build one or both UWP targets from a fresh checkout. Installation is explicit.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [ValidateSet('Windows', 'Xbox')][string[]]$Target = @('Windows', 'Xbox'),

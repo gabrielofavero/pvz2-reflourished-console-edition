@@ -1,4 +1,4 @@
-/* Host PCM output used by the OpenSL bridge. SPDX-License-Identifier: MIT */
+/* Host PCM output used by the OpenSL bridge. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_AUDIO_H
 #define PVZ2_GUEST_AUDIO_H
 

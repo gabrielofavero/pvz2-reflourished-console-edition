@@ -1,5 +1,5 @@
 /* XAudio2 PCM playback. XAudio2 callbacks only wake the guest audio thread.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #include <windows.h>
 #include <xaudio2.h>
 #include <new>

@@ -1,4 +1,4 @@
-/* Xbox UWP entry point and startup view. SPDX-License-Identifier: MIT */
+/* Xbox UWP entry point and startup view. SPDX-License-Identifier: GPL-2.0-only */
 #define NOMINMAX
 #include "host.h"
 

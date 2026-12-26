@@ -1,5 +1,5 @@
 /* Diagnostic exports for testing code that runs from a packaged DLL.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #include <windows.h>
 
 #define XBOX_PROBE_VALUE 20260101  /* YYYYMMDD of the probe, not a build number */

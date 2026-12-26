@@ -1,5 +1,5 @@
 # Rebuild the desktop audit probe against the existing translated guest.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param([string]$WorkRoot, [string]$Msys2Root, [string]$GuestDir, [string]$ProbeDir,
     [ValidatePattern('^[a-zA-Z0-9_-]+\.exe$')][string]$OutputName = 'aotprobe.exe')

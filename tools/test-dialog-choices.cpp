@@ -1,7 +1,7 @@
 /* Exercise the real menu adapter with guest widget fixtures, without video or audio.
  * From an MSVC developer shell at the repo root:
  * cl /nologo /O2 /std:c++17 /EHsc /Fe:out/test-dialog-choices.exe /Fo:out/ tools/test-dialog-choices.cpp
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #define main aotprobe_main
 #include "aotprobe.c"
 #undef main

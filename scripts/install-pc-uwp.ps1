@@ -1,5 +1,5 @@
 # Install a concrete Windows development package and verify its identity and host.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Package, [switch]$Elevate)
 $ErrorActionPreference = 'Stop'

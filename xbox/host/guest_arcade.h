@@ -1,4 +1,4 @@
-/* Controller navigation for the native Arcade Box. SPDX-License-Identifier: MIT */
+/* Controller navigation for the native Arcade Box. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_ARCADE_H
 #define PVZ2_GUEST_ARCADE_H
 

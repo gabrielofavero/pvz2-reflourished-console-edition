@@ -1,4 +1,4 @@
-/* Controller access to the board's manual mower perk. SPDX-License-Identifier: MIT */
+/* Controller access to the board's manual mower perk. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_GAMEPLAY_MOWERS_H
 #define PVZ2_GUEST_GAMEPLAY_MOWERS_H
 

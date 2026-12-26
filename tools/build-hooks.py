@@ -35,7 +35,7 @@ Outputs, into <out-dir>:
     hooks-report.json         what was baked, what was skipped, and where every piece is
     hook_table.h              the same, as constants for the host
 
-SPDX-License-Identifier: MIT
+SPDX-License-Identifier: GPL-2.0-only
 """
 import json
 import os

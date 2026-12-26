@@ -1,5 +1,5 @@
 /* Shared by the Xbox host and the desktop AOT probe. The startup check stops at
- * the first Android service it cannot provide. SPDX-License-Identifier: MIT */
+ * the first Android service it cannot provide. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef GUEST_STARTUP_H
 #define GUEST_STARTUP_H
 

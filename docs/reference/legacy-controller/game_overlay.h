@@ -1,4 +1,4 @@
-/* GLES presentation of the controller selector, prompts, and settings. SPDX-License-Identifier: MIT */
+/* GLES presentation of the controller selector, prompts, and settings. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_OVERLAY_H
 #define PVZ2_GAME_OVERLAY_H
 

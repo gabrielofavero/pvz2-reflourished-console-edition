@@ -1,5 +1,5 @@
 /* Xbox diagnostics use a D3D11 swapchain and a Direct2D text overlay.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #include "host.h"
 
 #include <d3d11.h>

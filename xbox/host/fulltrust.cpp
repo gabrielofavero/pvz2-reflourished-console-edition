@@ -4,7 +4,7 @@
  * this is what that looks like: the same probes, the same report, but the app
  * owns an HWND instead of a CoreWindow, and D3D presents into that window.
  *
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-2.0-only
  */
 #include "host.h"
 

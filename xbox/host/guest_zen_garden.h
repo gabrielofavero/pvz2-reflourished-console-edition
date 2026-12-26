@@ -1,4 +1,4 @@
-/* Controller adapter for the native Zen Garden and its Sprouts shop. SPDX-License-Identifier: MIT */
+/* Controller adapter for the native Zen Garden and its Sprouts shop. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_ZEN_GARDEN_H
 #define PVZ2_GUEST_ZEN_GARDEN_H
 

@@ -1,4 +1,4 @@
-/* Render the event picker with the guest's dialog assets and live event widgets. SPDX-License-Identifier: MIT */
+/* Render the event picker with the guest's dialog assets and live event widgets. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_MAP_EVENT_PICKER_H
 #define PVZ2_GUEST_MAP_EVENT_PICKER_H
 

@@ -1,5 +1,5 @@
 # Reconstruct the UWP inputs, translator, zlib and graphics build from their pins.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [ValidateSet('Doctor', 'Assets', 'Full')][string]$Mode = 'Full',

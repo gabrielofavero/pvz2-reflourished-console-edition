@@ -1,4 +1,4 @@
-/* Read-only control state for the pinned Reflourished 1.5.0 guest. SPDX-License-Identifier: MIT */
+/* Read-only control state for the pinned Reflourished 1.5.0 guest. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_GUEST_INPUT_H
 #define PVZ2_GAME_GUEST_INPUT_H
 
