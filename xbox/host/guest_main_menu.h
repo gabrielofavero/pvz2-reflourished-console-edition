@@ -1044,6 +1044,17 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
         }
         const uint64_t board = menu_read_pointer(cpu, app + MENU_APP_BOARD);
         if (menu_capture_foreground_narration(cpu, view, app, modal, source, dest)) return;
+        // Activities can open over an award while the award remains the native modal.
+        uint64_t quests = 0;
+        if (menu_has_type(cpu, modal, MENU_QUEST_DIALOG_TYPE)) quests = modal;
+        else if (!modal || menu_has_type(cpu, modal, DIALOG_AWARD_TYPE))
+            quests = menu_find_child(cpu, manager, MENU_QUEST_DIALOG_TYPE, -1);
+        if (quests && menu_flag(cpu, quests, MENU_WIDGET_VISIBLE) &&
+            !menu_flag(cpu, quests, MENU_WIDGET_DISABLED)) {
+            view->screen = "quests";
+            menu_capture_quests(cpu, view, quests, source, dest);
+            return;
+        }
         if (!title && !board && menu_capture_arcade(cpu, view, modal, source, dest)) return;
         if (!title && menu_capture_store(cpu, view, modal, source, dest)) return;
         if (!title && menu_capture_almanac(cpu, view, modal, source, dest)) return;
@@ -1082,11 +1093,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
             if (view->target_count == 0 && view->screen == std::string_view("unknown-modal"))
                 menu_register_control(view, menu_game_dialog_button(cpu, view, modal, source, dest), view->surface);
         } else {
-            const uint64_t quests = menu_find_child(cpu, manager, MENU_QUEST_DIALOG_TYPE, -1);
-            if (quests) {
-                view->screen = "quests";
-                menu_capture_quests(cpu, view, quests, source, dest);
-            } else if (!title) {
+            if (!title) {
                 if (!menu_capture_narration(cpu, view, app, source, dest))
                     menu_capture_map(cpu, view, source, dest);
             } else if (startup.menu_announcements) {

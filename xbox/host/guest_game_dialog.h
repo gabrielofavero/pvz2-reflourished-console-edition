@@ -30,6 +30,7 @@ enum {
     DIALOG_HOT_CONFIRM_TYPE = 0x237a280, DIALOG_HOT_TUTORIAL_TYPE = 0x2428280,
     DIALOG_AWARD_TYPE = 0x24d0c90, DIALOG_DEFEAT_TYPE = 0x248d010,
     DIALOG_AWARD_PANEL = 0xd0, DIALOG_AWARD_CONTINUE_ID = 1000, DIALOG_AWARD_QUEST_LOG_ID = 1004,
+    DIALOG_AWARD_EXIT_TO_MAP_ID = 1002, DIALOG_AWARD_ZEN_GARDEN_ID = 1003,
     DIALOG_AWARD_ALTERNATE_CONTINUE_ID = 1005,
     DIALOG_PAUSE_TYPE = 0x24bcf00, DIALOG_PAUSE_SLIDER_TYPE = 0x24e0020,
     DIALOG_PAUSE_SAVE_EXIT_ID = 0, DIALOG_PAUSE_EXIT_MENU_ID = 1,
@@ -367,15 +368,40 @@ static bool menu_capture_award_choice(void *cpu, game_menu_view *view, uint64_t 
     if (!menu_has_type(cpu, buttons, MENU_BUTTON_LIST_TYPE) ||
         menu_read_pointer(cpu, buttons + MENU_WIDGET_PARENT) != panel) return false;
 
-    const auto quest_log = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, DIALOG_AWARD_QUEST_LOG_ID);
-    auto next = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, DIALOG_AWARD_CONTINUE_ID);
-    if (!next) next = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, DIALOG_AWARD_ALTERNATE_CONTINUE_ID);
-    const auto left = menu_control(cpu, view, quest_log, GAME_MENU_A, source, dest);
-    const auto right = menu_control(cpu, view, next, GAME_MENU_A, source, dest);
-    if (!left.enabled || !right.enabled) return false;
+    const auto capture = [&](int id) {
+        auto widget = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, id);
+        if (!widget) widget = menu_find_child(cpu, buttons, MENU_HOT_BUTTON_TYPE, id);
+        auto target = menu_control(cpu, view, widget, GAME_MENU_A, source, dest);
+        const auto hit = game_menu_clip(target.bounds, view->surface);
+        target.enabled = target.enabled && hit.w >= target.bounds.w * 0.5f && hit.h >= target.bounds.h * 0.5f;
+        return target;
+    };
+    enum { QUEST_LOG = 1, CONTINUE, EXIT_TO_MAP, ZEN_GARDEN };
+    auto next = capture(DIALOG_AWARD_CONTINUE_ID);
+    if (!next.enabled) next = capture(DIALOG_AWARD_ALTERNATE_CONTINUE_ID);
+    if (!next.enabled) return false;
 
-    // The notification badge is drawn separately from the Quest Log button.
-    menu_capture_dialog_choice(view, left, right, "continue", true, "quest-log");
+    const struct {
+        unsigned slot;
+        game_menu_target target;
+        const char *name;
+    } choices[] = {
+        {EXIT_TO_MAP, capture(DIALOG_AWARD_EXIT_TO_MAP_ID), "exit-to-map"},
+        {ZEN_GARDEN, capture(DIALOG_AWARD_ZEN_GARDEN_ID), "zen-garden"},
+        {QUEST_LOG, capture(DIALOG_AWARD_QUEST_LOG_ID), "quest-log"},
+        {CONTINUE, next, "continue"},
+    };
+    unsigned previous = 0;
+    for (const auto &choice : choices) {
+        if (!choice.target.enabled) continue;
+        if (!previous && choice.slot == CONTINUE) return false;
+        if (previous) view->focus.nodes[previous].right = choice.slot;
+        menu_focus_node(view, choice.slot, choice.target, 0, 0, previous, 0, false, 0, choice.name);
+        previous = choice.slot;
+    }
+    view->focus.group = GAME_MENU_FOCUS_GAME_DIALOG;
+    view->focus.default_slot = CONTINUE;
+    menu_capture_focus(view, view->surface);
     return true;
 }
 

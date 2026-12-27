@@ -181,6 +181,45 @@ int main()
         view = fixture.view();
         menu_capture_game_dialog(fixture.cpu, &view, 0, award, fixture.surface, fixture.surface);
         require_choice(view.focus.group != GAME_MENU_FOCUS_GAME_DIALOG, "hidden Quest Log is not a choice");
+
+        constexpr uint64_t exit_to_map = 0x1a00, zen_garden = 0x1c00;
+        fixture.memory[fixture.cancel + MENU_WIDGET_VISIBLE] = 1;
+        fixture.widget(exit_to_map, MENU_BUTTON_TYPE, fixture.list, 20, 500, 90, 100);
+        fixture.widget(zen_garden, MENU_BUTTON_TYPE, fixture.list, 120, 500, 60, 100);
+        fixture.integer(exit_to_map + MENU_BUTTON_ID, DIALOG_AWARD_EXIT_TO_MAP_ID);
+        fixture.integer(zen_garden + MENU_BUTTON_ID, DIALOG_AWARD_ZEN_GARDEN_ID);
+        fixture.pointer(0x1420 + 8, 0x1440);
+        fixture.pointer(0x1440 + 16, exit_to_map);
+        fixture.pointer(0x1440 + 8, 0x1460);
+        fixture.pointer(0x1460 + 16, zen_garden);
+        fixture.pointer(0x1460 + 8, fixture.list + 8);
+        startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {};
+        view = fixture.view();
+        menu_capture_game_dialog(fixture.cpu, &view, 0, award, fixture.surface, fixture.surface);
+        require_choice(view.targets[0].widget == fixture.confirm, "New Plant starts on Next Level");
+        const auto &nodes = view.focus.nodes;
+        const unsigned next_slot = view.focus.selected;
+        const unsigned quest_slot = nodes[next_slot].left;
+        const unsigned zen_slot = nodes[quest_slot].left;
+        const unsigned map_slot = nodes[zen_slot].left;
+        require_choice(nodes[quest_slot].target.widget == fixture.cancel &&
+                       nodes[zen_slot].target.widget == zen_garden && nodes[map_slot].target.widget == exit_to_map &&
+                       nodes[map_slot].right == zen_slot && nodes[zen_slot].right == quest_slot &&
+                       nodes[quest_slot].right == next_slot, "all four award controls link in screen order");
+        startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {award, zen_slot};
+        view = fixture.view();
+        menu_capture_game_dialog(fixture.cpu, &view, 0, award, fixture.surface, fixture.surface);
+        require_choice(view.target_count == 1 && view.targets[0].widget == zen_garden &&
+                       view.targets[0].button == GAME_MENU_A, "Zen Garden receives A when selected");
+
+        fixture.memory[zen_garden + MENU_WIDGET_DISABLED] = 1;
+        startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {award, map_slot};
+        view = fixture.view();
+        menu_capture_game_dialog(fixture.cpu, &view, 0, award, fixture.surface, fixture.surface);
+        require_choice(view.target_count == 1 && view.targets[0].widget == exit_to_map &&
+                       view.targets[0].button == GAME_MENU_A &&
+                       view.focus.nodes[map_slot].right == quest_slot && view.focus.nodes[quest_slot].left == map_slot,
+                       "Exit to Map receives A and skips unavailable Zen Garden");
     }
     for (bool shop : {false, true}) {
         dialog_fixture fixture;
@@ -198,6 +237,6 @@ int main()
         menu_capture_shop_dialog(fixture.cpu, &view, fixture.modal, fixture.surface, fixture.surface, shop);
         check_choice(view, 1);
     }
-    puts("PASS: onboarding, Exit, Leave, Restart, tutorial, Level Objectives, Store and Zen dialog choices");
+    puts("PASS: onboarding, Exit, Leave, Restart, tutorial, Level Objectives, New Plant, Store and Zen dialog choices");
     return 0;
 }
