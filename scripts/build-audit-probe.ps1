@@ -33,10 +33,12 @@ try {
     $stubTable = Get-Content -LiteralPath $stubs -Raw | ConvertFrom-Json
     Write-GuestHeaders $geo $stubTable $hostDir
     Copy-Item -LiteralPath $hookTable -Destination (Join-Path $hostDir 'hook_table.h') -Force
-    $variantFlag = ''
     $rflib = Join-Path $GuestDir 'hooks\libRFLib.so'
-    if ((Test-Path -LiteralPath $rflib) -and (Get-FileHash -LiteralPath $rflib -Algorithm SHA256).Hash -eq '9BE4B844E6B3C1F61096A2891801B7245700C9A59DDD91C17FCE618B120A237A') {
-        $variantFlag = '/DPVZ2_AUDIT_RFLIB_BASE'
+    $rflibHash = if (Test-Path -LiteralPath $rflib) { (Get-FileHash -LiteralPath $rflib -Algorithm SHA256).Hash }
+    $variantFlag = switch ($rflibHash) {
+        '9BE4B844E6B3C1F61096A2891801B7245700C9A59DDD91C17FCE618B120A237A' { '/DPVZ2_AUDIT_RFLIB_BASE' }
+        'AFFD41027E9DFBDD089B1ADE409E82554C6F02CA739B76132076FEA543B3F6F1' { '/DPVZ2_AUDIT_RFLIB_R02' }
+        default { '' }
     }
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

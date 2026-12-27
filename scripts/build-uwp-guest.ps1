@@ -16,7 +16,7 @@ foreach ($relative in @('scripts\build-translator.ps1', 'scripts\build-guest.ps1
     'tools\snxtl\main.c', 'tools\snxtl\CMakeLists.txt', 'patches\scarletnx\0001-portable-windows-aot.patch', 'tools\build-hooks.py', 'tools\elf-image.py',
     'tools\verify-aot-coverage.py', 'tools\aot_audit.py', 'tools\test-elf-image.py', 'tools\abi_offsets.c', 'tools\aotprobe.c', 'tools\aotprobe-screen-audit.h',
     'deps\reflourished-darwin\data\hooks-1.5.0.json', 'xbox\aot\startup-coverage-1.5.0.json',
-    'deps\reflourished-darwin\runtime\win\x64\scarletnx\scarletnx.patch')) { $paths += Join-Path $config.Root $relative }
+    'deps\reflourished-darwin-llvm\runtime\win\x64\scarletnx\scarletnx.patch')) { $paths += Join-Path $config.Root $relative }
 $paths += Get-ChildItem -LiteralPath (Join-Path $config.Root 'tools\probe-guest') -File | Select-Object -ExpandProperty FullName
 $paths += Get-ChildItem -LiteralPath (Join-Path $config.Root 'xbox\host') -Filter '*.h' -File |
     Where-Object Name -notin $generated | Select-Object -ExpandProperty FullName
@@ -38,8 +38,13 @@ try {
     if (Test-Path -LiteralPath $receipt) {
         $built = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
         $valid = $built.SourceFingerprint -eq $fingerprint -and $built.Outputs.Count -ge 9
-        foreach ($output in $built.Outputs) {
-            if (-not (Test-Path -LiteralPath $output.Path) -or (Get-FileHash -LiteralPath $output.Path).Hash -ne $output.Sha256) { $valid = $false; break }
+        if ($valid) {
+            foreach ($output in $built.Outputs) {
+                if (-not (Test-Path -LiteralPath $output.Path) -or (Get-FileHash -LiteralPath $output.Path).Hash -ne $output.Sha256) {
+                    $valid = $false
+                    break
+                }
+            }
         }
         if ($valid) { Write-Host 'Reusing the verified UWP guest and probe build.'; return }
     }

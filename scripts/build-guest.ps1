@@ -127,7 +127,8 @@ $want = "__cxa_guard_acquire,__cxa_guard_release,libNimble.so:JNI_OnLoad,libPVZ2
 & $Python (Join-Path $repo 'tools\elf-image.py') $Layout $img `
         --stubs auto --stubs-out $stubs --symbols-out $symbols --want $want `
         --weak-host pthread_create,pthread_key_delete `
-        --imports-out (Join-Path $OutDir 'imports.json') --reserve ($reservedStubs -join ',') > $report
+        --imports-out (Join-Path $OutDir 'imports.json') --reserve ($reservedStubs -join ',') |
+        Set-Content -LiteralPath $report -Encoding UTF8
 if ($LASTEXITCODE -ne 0) { throw "elf-image.py failed (exit $LASTEXITCODE)" }
 
 $reviewed = $null

@@ -18,9 +18,11 @@ $savedPath = Join-Path $out 'build-config.json'
 if (Test-Path -LiteralPath $savedPath) {
     $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
     if ($saved.WorkRoot -eq $config.WorkRoot) {
-        if (-not $Apk) { $Apk = $saved.Apk }
         if (-not $Obb) { $Obb = $saved.Obb }
-        if (-not $StartupCdnArchive) { $StartupCdnArchive = $saved.StartupCdnArchive }
+        if ($saved.InputBundleSha256 -eq $lock.inputBundle.sha256) {
+            if (-not $Apk) { $Apk = $saved.Apk }
+            if (-not $StartupCdnArchive) { $StartupCdnArchive = $saved.StartupCdnArchive }
+        }
     }
 }
 foreach ($inputPath in @($Apk, $Obb, $StartupCdnArchive)) {
@@ -59,15 +61,16 @@ $bootstrapLock = [IO.File]::Open((Join-Path $out '.bootstrap.lock'), 'OpenOrCrea
 try {
     & (Join-Path $PSScriptRoot 'bootstrap-deps.ps1')
     $game = Get-Content -LiteralPath (Join-Path $darwin "data\game-$($lock.gameVersion).json") -Raw | ConvertFrom-Json
-    New-Item -ItemType Directory -Path $config.Assets -Force | Out-Null
-    $cachedApk = Join-Path $config.Assets 'pvz2.apk'
-    $cachedStartup = Join-Path $config.Assets '1.5.0.main.tar'
+    $bundleAssets = Join-Path $config.Assets "darwin-$($lock.darwin.tag)"
+    New-Item -ItemType Directory -Path $bundleAssets -Force | Out-Null
+    $cachedApk = Join-Path $bundleAssets 'pvz2.apk'
+    $cachedStartup = Join-Path $bundleAssets '1.5.0.main.tar'
     # Existing canonical inputs remain in place. Never take data from a save profile
     # by copying the whole profile, or overwrite a caller's APK/OBB/archive.
     if (-not $Apk -and (Test-Path -LiteralPath $cachedApk)) { $Apk = $cachedApk }
     if (-not $StartupCdnArchive -and (Test-Path -LiteralPath $cachedStartup)) { $StartupCdnArchive = $cachedStartup }
     if (-not $Apk -or -not $StartupCdnArchive) {
-        $bundle = Join-Path $downloadDir 'darwin-v1.5.7-arm64.zip'
+        $bundle = Join-Path $downloadDir "darwin-$($lock.darwin.tag)-arm64.zip"
         Get-CheckedDownload $lock.inputBundle.url $bundle $lock.inputBundle.sha256
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $zip = [IO.Compression.ZipFile]::OpenRead($bundle)
@@ -111,13 +114,17 @@ try {
     $config | Add-Member -NotePropertyName Obb -NotePropertyValue $Obb -Force
     $config | Add-Member -NotePropertyName StartupCdnArchive -NotePropertyValue $StartupCdnArchive -Force
     $config | Add-Member -NotePropertyName Layout -NotePropertyValue (Join-Path $layoutDir 'layout.txt') -Force
-    $config | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'build-config.json') -Encoding UTF8
+    $config | Add-Member -NotePropertyName DarwinCommit -NotePropertyValue $lock.darwin.commit -Force
+    $config | Add-Member -NotePropertyName InputBundleSha256 -NotePropertyValue $lock.inputBundle.sha256 -Force
     $record = [ordered]@{
         GameVersion = $lock.gameVersion; DarwinCommit = $lock.darwin.commit
         ApkSha256 = (Get-FileHash -LiteralPath $Apk).Hash
+        ModLibrarySha256 = $game.libs_sha256.'libRFLib.so'
         ObbSha256 = $game.obb_sha256; StartupSha256 = (Get-FileHash -LiteralPath $StartupCdnArchive).Hash
     }
+    New-Item -ItemType Directory -Path (Join-Path $out 'bootstrap') -Force | Out-Null
     $record | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'bootstrap\assets.json') -Encoding UTF8
+    $config | ConvertTo-Json | Set-Content -LiteralPath $savedPath -Encoding UTF8
     if ($Mode -eq 'Assets') { Write-Host 'Verified game inputs and guest layout ready.'; return }
     if (Test-PinnedTranslatorEnvironment $config) {
         Write-Host 'Pinned translator environment already installed; rebuilding only the local translator.'

@@ -333,12 +333,22 @@ function Build-DevUwp {
     # Fresh checkouts reconstruct missing inputs; existing machines use saved paths.
     $savedPath = Join-Path $pvz2Dev.Root 'out\build-config.json'
     $saved = if (Test-Path -LiteralPath $savedPath) { Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json }
-    if (-not $saved -or -not (Test-Path -LiteralPath (Join-Path $pvz2Dev.WorkRoot 'prefix')) -or
+    if (-not $saved -or $saved.WorkRoot -ne $pvz2Dev.WorkRoot -or
+        -not (Test-Path -LiteralPath (Join-Path $pvz2Dev.WorkRoot 'prefix')) -or
         -not (Test-Path -LiteralPath $Layout) -or -not (Test-Path -LiteralPath (Join-Path $AngleDir 'libGLESv2.dll'))) {
         & (Join-Path $scripts 'bootstrap-build.ps1') @setupArgs
         $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
     } else {
-        & (Join-Path $scripts 'bootstrap-deps.ps1')
+        $buildLock = Get-BuildLock
+        if (-not $PSBoundParameters.ContainsKey('Layout') -and
+            ($saved.DarwinCommit -ne $buildLock.darwin.commit -or
+             $saved.InputBundleSha256 -ne $buildLock.inputBundle.sha256)) {
+            $setupArgs.Mode = 'Assets'
+            & (Join-Path $scripts 'bootstrap-build.ps1') @setupArgs
+            $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
+        } else {
+            & (Join-Path $scripts 'bootstrap-deps.ps1')
+        }
         & (Join-Path $scripts 'build-uwp-angle.ps1') -WorkRoot $pvz2Dev.WorkRoot
     }
     if ($saved -and $saved.WorkRoot -eq $pvz2Dev.WorkRoot) {

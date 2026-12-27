@@ -96,14 +96,25 @@ function Get-CheckedDownload([string]$Url, [string]$Destination, [string]$Sha256
     }
 }
 
-function Get-PinnedCheckout([string]$Url, [string]$Commit, [string]$Directory) {
+function Get-PinnedCheckout([string]$Url, [string]$Commit, [string]$Directory, [string]$PreviousCommit) {
     $initialized = $false
     if (Test-Path -LiteralPath (Join-Path $Directory '.git')) {
         $headProbe = Invoke-GitProbe @('-C', $Directory, 'rev-parse', '--verify', 'HEAD')
         $head = $headProbe.Output
         if ($headProbe.ExitCode -eq 0) {
-            if ($head -ne $Commit) { throw "Wrong dependency revision at $Directory (expected $Commit, found $head). Existing checkout was not reset." }
-            return
+            if ($head -eq $Commit) { return }
+            if ($PreviousCommit -and $head -eq $PreviousCommit) {
+                $origin = Invoke-GitProbe @('-C', $Directory, 'remote', 'get-url', 'origin')
+                $status = Invoke-GitProbe @('-C', $Directory, 'status', '--porcelain', '--untracked-files=all')
+                if ($origin.ExitCode -eq 0 -and
+                    ($origin.Output.TrimEnd('/') -replace '\.git$') -eq ($Url.TrimEnd('/') -replace '\.git$') -and
+                    $status.ExitCode -eq 0 -and -not $status.Output) {
+                    Invoke-BuildCommand git @('-C', $Directory, 'fetch', '--depth', '1', 'origin', $Commit)
+                    Invoke-BuildCommand git @('-C', $Directory, 'checkout', '--detach', '--no-overwrite-ignore', 'FETCH_HEAD')
+                    return
+                }
+            }
+            throw "Wrong dependency revision or local changes at $Directory (expected $Commit, found $head). Existing checkout was not reset."
         }
         # A failed first fetch leaves an empty initialized repository. It is safe
         # to retry that fetch; preserve any directory with actual work in it.
@@ -153,7 +164,7 @@ function Test-PinnedTranslatorEnvironment($Configuration) {
     foreach ($relative in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $Configuration.WorkRoot $relative))) { return $false }
     }
-    $darwin = Join-Path $Configuration.Root 'deps\reflourished-darwin'
+    $darwin = Join-Path $Configuration.Root 'deps\reflourished-darwin-llvm'
     $packageList = Join-Path $darwin 'runtime\win\x64\msys2-clang64.txt'
     if (-not (Test-Path -LiteralPath $packageList)) { return $false }
     foreach ($line in Get-Content -LiteralPath $packageList) {

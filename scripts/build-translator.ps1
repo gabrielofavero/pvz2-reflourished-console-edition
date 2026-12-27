@@ -5,8 +5,7 @@
     tools/snxtl built against it.
 
 .DESCRIPTION
-    Phase 1 translates the guest at build time. That needs the same compiler and LLVM the
-    upstream release was made with, because a different LLVM is a different translator.
+    The UWP guest uses the pinned LLVM toolchain and the portable AOT patch.
     This script reproduces the documented route end to end, and is idempotent: re-running
     it only redoes what is missing.
 
@@ -53,7 +52,7 @@ $Msys2Root = $configuration.Msys2Root
 if (-not $ToolOutDir) { $ToolOutDir = Join-Path $WorkRoot 'snxtl-build' }
 $buildLock = Get-BuildLock
 $repo = Split-Path -Parent $PSScriptRoot
-$darwin = Join-Path $repo 'deps\reflourished-darwin'
+$darwin = Join-Path $repo 'deps\reflourished-darwin-llvm'
 
 function Say($msg) { Write-Host "[translator] $msg" -ForegroundColor Cyan }
 function Step($msg) { Write-Host "[translator] == $msg ==" -ForegroundColor Green }
@@ -147,7 +146,7 @@ if (-not $SkipPackages) {
     Invoke-Msys 'pacman -Syu --noconfirm'
 }
 
-# The pinned list and the two scripts come from the Darwin submodule. They are copied to an
+# The pinned list and scripts come from the Darwin LLVM toolchain checkout. They are copied to an
 # ASCII path inside MSYS2 and their CRLF stripped: a carriage return in the package list
 # breaks every URL it builds, and one in the patch stops `git apply`.
 $stage = Join-Path $Msys2Root 'sn-setup'

@@ -1,4 +1,4 @@
-# Run real R02 sorting and layout code without graphics, audio, or a player profile.
+# Run real R03 sorting and layout code without graphics, audio, or a player profile.
 # SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param([string]$WorkRoot, [string]$Msys2Root, [string]$Layout, [string]$OutDir)
@@ -18,8 +18,8 @@ foreach ($line in Get-Content -LiteralPath $Layout) {
     }
 }
 if (-not $library) { throw "No libRFLib.so in $Layout" }
-if ((Get-FileHash -LiteralPath $library).Hash -ne '74E449394A3735D075A3F4BF86C2A1D53A8785D9FB413F4F5725440CCAAE35CE') {
-    throw 'The native sorting fixture requires the pinned R02 libRFLib.so. Review its ABI before updating the test.'
+if ((Get-FileHash -LiteralPath $library).Hash -ne '3D284A18F99CF48E4F2D508CFB97A6C3B8651CEE08E46C8DD6D5A7405EA76F74') {
+    throw 'The native sorting fixture requires the pinned R03 libRFLib.so. Review its ABI before updating the test.'
 }
 if (-not $OutDir) { $OutDir = Join-Path $config.Root 'out\rfl-sort' }
 $evidence = (New-Item -ItemType Directory -Path $OutDir -Force).FullName
@@ -43,7 +43,7 @@ cl /nologo /O2 /W3 /std:c++17 /EHsc /D_CRT_SECURE_NO_WARNINGS /Fe:test.exe "$sou
     $guest = Join-Path $config.WorkRoot 'dev-xbox-guest'
     & (Join-Path $scratch 'test.exe') (Join-Path $guest 'pvz2_native.dll') (Join-Path $guest 'pvz2_guest.img') |
         Tee-Object -FilePath (Join-Path $evidence 'regression.log')
-    if ($LASTEXITCODE -ne 0) { throw "Native R02 regression failed; see $evidence\regression.log" }
+    if ($LASTEXITCODE -ne 0) { throw "Native R03 regression failed; see $evidence\regression.log" }
 } finally {
     $item = Get-Item -LiteralPath $scratch
     if ($item.Parent.FullName -ne $evidence -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {

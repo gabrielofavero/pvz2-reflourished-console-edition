@@ -79,13 +79,13 @@ game or compiler release.
 
 | Input | Pin and source |
 | --- | --- |
-| Darwin | [v1.5.7](https://github.com/oenderg/Reflourished-Darwin/tree/v1.5.7), commit `c4a058fa6414325ec0407a1faab268645576205d` |
-| Game | Reflourished **1.5.0**, mod library **1.5.0-R02**, OBB `main.675.com.ea.game.pvz2_rfl.obb` |
-| APK and startup archive | [Darwin 1.5.7 Windows ARM64 portable ZIP](https://github.com/oenderg/Reflourished-Darwin/releases/tag/v1.5.7), SHA-256 locked in `build-lock.json` |
-| OBB | Darwin's pinned [`data/game-1.5.0.json`](https://github.com/oenderg/Reflourished-Darwin/blob/v1.5.7/data/game-1.5.0.json), with exact size and SHA-256 |
+| Darwin | [v1.5.8](https://github.com/oenderg/Reflourished-Darwin/tree/v1.5.8), commit `42b0ab02e56af00652ef0b14fda1541e1c87fe28` |
+| Game | Reflourished **1.5.0**, rebuilt mod library **1.5.0-R03** (timestamp **1797652291**), OBB `main.675.com.ea.game.pvz2_rfl.obb` |
+| APK and startup archive | [Darwin 1.5.8 Windows ARM64 portable ZIP](https://github.com/oenderg/Reflourished-Darwin/releases/tag/v1.5.8), SHA-256 locked in `build-lock.json` |
+| OBB | Darwin's pinned [`data/game-1.5.0.json`](https://github.com/oenderg/Reflourished-Darwin/blob/v1.5.8/data/game-1.5.0.json), with exact size and SHA-256 |
 | MSYS2 base | [2026-11-20](https://github.com/msys2/msys2-installer/releases/tag/2026-11-20), SHA-256 locked in `build-lock.json` |
-| CLANG64 | All package versions from Darwin's `runtime/win/x64/msys2-clang64.txt`; clang/LLVM **23.1.5-1**, installed with `pacman -U` and package signature checks |
-| ScarletNX | `f5c2fa84d52f75744739c3ad8edef79217f5a42c` plus Darwin's `runtime/win/x64/scarletnx/scarletnx.patch` |
+| CLANG64 | Package list from the separate Darwin v1.5.7 LLVM toolchain checkout; clang/LLVM **23.1.5-1**, installed with `pacman -U` and package signature checks |
+| ScarletNX | `f5c2fa84d52f75744739c3ad8edef79217f5a42c` plus the Darwin v1.5.7 patch for the portable UWP AOT backend |
 | ANGLE | `a9d273575638975f4f31aff9523c5194f36ecb61`, built for **winuwp/x64**, D3D11, CoreWindow, Store CRT |
 | depot_tools | Commit locked in `build-lock.json`; automatic self-update disabled |
 | zlib | **1.3.1**, official release archive with SHA-256 verification |
@@ -119,19 +119,16 @@ When iterating the local graphics configuration after a successful dependency
 sync, `scripts/build-uwp-angle.ps1 -SkipSync` reuses that checkout. Normal setup
 performs the sync automatically.
 
-The ARM64 ZIP is a small public container for the same Android APK and startup
-archive used by the other Darwin builds. Setup extracts **only** `Game/pvz2.apk`
-and `Game/1.5.0.main.tar`; it does not run or ship the ARM64 Windows application.
-This avoids Darwin's private `build-inputs` draft release, which a public clone
-cannot access. The APK in the public portable release already includes the
-pinned R02 library. The original Android APK's overall hash may therefore
-differ: all four extracted ARM64 library hashes must match Darwin's game pin.
+Setup uses the pinned ARM64 ZIP or matching local files. It extracts only the
+Android APK and startup data, including the Feastivus quest tables, into
+`<WorkRoot>/inputs/reflourished-1.5.0/darwin-v1.5.8/`. Existing APK and
+startup files stay at their original paths when the release pin changes.
 
-The historical console headers and one recorded coverage set used the original
-1.5.0-BASE mod library. The public bundle uses R02. Guest headers are regenerated
-from its verified libraries; coverage addresses are added only when their
-library hash matches. Do not carry BASE constructor or hook API addresses into
-an R02 build by hand.
+The R03 release adds three mod hook sites. Guest builds regenerate their
+headers and retain startup coverage whose recorded library hash still matches.
+A normal `build-pc-uwp` or `build-xbox` refreshes stale default guest inputs
+automatically. The existing LLVM compiler and UWP ANGLE pins keep the R03
+migration independent of the desktop compiler and graphics changes upstream.
 
 The OBB is downloaded from the versioned mirror URLs in the pinned game JSON,
 then checked against its **1,435,484,160-byte** size and SHA-256. The startup
@@ -148,9 +145,9 @@ To use existing canonical inputs without moving or duplicating them:
 
 Downloads use partial files and publish only after verification. Failed partial
 downloads are removed. A cached file with the wrong hash is rejected and left
-in place for inspection. A dependency checkout at another commit is rejected
-without resetting or deleting it. Restore the pinned source or select a fresh
-directory. If an upstream URL disappears, supply the same verified local file
+in place for inspection. Setup advances a clean Darwin v1.5.7 checkout to the
+v1.5.8 pin. Unexpected revisions and local changes are preserved. If an
+upstream URL disappears, supply the same verified local file
 or update the lock to a reviewed mirror; do not silently substitute newer data.
 
 ## Signing, identity and deployment
@@ -670,7 +667,7 @@ gameplay regression audit. Deployment hashes and versions are recorded beside
 each retained APPX, and live Xbox reports are saved in `out/console/`.
 
 Guest rebuilds now run the switch-discovery regression suite. Normal package
-builds also execute the R02 sorting regression, even when reusing a cached
+builds also execute the R03 sorting regression, even when reusing a cached
 guest, and stop before packaging if any of its 99 sorting and layout cases fail. See
 [crash preflight](reference/crash-preflight.md) for the gameplay dispatch failure,
 the coverage checks, and saved-profile replay acceptance.

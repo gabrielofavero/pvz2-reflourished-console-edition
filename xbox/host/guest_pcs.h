@@ -4,8 +4,8 @@
 #define GUEST_PCS_H
 
 #define SNX_GUEST_IMAGE_BASE 0x5a0000088000ull
-#define SNX_GUEST_IMAGE_SPAN 0x2f00060ull
-#define SNX_GUEST_STUB_BASE 0x5a0002f80000ull
+#define SNX_GUEST_IMAGE_SPAN 0x2f10060ull
+#define SNX_GUEST_STUB_BASE 0x5a0002f90000ull
 #define SNX_GUEST_STUB_COUNT 4108
 
 #define SNX_GUEST_GUARD_ACQUIRE_PC 0x5a000014fee0ull
@@ -13,8 +13,8 @@
 #define SNX_GUEST_NIMBLE_ONLOAD_PC 0x5a00001a4984ull
 #define SNX_GUEST_JNI_ONLOAD_PC 0x5a0001820250ull
 #define SNX_GUEST_NIMBLE_LAUNCH_PC 0x5a0001b291e0ull
-#define SNX_GUEST_HOOK_API_PC 0x5a0002b149dcull
-#define SNX_GUEST_HOOK_APIV_PC 0x5a0002b13fb0ull
+#define SNX_GUEST_HOOK_API_PC 0x5a0002b14dc4ull
+#define SNX_GUEST_HOOK_APIV_PC 0x5a0002b14398ull
 
 static const struct guest_module {
     const char *name;
@@ -23,7 +23,7 @@ static const struct guest_module {
     { "libc++_shared.so", 0x5a0000088000ull, 0x115000ull },
     { "libNimble.so", 0x5a00001a4000ull, 0x12000ull },
     { "libPVZ2.so", 0x5a00001bc000ull, 0x2615000ull },
-    { "libRFLib.so", 0x5a00028e8000ull, 0x687000ull },
+    { "libRFLib.so", 0x5a00028e8000ull, 0x689000ull },
 };
 
 static const unsigned long long kGuestConstructors[] = {
@@ -1074,47 +1074,47 @@ static const unsigned long long kGuestConstructors[] = {
     0x5a00006f8108ull,
     0x5a00006f8108ull,
     0x5a0000766688ull,
-    0x5a0002d586ccull,
-    0x5a0002b14cf0ull,
-    0x5a0002b15748ull,
-    0x5a0002b1cf68ull,
-    0x5a0002b3348cull,
-    0x5a0002b3bb7cull,
-    0x5a0002b52d5cull,
-    0x5a0002b63790ull,
-    0x5a0002b657a0ull,
-    0x5a0002ba0ce4ull,
-    0x5a0002bc0238ull,
-    0x5a0002bd0840ull,
-    0x5a0002bd90fcull,
-    0x5a0002bd9f6cull,
-    0x5a0002be5a40ull,
-    0x5a0002c04c4cull,
-    0x5a0002c190f0ull,
-    0x5a0002c274b8ull,
-    0x5a0002c452f4ull,
-    0x5a0002c98f54ull,
-    0x5a0002cb54b4ull,
-    0x5a0002cb691cull,
-    0x5a0002d0ad54ull,
-    0x5a0002d0bec4ull,
-    0x5a0002d586d0ull,
-    0x5a0002d63e1cull,
-    0x5a0002d98d8cull,
-    0x5a0002d9ac88ull,
-    0x5a0002d9fa44ull,
-    0x5a0002db2c14ull,
-    0x5a0002db3cccull,
-    0x5a0002db461cull,
-    0x5a0002df76f0ull,
-    0x5a0002e000d0ull,
-    0x5a0002e01960ull,
-    0x5a0002e05d78ull,
-    0x5a0002e085a4ull,
-    0x5a0002e2506cull,
-    0x5a0002e3cc28ull,
-    0x5a0002e4abc8ull,
-    0x5a0002e54ab8ull,
+    0x5a0002d59a70ull,
+    0x5a0002b150d8ull,
+    0x5a0002b15b30ull,
+    0x5a0002b1d350ull,
+    0x5a0002b33874ull,
+    0x5a0002b3bf64ull,
+    0x5a0002b53144ull,
+    0x5a0002b6415cull,
+    0x5a0002b6616cull,
+    0x5a0002ba1760ull,
+    0x5a0002bc0cb8ull,
+    0x5a0002bd12c0ull,
+    0x5a0002bd9b7cull,
+    0x5a0002bda9ecull,
+    0x5a0002be64c0ull,
+    0x5a0002c056ccull,
+    0x5a0002c19d4cull,
+    0x5a0002c28114ull,
+    0x5a0002c45f50ull,
+    0x5a0002c99ef8ull,
+    0x5a0002cb6458ull,
+    0x5a0002cb78c0ull,
+    0x5a0002d0bd18ull,
+    0x5a0002d0ce88ull,
+    0x5a0002d59a74ull,
+    0x5a0002d650a4ull,
+    0x5a0002d9a014ull,
+    0x5a0002d9bf10ull,
+    0x5a0002da0cccull,
+    0x5a0002db3e9cull,
+    0x5a0002db4f54ull,
+    0x5a0002db58a4ull,
+    0x5a0002df8cb8ull,
+    0x5a0002e01698ull,
+    0x5a0002e02f28ull,
+    0x5a0002e07340ull,
+    0x5a0002e09b6cull,
+    0x5a0002e26634ull,
+    0x5a0002e3e1f0ull,
+    0x5a0002e4c190ull,
+    0x5a0002e56080ull,
 };
 #define SNX_GUEST_CTORS_BEFORE_JNI 1046
 
