@@ -28,10 +28,9 @@ static bool gameplay_pickup_available(void *cpu, uint64_t object)
            menu_read_int(cpu, object + GAME_COLLECT_STATE) != GAME_COLLECT_IN_FLIGHT;
 }
 
-template <typename Matches>
-static bool gameplay_find_pickup(void *cpu, Matches matches, uint64_t *found, bool unique = false)
+template <typename Visit>
+static bool gameplay_visit_pickups(void *cpu, Visit visit)
 {
-    *found = 0;
     const uint64_t construct = map_call_entry(GAME_COLLECT_ITERATOR);
     const uint64_t step = map_call_entry(GAME_COLLECT_NEXT);
     const uint64_t destroy = map_call_entry(GAME_COLLECT_DESTROY);
@@ -47,21 +46,103 @@ static bool gameplay_find_pickup(void *cpu, Matches matches, uint64_t *found, bo
 
     const unsigned long long iter_args[] = {iter};
     bool fault = false;
-    for (unsigned i = 0; i < 256 && menu_query(cpu, GAME_COLLECT_HAS_NEXT, iter_args, 1); ++i) {
+    for (unsigned i = 0; i < gameplay_max_pickups && menu_query(cpu, GAME_COLLECT_HAS_NEXT, iter_args, 1); ++i) {
         const uint64_t ref = menu_query(cpu, GAME_COLLECT_REFERENCE, iter_args, 1);
         const uint64_t object = ref ? menu_reflected_object(cpu, ref) : 0;
-        if (gameplay_pickup_available(cpu, object) && matches(object)) {
-            if (*found) {
-                *found = 0;
-                break;
-            }
-            *found = object;
-            if (!unique) break;
-        }
+        if (gameplay_pickup_available(cpu, object) && !visit(object, ref)) break;
         fault = startup_guest_callback(cpu, step, iter_args, 1) != 0;
         if (fault) break;
     }
     return !startup_guest_callback(cpu, destroy, iter_args, 1) && !fault;
+}
+
+template <typename Matches>
+static bool gameplay_find_pickup(void *cpu, Matches matches, uint64_t *found, bool unique = false)
+{
+    *found = 0;
+    return gameplay_visit_pickups(cpu, [&](uint64_t object, uint64_t) {
+        if (!matches(object)) return true;
+        if (*found) {
+            *found = 0;
+            return false;
+        }
+        *found = object;
+        return unique;
+    });
+}
+
+static bool gameplay_ordinary_pickup(uint64_t type)
+{
+    switch (type) {
+    case GAME_COLLECT_SUN_TYPE:
+    case GAME_COLLECT_COIN_TYPE:
+    case GAME_COLLECT_FOOD_TYPE:
+    case GAME_COLLECT_GEM_TYPE:
+    case GAME_COLLECT_TICKET_TYPE:
+    case GAME_COLLECT_MINT_TYPE:
+    case GAME_COLLECT_CROWN_TYPE:
+    case GAME_COLLECT_SPROUT_TYPE:
+    case GAME_COLLECT_PRESENT_TYPE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool gameplay_pickup_bounds(void *cpu, uint64_t pickup, int32_t (&bounds)[4])
+{
+    const uint64_t vtable = menu_read_pointer(cpu, pickup);
+    const uint64_t entry = menu_read_pointer(cpu, vtable ? vtable + GAME_COLLECT_BOUNDS : 0);
+    const unsigned long long args[] = {pickup};
+    return startup_has_code(entry) &&
+           !startup_guest_callback_args(cpu, entry, args, 1, nullptr, startup_guest_ptr(cpu, bounds), nullptr) &&
+           bounds[2] > 0 && bounds[3] > 0;
+}
+
+static bool gameplay_collect_camel_drops(void *cpu, game_gameplay_controller &state, double now)
+{
+    const uint64_t move = map_call_entry(GAME_COLLECT_POINTER);
+    if (!move || now < state.collect_at) return true;
+    state.collect_at = now + 0.06;
+
+    constexpr double pickup_delay = 0.5;
+    game_pickup_timer visible[gameplay_max_pickups];
+    unsigned count = 0, ready = 0;
+    uint64_t pickup = 0;
+    if (!gameplay_visit_pickups(cpu, [&](uint64_t object, uint64_t ref) {
+            const uint64_t type = menu_read_pointer(cpu, object) - kGuestModules[2].base;
+            if ((menu_read_int(cpu, object + GAME_COLLECT_FLAGS) & GAME_COLLECT_LEVEL_REWARD) ||
+                !gameplay_ordinary_pickup(type)) return true;
+
+            // The reflected ID includes the generation, even if a new coin reuses the same object slot.
+            const auto id = menu_read_pointer(cpu, ref);
+            if (!id) return true;
+            double ready_at = now + pickup_delay;
+            for (unsigned i = 0; i < state.camel_pickup_count; ++i)
+                if (state.camel_pickups[i].id == id) {
+                    ready_at = state.camel_pickups[i].ready_at;
+                    break;
+                }
+            if (ready_at <= now && (!pickup || ready_at < visible[ready].ready_at)) {
+                ready = count;
+                pickup = object;
+            }
+            visible[count++] = {id, ready_at};
+            return true;
+        })) return false;
+
+    state.camel_pickup_count = count;
+    memcpy(state.camel_pickups, visible, count * sizeof *visible);
+    if (!pickup) return true;
+    // Use the native hover handler after closing the iterator. Collection can remove its object.
+    state.camel_pickups[ready].ready_at = now + pickup_delay;
+    int32_t bounds[4] = {};
+    if (!gameplay_pickup_bounds(cpu, pickup, bounds)) return true;
+    state.collect_at = now;
+    const float scale = gameplay_native.grid.app_scale;
+    return gameplay_pointer_event(cpu, move, pickup, GAME_TOUCH_MOVE,
+        (int)((bounds[0] + bounds[2] * 0.5f) * scale),
+        (int)((bounds[1] + bounds[3] * 0.5f) * scale));
 }
 
 static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
@@ -83,22 +164,10 @@ static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
             // Interactive seed packets and level rewards have separate input paths.
             if (menu_read_int(cpu, object + GAME_COLLECT_FLAGS) & GAME_COLLECT_LEVEL_REWARD) return false;
             const uint64_t type = menu_read_pointer(cpu, object) - kGuestModules[2].base;
-            switch (type) {
-            case GAME_COLLECT_SUN_BOMB_TYPE:
+            if (type == GAME_COLLECT_SUN_BOMB_TYPE) {
                 // The guest clears this field on landing. Collecting earlier detonates the bomb.
                 if (menu_read_int(cpu, object + GAME_COLLECT_SUN_BOMB_FALLING)) return false;
-                break;
-            case GAME_COLLECT_SUN_TYPE:
-            case GAME_COLLECT_COIN_TYPE:
-            case GAME_COLLECT_FOOD_TYPE:
-            case GAME_COLLECT_GEM_TYPE:
-            case GAME_COLLECT_TICKET_TYPE:
-            case GAME_COLLECT_MINT_TYPE:
-            case GAME_COLLECT_CROWN_TYPE:
-            case GAME_COLLECT_SPROUT_TYPE:
-            case GAME_COLLECT_PRESENT_TYPE:
-                break;
-            default:
+            } else if (!gameplay_ordinary_pickup(type)) {
                 return false;
             }
             const unsigned long long hit_args[] = {object, event};
@@ -158,13 +227,8 @@ static void gameplay_capture_level_reward(void *cpu, game_menu_view *view, uint6
     if (!gameplay_find_pickup(cpu, [&](uint64_t object) {
             return (menu_read_int(cpu, object + GAME_COLLECT_FLAGS) & GAME_COLLECT_LEVEL_REWARD) != 0;
         }, &reward, true) || !reward) return;
-    const uint64_t vtable = menu_read_pointer(cpu, reward);
-    const uint64_t bounds_entry = menu_read_pointer(cpu, vtable ? vtable + GAME_COLLECT_BOUNDS : 0);
-    if (!startup_has_code(bounds_entry)) return;
     int32_t bounds[4] = {};
-    const unsigned long long args[] = {reward};
-    if (startup_guest_callback_args(cpu, bounds_entry, args, 1, nullptr, startup_guest_ptr(cpu, bounds), nullptr) ||
-        bounds[2] <= 0 || bounds[3] <= 0) return;
+    if (!gameplay_pickup_bounds(cpu, reward, bounds)) return;
 
     gameplay_capture_lawn(play, grid, source, dest);
     play.reward = reward;

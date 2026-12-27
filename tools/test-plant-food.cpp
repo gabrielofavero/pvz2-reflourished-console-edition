@@ -183,6 +183,31 @@ int main()
     native_hit = true;
     collect_at(510, 310, 1);
     require_food(delivered_pickup == sun, "ordinary sun wins when both pickups are directly under the cursor");
+
+    pointer(pickup, base + GAME_COLLECT_COIN_TYPE);
+    pointer(base + GAME_COLLECT_COIN_TYPE + GAME_COLLECT_BOUNDS, base + 0x1004);
+    pointer(base + GAME_COLLECT_SUN_TYPE + GAME_COLLECT_BOUNDS, base + 0x1004);
+    integer(sun + GAME_COLLECT_FLAGS, GAME_COLLECT_LEVEL_REWARD);
+    game_gameplay_controller camel{};
+    collected = 0;
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0), "Camel drop timer starts");
+    integer(sun + GAME_COLLECT_FLAGS, 0);
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0.2), "Later drop gets its own timer");
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0.44) && !collected,
+                 "Camel drops remain visible for half a second");
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0.51) && collected == 1 &&
+                 delivered_pickup == pickup && delivered.action == GAME_TOUCH_MOVE &&
+                 delivered.x == 1275 && delivered.y == 775, "Camel coin uses the native scaled hover pickup");
+    integer(pickup + GAME_COLLECT_FLAGS, GAME_COLLECT_UNAVAILABLE);
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0.64) && collected == 1,
+                 "The coin's timer does not collect the later drop early");
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0.72) && collected == 2 && delivered_pickup == sun,
+                 "The later drop becomes eligible independently");
+    integer(sun + GAME_COLLECT_FLAGS, GAME_COLLECT_LEVEL_REWARD);
+    require_food(gameplay_collect_camel_drops(cpu, camel, 1.4) && collected == 2 && !camel.camel_pickup_count,
+                 "The level reward is reserved for the player");
+    integer(pickup + GAME_COLLECT_FLAGS, 0);
+    integer(sun + GAME_COLLECT_FLAGS, 0);
     pickup_count = 1;
     native_hit = false;
     pointer(pickup, base + 0x23c7f10); // CollectableSeedPacket
@@ -338,6 +363,23 @@ int main()
     integer(pickup + GAME_COLLECT_STATE, GAME_COLLECT_IN_FLIGHT);
     update(14.1, 1u << GAME_MENU_A, 1u << GAME_MENU_A);
     require_food(collected == 1, "stale reward view cannot collect an in-flight item twice");
+
+    integer(pickup + GAME_COLLECT_STATE, 0);
+    state = {};
+    state.board = board;
+    state.camel_panel = 1;
+    state.camel_had_panel = true;
+    state.camel_x = PLAY_GRID_LEFT + 0.5f * PLAY_GRID_CELL_W;
+    state.camel_row = 4;
+    collected = 0;
+    update(15, 0, 0);
+    require_food(!state.camel_panel && state.reward == pickup && state.column == 0 && state.row == 4 &&
+                 state.aim_x == 0.5f && state.aim_y == 4.0f && !collected,
+                 "Camel Matching hands off to the normal reward cursor on its last tile");
+    update(15.1, 1u << GAME_MENU_A, 1u << GAME_MENU_A);
+    require_food(collected == 1 && delivered.action == GAME_TOUCH_DOWN,
+                 "The reward stays available for a native A press after Camel Matching ends");
+    integer(pickup + GAME_COLLECT_STATE, GAME_COLLECT_IN_FLIGHT);
 
     const uint64_t manager = base + 0x18000, modal = base + 0x1a000;
     pointer(base + MENU_APP_SLOT, base + 0x1000);

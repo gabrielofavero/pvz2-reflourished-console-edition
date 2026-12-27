@@ -131,6 +131,7 @@ static int gameplay_update_level_reward(void *cpu, const game_menu_view &view, c
         state.board = play.board;
         state.aim_x = state.aim_y = 0.5f;
     }
+    gameplay_leave_camel(state, play);
     if (startup.input.count) state.pointer_active = true;
     if (!pad.enabled || startup.input.count || !gameplay_pickup_available(cpu, play.reward)) {
         gameplay_suspend(state);
@@ -164,6 +165,10 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         if (state.board != board.board) {
             state = {};
             state.board = board.board;
+            state.column = board.columns / 2;
+            state.row = board.rows / 2;
+            state.aim_x = state.column + 0.5f;
+            state.aim_y = state.row + 0.5f;
         }
         if (!pad.enabled || pointer_active) {
             if (pointer_active) state.pointer_active = true;
@@ -183,7 +188,9 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         }
         if (const auto *action = gameplay_hud_shortcut(view, intent.pressed)) {
             gameplay_schedule_hud_tap(view, *action);
-        } else if (panel.id && (intent.pressed & (1u << GAME_MENU_A))) {
+            return 1;
+        }
+        if (panel.id && (intent.pressed & (1u << GAME_MENU_A))) {
             // The Camel listener handles touch-down. Address the selected zombie directly
             // so overlapping panels cannot intercept the controller press.
             const uint64_t entry = map_call_entry(CAMEL_TOUCH_DOWN);
@@ -191,8 +198,9 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
             return !entry || gameplay_pointer_event(cpu, entry, panel.object, GAME_TOUCH_DOWN,
                                                     (int)(panel.x() * scale), (int)(panel.y() * scale));
         }
-        return 1;
+        return state.pointer_active || gameplay_collect_camel_drops(cpu, state, pad.time);
     }
+    if (state.board == board.board) gameplay_leave_camel(state, board);
     if (state.food_widget)
         gameplay_food_offer(cpu, state.food_widget, false);
     // A held lawn gesture belongs to the device and board that started it.

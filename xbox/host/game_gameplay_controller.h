@@ -4,12 +4,21 @@
 
 #include "game_grid_cursor.h"
 
+constexpr unsigned gameplay_max_pickups = 256;
+
+struct game_pickup_timer {
+    uint64_t id;
+    double ready_at;
+};
+
 struct game_gameplay_controller : game_grid_cursor {
     uint64_t board, preview_seed, conveyor_seed, shovel_device, shovel_plant, reward, food_widget, food_device;
     uint64_t camel_panel;
     float camel_x;
     int camel_row;
     bool camel_had_panel;
+    game_pickup_timer camel_pickups[gameplay_max_pickups];
+    unsigned camel_pickup_count;
     int rail_direction;
     double rail_repeat_at;
     unsigned seed, power;
@@ -54,6 +63,7 @@ static inline void gameplay_cancel_shovel(game_gameplay_controller &state)
 static inline void gameplay_suspend(game_gameplay_controller &state)
 {
     state.input_active = false;
+    state.camel_pickup_count = 0;
     state.holding_mower = false;
     state.hold_progress = 0;
     gameplay_cancel_shovel(state);

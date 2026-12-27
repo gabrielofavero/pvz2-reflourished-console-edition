@@ -150,6 +150,20 @@ static void gameplay_camel_animate_frame(void *cpu, uint64_t object, game_menu_r
     }
 }
 
+static void gameplay_leave_camel(game_gameplay_controller &state, const game_gameplay_view &board)
+{
+    if (!state.camel_had_panel || !board.columns || !board.rows) return;
+    const float column = (state.camel_x - PLAY_GRID_LEFT) / PLAY_GRID_CELL_W;
+    state.column = (int)game_grid_clamp(floorf(column), 0, board.columns - 1.f);
+    state.row = (int)game_grid_clamp((float)state.camel_row, 0, board.rows - 1.f);
+    state.aim_x = state.column + 0.5f;
+    state.aim_y = state.row + 0.5f;
+    state.camel_had_panel = false;
+    state.camel_panel = 0;
+    state.camel_pickup_count = 0;
+    state.collect_at = 0;
+}
+
 static void gameplay_present_camel(void *cpu, game_menu_view &view, const game_gameplay_controller &state,
                                    const int32_t *source, const int32_t *dest, bool after_draw)
 {
