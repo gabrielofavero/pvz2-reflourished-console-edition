@@ -34,3 +34,6 @@ work/
 .vs/
 __pycache__/
 *.pyc
+
+# Local notification configuration
+/.env

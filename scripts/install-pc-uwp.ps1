@@ -1,14 +1,19 @@
 # Install a concrete Windows development package and verify its identity and host.
 # SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Package, [switch]$Elevate)
+param([Parameter(Mandatory)][string]$Package, [switch]$Elevate, [switch]$SkipNotification)
 $ErrorActionPreference = 'Stop'
-$packageFile = Get-Item -LiteralPath $Package
+$packageFile = $null
 trap {
-    $_ | Out-String | Set-Content -LiteralPath (Join-Path $packageFile.DirectoryName 'install-error.log') -Encoding UTF8
+    if (-not $SkipNotification) {
+        & (Join-Path $PSScriptRoot 'send-ntfy.ps1') -Title 'Windows UWP installation failed' `
+            -Message 'PvZ2 Reflourished Windows UWP installation failed. See the installation output for details.'
+    }
+    if ($packageFile) { $_ | Out-String | Set-Content -LiteralPath (Join-Path $packageFile.DirectoryName 'install-error.log') -Encoding UTF8 }
     Write-Error $_ -ErrorAction Continue
     exit 1
 }
+$packageFile = Get-Item -LiteralPath $Package
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($packageFile.FullName)
 try {
@@ -29,7 +34,7 @@ $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.Wind
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     if (-not $Elevate) { throw 'Windows unsigned UWP installation requires elevation. Run from an administrator PowerShell, or pass -Elevate to request UAC consent.' }
     $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Package "{1}"' -f $PSCommandPath, $packageFile.FullName
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Package "{1}" -SkipNotification' -f $PSCommandPath, $packageFile.FullName
     $process = Start-Process -FilePath $windowsPowerShell -Verb RunAs -WindowStyle Hidden -ArgumentList $arguments -PassThru -Wait
     if ($process.ExitCode -ne 0) { throw "Elevated Windows installation failed (exit $($process.ExitCode))." }
 }
@@ -47,3 +52,7 @@ if ((Get-FileHash -LiteralPath $installedExe).Hash -ne $exeHash) { throw 'Instal
     HostSha256 = $exeHash; VerifiedUtc = [DateTime]::UtcNow.ToString('o')
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $packageFile.DirectoryName 'deployment.json') -Encoding UTF8
 Write-Host "Verified Windows UWP $($installed.Version) ($($installed.PackageFamilyName))."
+if (-not $SkipNotification) {
+    & (Join-Path $PSScriptRoot 'send-ntfy.ps1') -Title 'Windows UWP installation verified' `
+        -Message "Verified PvZ2 Reflourished version $($installed.Version) on Windows."
+}

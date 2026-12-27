@@ -957,3 +957,20 @@ Task Scheduler with the workspace's absolute script path and the desired
 schedule; no recurring task is registered by default. Missing assets, graphics
 or fixture prerequisites remain explicit blocked results. The manual handoff
 prompt remains available until a verified local AI completion integration exists.
+
+## Completion notifications
+
+Set `NTFY_URL=/your-topic` in the ignored repository-root `.env` to receive
+ntfy notifications. A slash-prefixed topic uses ntfy.sh. You can also use a full
+HTTP or HTTPS topic URL. The process environment overrides the file. Omit the
+setting or leave it empty to disable notifications.
+
+Standalone build scripts report completion or failure. Development UWP builds
+report once per target, and Xbox deployment and Windows UWP installation report
+separately after version verification. Notification failures are warnings and
+preserve the build or deployment result.
+
+To send a handoff manually, run
+`./scripts/send-ntfy.ps1 -Title 'Short outcome' -Message 'Handoff details'`.
+ntfy accepts up to 4,096 UTF-8 bytes in the body and 1 KB in the title.
+See the [ntfy publishing limits](https://docs.ntfy.sh/publish/#limitations).

@@ -46,162 +46,176 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'build-environment.ps1')
-$configuration = Get-BuildConfiguration $WorkRoot $Msys2Root
-$WorkRoot = $configuration.WorkRoot
-$Msys2Root = $configuration.Msys2Root
-if (-not $Snxtl) { $Snxtl = Join-Path $WorkRoot 'snxtl-build\snxtl.exe' }
-$repo = Split-Path -Parent $PSScriptRoot
-# The translator's own inputs live outside the repository: this checkout's folder has an
-# accent in its name, and a console program's command line does not carry it intact.
-if (-not $OutDir) { $OutDir = Join-Path $WorkRoot 'aot-probe' }
-New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 
-function Say($m) { Write-Host "[probe] $m" -ForegroundColor Cyan }
-function Win2Msys([string]$p) { $p -replace '\\', '/' }
+$pvz2NotifyBuild = -not (Get-Variable -Name pvz2BuildInProgress -ValueOnly -ErrorAction Ignore)
+$pvz2BuildInProgress = $true
+$pvz2BuildStatus = 'completed'
+try {
+    . (Join-Path $PSScriptRoot 'build-environment.ps1')
+    $configuration = Get-BuildConfiguration $WorkRoot $Msys2Root
+    $WorkRoot = $configuration.WorkRoot
+    $Msys2Root = $configuration.Msys2Root
+    if (-not $Snxtl) { $Snxtl = Join-Path $WorkRoot 'snxtl-build\snxtl.exe' }
+    $repo = Split-Path -Parent $PSScriptRoot
+    # The translator's own inputs live outside the repository: this checkout's folder has an
+    # accent in its name, and a console program's command line does not carry it intact.
+    if (-not $OutDir) { $OutDir = Join-Path $WorkRoot 'aot-probe' }
+    New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 
-$bash = Join-Path $Msys2Root 'usr\bin\bash.exe'
-if (-not (Test-Path $bash)) { throw "no MSYS2 at $Msys2Root - run scripts\build-translator.ps1 first" }
-$scarlet = Join-Path $WorkRoot 'ScarletNX'
-if (-not (Test-Path $snxtl)) { throw "no snxtl at $snxtl - run scripts\build-translator.ps1 first" }
+    function Say($m) { Write-Host "[probe] $m" -ForegroundColor Cyan }
+    function Win2Msys([string]$p) { $p -replace '\\', '/' }
 
-function Invoke-Msys([string]$script) {
-    & $bash -lc "export PATH=/clang64/bin:`$PATH; $script"
-    if ($LASTEXITCODE -ne 0) { throw "msys failed (exit $LASTEXITCODE): $script" }
-}
+    $bash = Join-Path $Msys2Root 'usr\bin\bash.exe'
+    if (-not (Test-Path $bash)) { throw "no MSYS2 at $Msys2Root - run scripts\build-translator.ps1 first" }
+    $scarlet = Join-Path $WorkRoot 'ScarletNX'
+    if (-not (Test-Path $snxtl)) { throw "no snxtl at $snxtl - run scripts\build-translator.ps1 first" }
 
-# ---------------------------------------------------------------- ABI constants
+    function Invoke-Msys([string]$script) {
+        & $bash -lc "export PATH=/clang64/bin:`$PATH; $script"
+        if ($LASTEXITCODE -ne 0) { throw "msys failed (exit $LASTEXITCODE): $script" }
+    }
 
-Say 'generating the CPU layout'
-$abiC = Win2Msys (Join-Path $repo 'tools\abi_offsets.c')
-$abiH = Win2Msys (Join-Path $repo 'xbox\host\snx_offsets.h')
-$abiExe = Win2Msys (Join-Path $OutDir 'abi_offsets.exe')
-Invoke-Msys "clang -O1 -I'$(Win2Msys $scarlet)/src' -o '$abiExe' '$abiC' && '$abiExe' > '$abiH'"
-Say "wrote xbox\host\snx_offsets.h"
+    # ---------------------------------------------------------------- ABI constants
 
-# ---------------------------------------------------------------- the guest
+    Say 'generating the CPU layout'
+    $abiC = Win2Msys (Join-Path $repo 'tools\abi_offsets.c')
+    $abiH = Win2Msys (Join-Path $repo 'xbox\host\snx_offsets.h')
+    $abiExe = Win2Msys (Join-Path $OutDir 'abi_offsets.exe')
+    Invoke-Msys "clang -O1 -I'$(Win2Msys $scarlet)/src' -o '$abiExe' '$abiC' && '$abiExe' > '$abiH'"
+    Say "wrote xbox\host\snx_offsets.h"
 
-Say 'building the guest for aarch64'
-$guestDir = Join-Path $OutDir 'guest'
-New-Item -ItemType Directory -Path $guestDir -Force | Out-Null
-# -fPIC like a real Android library: globals are reached through the GOT, so the test
-# exercises the relocations as well as the load and store. 4 KiB pages so the image's
-# segments sit as close together as they do on the device.
-Invoke-Msys ("clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -shared -fPIC -O1 " +
-             "-fno-stack-protector -Wl,-z,max-page-size=4096 " +
-             "-o '$(Win2Msys (Join-Path $guestDir 'guest_probe.so'))' " +
-             "'$(Win2Msys (Join-Path $repo 'tools\probe-guest\guest_probe.c'))'")
-$guestSo = Join-Path $guestDir 'guest_probe.so'
+    # ---------------------------------------------------------------- the guest
 
-# The layout, written once and used by both halves: the translator places the code at these
-# addresses, and the image builder places the bytes.
-$layout = Join-Path $OutDir 'layout-probe.txt'
-Set-Content -Path $layout -Value ("$(Win2Msys $guestSo) $Base") -Encoding ascii
+    Say 'building the guest for aarch64'
+    $guestDir = Join-Path $OutDir 'guest'
+    New-Item -ItemType Directory -Path $guestDir -Force | Out-Null
+    # -fPIC like a real Android library: globals are reached through the GOT, so the test
+    # exercises the relocations as well as the load and store. 4 KiB pages so the image's
+    # segments sit as close together as they do on the device.
+    Invoke-Msys ("clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -shared -fPIC -O1 " +
+                 "-fno-stack-protector -Wl,-z,max-page-size=4096 " +
+                 "-o '$(Win2Msys (Join-Path $guestDir 'guest_probe.so'))' " +
+                 "'$(Win2Msys (Join-Path $repo 'tools\probe-guest\guest_probe.c'))'")
+    $guestSo = Join-Path $guestDir 'guest_probe.so'
 
-# The other half of the layout: the bytes the guest's address space holds, with the
-# dynamic relocations applied for the base. The console only copies bytes; anything the
-# build cannot resolve is written to the import list instead.
-Say 'building the guest memory image'
-if (-not (Get-Command $Python -ErrorAction SilentlyContinue)) {
-    throw "no Python ($Python); tools\elf-image.py needs one"
-}
-$image = Join-Path $OutDir 'snx_probe.img'
-$importsJson = Join-Path $OutDir 'snx_probe.imports.json'
-$imageJson = (& $Python (Join-Path $repo 'tools\elf-image.py') $layout $image `
-                        --imports-out $importsJson | Out-String) | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path $image)) { throw "elf-image.py failed (exit $LASTEXITCODE)" }
-Say ("image: {0:N1} KB, base {1}, span {2:N1} KB, {3} relocation(s), {4} import(s)" -f `
-        ((Get-Item $image).Length / 1KB), $Base, ($imageJson.span / 1KB), `
-        $imageJson.relocations, $imageJson.imports.patches)
+    # The layout, written once and used by both halves: the translator places the code at these
+    # addresses, and the image builder places the bytes.
+    $layout = Join-Path $OutDir 'layout-probe.txt'
+    Set-Content -Path $layout -Value ("$(Win2Msys $guestSo) $Base") -Encoding ascii
 
-# The symbols the app calls. Their addresses are what the translated image is indexed by.
-$syms = @{}
-foreach ($p in $imageJson.symbols.PSObject.Properties) { $syms[$p.Name] = [uint64]$p.Value.address }
-Say ("symbols: " + (($syms.Keys | Sort-Object) -join ', '))
+    # The other half of the layout: the bytes the guest's address space holds, with the
+    # dynamic relocations applied for the base. The console only copies bytes; anything the
+    # build cannot resolve is written to the import list instead.
+    Say 'building the guest memory image'
+    if (-not (Get-Command $Python -ErrorAction SilentlyContinue)) {
+        throw "no Python ($Python); tools\elf-image.py needs one"
+    }
+    $image = Join-Path $OutDir 'snx_probe.img'
+    $importsJson = Join-Path $OutDir 'snx_probe.imports.json'
+    $imageJson = (& $Python (Join-Path $repo 'tools\elf-image.py') $layout $image `
+                            --imports-out $importsJson | Out-String) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $image)) { throw "elf-image.py failed (exit $LASTEXITCODE)" }
+    Say ("image: {0:N1} KB, base {1}, span {2:N1} KB, {3} relocation(s), {4} import(s)" -f `
+            ((Get-Item $image).Length / 1KB), $Base, ($imageJson.span / 1KB), `
+            $imageJson.relocations, $imageJson.imports.patches)
 
-$hdr = Join-Path $repo 'xbox\host\aot_probe_pcs.h'
-$lines = @(
-    '/* Generated by scripts/build-aot-probe.ps1. Do not edit.',
-    ' * The guest functions the console calls, at the addresses the image was translated for,',
-    ' * and where its memory image sits. */',
-    '#ifndef AOT_PROBE_PCS_H',
-    '#define AOT_PROBE_PCS_H',
-    '',
-    ("#define SNX_PROBE_IMAGE_BASE 0x{0:x}ull" -f [uint64]$imageJson.base),
-    ("#define SNX_PROBE_IMAGE_SPAN 0x{0:x}ull" -f [uint64]$imageJson.span),
-    ''
-)
-foreach ($name in @('snx_probe_mul3', 'snx_probe_add', 'snx_probe_sum',
-                    'snx_probe_put', 'snx_probe_get', 'snx_probe_seed_get')) {
-    if (-not $syms.ContainsKey($name)) { throw "the guest does not export $name" }
-    $lines += ("#define {0}_PC 0x{1:x}ull" -f $name.ToUpperInvariant(), $syms[$name])
-}
-foreach ($name in @('snx_probe_slot', 'snx_probe_seed')) {
-    if (-not $syms.ContainsKey($name)) { throw "the guest does not define $name" }
-    $lines += ("#define {0}_ADDR 0x{1:x}ull" -f $name.ToUpperInvariant(), $syms[$name])
-}
-$lines += ''
-$lines += '#endif /* AOT_PROBE_PCS_H */'
-Set-Content -Path $hdr -Value $lines -Encoding ascii
-Say "wrote xbox\host\aot_probe_pcs.h"
+    # The symbols the app calls. Their addresses are what the translated image is indexed by.
+    $syms = @{}
+    foreach ($p in $imageJson.symbols.PSObject.Properties) { $syms[$p.Name] = [uint64]$p.Value.address }
+    Say ("symbols: " + (($syms.Keys | Sort-Object) -join ', '))
 
-# ---------------------------------------------------------------- the image
+    $hdr = Join-Path $repo 'xbox\host\aot_probe_pcs.h'
+    $lines = @(
+        '/* Generated by scripts/build-aot-probe.ps1. Do not edit.',
+        ' * The guest functions the console calls, at the addresses the image was translated for,',
+        ' * and where its memory image sits. */',
+        '#ifndef AOT_PROBE_PCS_H',
+        '#define AOT_PROBE_PCS_H',
+        '',
+        ("#define SNX_PROBE_IMAGE_BASE 0x{0:x}ull" -f [uint64]$imageJson.base),
+        ("#define SNX_PROBE_IMAGE_SPAN 0x{0:x}ull" -f [uint64]$imageJson.span),
+        ''
+    )
+    foreach ($name in @('snx_probe_mul3', 'snx_probe_add', 'snx_probe_sum',
+                        'snx_probe_put', 'snx_probe_get', 'snx_probe_seed_get')) {
+        if (-not $syms.ContainsKey($name)) { throw "the guest does not export $name" }
+        $lines += ("#define {0}_PC 0x{1:x}ull" -f $name.ToUpperInvariant(), $syms[$name])
+    }
+    foreach ($name in @('snx_probe_slot', 'snx_probe_seed')) {
+        if (-not $syms.ContainsKey($name)) { throw "the guest does not define $name" }
+        $lines += ("#define {0}_ADDR 0x{1:x}ull" -f $name.ToUpperInvariant(), $syms[$name])
+    }
+    $lines += ''
+    $lines += '#endif /* AOT_PROBE_PCS_H */'
+    Set-Content -Path $hdr -Value $lines -Encoding ascii
+    Say "wrote xbox\host\aot_probe_pcs.h"
 
-Say 'translating the guest'
-$imageDll = Join-Path $OutDir 'snx_probe_image.dll'
-$cache = Join-Path $OutDir 'cache-probe'
-if (Test-Path $cache) { Remove-Item $cache -Recurse -Force }
-New-Item -ItemType Directory -Path $cache -Force | Out-Null
+    # ---------------------------------------------------------------- the image
 
-$env:PATH = (Join-Path $Msys2Root 'clang64\bin') + ';' + $env:PATH
-& $snxtl --layout $layout --cache $cache --out $imageDll 2>&1 | Out-String | Write-Host
-if ($LASTEXITCODE -ne 0) { throw "snxtl failed (exit $LASTEXITCODE)" }
-if (-not (Test-Path $imageDll)) { throw "no image at $imageDll" }
-Say ("image: {0:N1} KB" -f ((Get-Item $imageDll).Length / 1KB))
+    Say 'translating the guest'
+    $imageDll = Join-Path $OutDir 'snx_probe_image.dll'
+    $cache = Join-Path $OutDir 'cache-probe'
+    if (Test-Path $cache) { Remove-Item $cache -Recurse -Force }
+    New-Item -ItemType Directory -Path $cache -Force | Out-Null
 
-# ---------------------------------------------------------------- the PC instrument
+    $env:PATH = (Join-Path $Msys2Root 'clang64\bin') + ';' + $env:PATH
+    & $snxtl --layout $layout --cache $cache --out $imageDll 2>&1 | Out-String | Write-Host
+    if ($LASTEXITCODE -ne 0) { throw "snxtl failed (exit $LASTEXITCODE)" }
+    if (-not (Test-Path $imageDll)) { throw "no image at $imageDll" }
+    Say ("image: {0:N1} KB" -f ((Get-Item $imageDll).Length / 1KB))
 
-# aotprobe loads the image, places the guest image, and runs the same calls the console
-# will. Optional: it needs the MSVC tools, and the console is the real gate.
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-$probeExe = Join-Path $OutDir 'aotprobe.exe'
-if (Test-Path $vswhere) {
-    $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if ($vs) {
-        Say 'building aotprobe (desktop instrument)'
-        $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-        $zlibArgs = ''
-        if ($ZlibSource) {
-            $zlibDir = New-Item -ItemType Directory -Force -Path (Join-Path $OutDir 'zlib')
-            $zlibSources = @('adler32', 'crc32', 'deflate', 'trees', 'inflate', 'inffast', 'inftrees', 'zutil',
-                'gzlib', 'gzread', 'gzwrite', 'gzclose')
-            $zlibHeaders = @('crc32.h', 'deflate.h', 'trees.h', 'inflate.h', 'inffast.h', 'inffixed.h', 'inftrees.h',
-                'zutil.h', 'zlib.h', 'zconf.h', 'gzguts.h')
-            foreach ($file in ($zlibHeaders + ($zlibSources | ForEach-Object { "$_.c" }))) {
-                Copy-Item -LiteralPath (Join-Path $ZlibSource $file) -Destination $zlibDir.FullName
+    # ---------------------------------------------------------------- the PC instrument
+
+    # aotprobe loads the image, places the guest image, and runs the same calls the console
+    # will. Optional: it needs the MSVC tools, and the console is the real gate.
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $probeExe = Join-Path $OutDir 'aotprobe.exe'
+    if (Test-Path $vswhere) {
+        $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($vs) {
+            Say 'building aotprobe (desktop instrument)'
+            $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+            $zlibArgs = ''
+            if ($ZlibSource) {
+                $zlibDir = New-Item -ItemType Directory -Force -Path (Join-Path $OutDir 'zlib')
+                $zlibSources = @('adler32', 'crc32', 'deflate', 'trees', 'inflate', 'inffast', 'inftrees', 'zutil',
+                    'gzlib', 'gzread', 'gzwrite', 'gzclose')
+                $zlibHeaders = @('crc32.h', 'deflate.h', 'trees.h', 'inflate.h', 'inffast.h', 'inffixed.h', 'inftrees.h',
+                    'zutil.h', 'zlib.h', 'zconf.h', 'gzguts.h')
+                foreach ($file in ($zlibHeaders + ($zlibSources | ForEach-Object { "$_.c" }))) {
+                    Copy-Item -LiteralPath (Join-Path $ZlibSource $file) -Destination $zlibDir.FullName
+                }
+                $zstdDecoder = Join-Path $repo 'deps\reflourished-darwin\runtime\tools\vendor\zstd\zstddeclib.c'
+                $zstdFlag = ''
+                if (Test-Path -LiteralPath $zstdDecoder) {
+                    Copy-Item -LiteralPath $zstdDecoder -Destination $zlibDir.FullName
+                    $zlibSources += 'zstddeclib'
+                    $zstdFlag = '/DPVZ2_GUEST_ZSTD'
+                }
+                $zlibInputs = ($zlibSources | ForEach-Object { "zlib\$_.c" }) -join ' '
+                $zlibArgs = "/DPVZ2_GUEST_ZLIB /Izlib $zstdFlag $zlibInputs"
             }
-            $zstdDecoder = Join-Path $repo 'deps\reflourished-darwin\runtime\tools\vendor\zstd\zstddeclib.c'
-            $zstdFlag = ''
-            if (Test-Path -LiteralPath $zstdDecoder) {
-                Copy-Item -LiteralPath $zstdDecoder -Destination $zlibDir.FullName
-                $zlibSources += 'zstddeclib'
-                $zstdFlag = '/DPVZ2_GUEST_ZSTD'
-            }
-            $zlibInputs = ($zlibSources | ForEach-Object { "zlib\$_.c" }) -join ' '
-            $zlibArgs = "/DPVZ2_GUEST_ZLIB /Izlib $zstdFlag $zlibInputs"
+            $cmd = "@echo off`r`ncall `"$vcvars`" >nul`r`nif errorlevel 1 exit /b 1`r`ncd /d `"%~dp0`"`r`ncl /nologo /O2 /W3 /std:c++17 /EHsc /Fe:aotprobe.exe $zlibArgs /Tp`"%PVZ2_XBOX_REPO%\tools\aotprobe.c`" /link /SUBSYSTEM:CONSOLE`r`n"
+            $cmdPath = Join-Path $OutDir 'build-aotprobe.cmd'
+            Set-Content -Path $cmdPath -Value $cmd -Encoding ASCII
+            $previousRepo = $env:PVZ2_XBOX_REPO
+            try {
+                $env:PVZ2_XBOX_REPO = $repo
+                & cmd.exe /c "`"$cmdPath`""
+                if ($LASTEXITCODE -ne 0) { Write-Warning "aotprobe did not build; the console run is unaffected" }
+                else { Say "aotprobe: $probeExe" }
+            } finally { $env:PVZ2_XBOX_REPO = $previousRepo }
         }
-        $cmd = "@echo off`r`ncall `"$vcvars`" >nul`r`nif errorlevel 1 exit /b 1`r`ncd /d `"%~dp0`"`r`ncl /nologo /O2 /W3 /std:c++17 /EHsc /Fe:aotprobe.exe $zlibArgs /Tp`"%PVZ2_XBOX_REPO%\tools\aotprobe.c`" /link /SUBSYSTEM:CONSOLE`r`n"
-        $cmdPath = Join-Path $OutDir 'build-aotprobe.cmd'
-        Set-Content -Path $cmdPath -Value $cmd -Encoding ASCII
-        $previousRepo = $env:PVZ2_XBOX_REPO
-        try {
-            $env:PVZ2_XBOX_REPO = $repo
-            & cmd.exe /c "`"$cmdPath`""
-            if ($LASTEXITCODE -ne 0) { Write-Warning "aotprobe did not build; the console run is unaffected" }
-            else { Say "aotprobe: $probeExe" }
-        } finally { $env:PVZ2_XBOX_REPO = $previousRepo }
+    }
+
+    Say "ready: build the package with -AotExecDll '$imageDll' -GuestImage '$image'"
+    if (Test-Path $probeExe) { Say "check first: $probeExe '$imageDll' '$image'" }
+} catch {
+    $pvz2BuildStatus = 'failed'
+    throw
+} finally {
+    if ($pvz2NotifyBuild) {
+        & (Join-Path $PSScriptRoot 'send-ntfy.ps1') -Title "AOT probe build $pvz2BuildStatus" `
+            -Message "PvZ2 Reflourished aot probe build $pvz2BuildStatus."
     }
 }
-
-Say "ready: build the package with -AotExecDll '$imageDll' -GuestImage '$image'"
-if (Test-Path $probeExe) { Say "check first: $probeExe '$imageDll' '$image'" }
