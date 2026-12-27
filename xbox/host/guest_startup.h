@@ -2127,10 +2127,15 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
     }
     if (imm >= STARTUP_JNI_BASE && imm < STARTUP_JNI_BASE + STARTUP_JNI_SLOTS &&
         startup_jni(cpu, imm - STARTUP_JNI_BASE, x)) return;
+    if (name && startup_gles(cpu, imm, x)) return;
+    // Rich-text layout can issue tens of thousands of guest copies in a frame.
+    if (name && name[0] == 'm' && (!strcmp(name, "memcpy") || !strcmp(name, "memmove"))) {
+        memmove(startup_host_ptr(cpu, x[0]), startup_host_ptr(cpu, x[1]), (size_t)x[2]);
+        return;
+    }
 #ifdef PVZ2_GUEST_ZLIB
     if (name && startup_zlib_svc(cpu, name, x)) return;
 #endif
-    if (name && startup_gles(cpu, name, x)) return;
     if (name && startup_math(cpu, name, x)) return;
     if (startup_opensl(cpu, name, imm, x)) return;
     if (name && !strcmp(name, "dlopen") && x[0] &&
@@ -2965,10 +2970,6 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
         memset(startup_host_ptr(cpu, x[0]), (int)x[1], (size_t)x[2]);
         return;
     }
-    if (name && (!strcmp(name, "memcpy") || !strcmp(name, "memmove"))) {
-        memmove(startup_host_ptr(cpu, x[0]), startup_host_ptr(cpu, x[1]), (size_t)x[2]);
-        return;
-    }
     if (name && !strcmp(name, "pthread_mutexattr_init")) {
         *(uint32_t *)startup_host_ptr(cpu, x[0]) = 0;
         x[0] = 0;
@@ -3306,6 +3307,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup.gl_viewport[2] = startup.gl_scissor[2] = startup.surface.display_width;
     startup.gl_viewport[3] = startup.gl_scissor[3] = startup.surface.display_height;
     startup.video = video;
+    startup_gles_bind_imports(video ? video->gles : nullptr);
     startup.menu_layout_supported = video && video->menu_present && startup_menu_layout_supported(cpu);
     startup.dispatch = disp;
     startup.code_lo = lo;

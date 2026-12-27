@@ -65,6 +65,12 @@ HUD_POSITION_STORE = 0xFD002E60  # str d0, [x19, #0x58]
 SVC_BOTTOM_HUD_POSITION = 4107
 AIM_CROSS_DRAW = 0xABA7F4
 AIM_CROSS_CALLS = (0xA25F1C, 0xAB99D8)
+# UpgradesAlmanacButton::Resize scales this width before centering the
+# coin button and setting the price text rectangle. Use the English
+# "VIEW ON MAP" button's displayed width as the reference.
+ALMANAC_COIN_WIDTH_SITE = 0x14287D4
+ALMANAC_COIN_NATIVE_WIDTH = 0x321E0FE1  # mov w1, #60
+ALMANAC_COIN_WIDE_WIDTH = 0x52801E01    # mov w1, #240
 CODE_VADDR = 0x1000   # the synthetic module's code, after its headers
 PREFIX_WORDS = 5      # adrp, ldr, cbnz, b(trampoline), br
 DISPLACED = 5
@@ -477,6 +483,10 @@ def main(argv):
     hud_position = file_offset(pvz2["elf"].phdrs, BOTTOM_HUD_POSITION_STORE)
     if hud_position is not None and struct.unpack_from("<I", pvz2_data, hud_position)[0] == HUD_POSITION_STORE:
         struct.pack_into("<I", pvz2_data, hud_position, enc_svc(SVC_BOTTOM_HUD_POSITION))
+
+    coin_width = file_offset(pvz2["elf"].phdrs, ALMANAC_COIN_WIDTH_SITE)
+    if coin_width is not None and struct.unpack_from("<I", pvz2_data, coin_width)[0] == ALMANAC_COIN_NATIVE_WIDTH:
+        struct.pack_into("<I", pvz2_data, coin_width, ALMANAC_COIN_WIDE_WIDTH)
 
     # These direct calls bypass the runtime dispatch hook in the AOT image.
     removed_aim_cross_calls = []
