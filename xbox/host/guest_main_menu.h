@@ -1048,7 +1048,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
             menu_capture_game_dialog(cpu, view, app, modal, source, dest);
             if (!view->owner) menu_capture_seed_chooser(cpu, view, source, dest);
             if (!view->owner) gameplay_capture_level_reward(cpu, view, app, board, source, dest);
-            if (!view->owner) menu_capture_gameplay(cpu, view, board, source, dest);
+            if (!view->owner) menu_capture_gameplay(cpu, view, board, source, dest, pass == menu_capture_pass::after_draw);
             // The lawn can still draw its advice behind the native Pause dialog.
             if (view->gameplay.board || view->focus.group == GAME_MENU_FOCUS_PAUSE)
                 gameplay_capture_tutorial_advice(cpu, view, board);

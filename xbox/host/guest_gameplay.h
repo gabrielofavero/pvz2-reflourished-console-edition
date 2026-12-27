@@ -9,59 +9,23 @@
 #include "guest_gameplay_hud.h"
 #include "guest_tutorial_advice.h"
 
-static game_menu_rect gameplay_camel_panel(void *cpu, const game_gameplay_view &view,
-                                           const game_gameplay_controller &state)
-{
-    enum {
-        board_pointer_listeners = 0x3e8, listener_size = 0x78, listener_object = 0x18,
-        camel_touch_type = 0x23e7978, panel_accepts_touch = 0x44c, panel_bounds = 0xc4d9ac,
-    };
-    const uint64_t listeners = menu_read_pointer(cpu, view.board + board_pointer_listeners);
-    uint64_t first;
-    const unsigned count = listeners ? map_vector_size(cpu, listeners, listener_size, 256, &first) : 0;
-    const float x = PLAY_GRID_LEFT + state.aim_x * PLAY_GRID_CELL_W;
-    const float y = PLAY_GRID_TOP + state.aim_y * PLAY_GRID_CELL_H;
-    for (unsigned i = 0; i < count; ++i) {
-        const auto object = menu_read_pointer(cpu, first + i * listener_size + listener_object);
-        if (!menu_has_type(cpu, object, camel_touch_type) || !menu_flag(cpu, object, panel_accepts_touch))
-            continue;
-
-        // ZombieCamelTouch uses this live rectangle for its native pointer hit test.
-        game_menu_rect bounds;
-        if (!gameplay_hud_bounds(cpu, object, panel_bounds, &bounds) ||
-            x < bounds.x || y < bounds.y || x >= bounds.x + bounds.w || y >= bounds.y + bounds.h) continue;
-        const float scale_x = view.lawn.w / (view.columns * PLAY_GRID_CELL_W);
-        const float scale_y = view.lawn.h / (view.rows * PLAY_GRID_CELL_H);
-        return {view.lawn.x + (bounds.x - PLAY_GRID_LEFT) * scale_x,
-                view.lawn.y + (bounds.y - PLAY_GRID_TOP) * scale_y,
-                bounds.w * scale_x, bounds.h * scale_y};
-    }
-    return {};
-}
+#include "guest_gameplay_camel.h"
 
 static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t board,
-                                  const int32_t *source, const int32_t *dest)
+                                  const int32_t *source, const int32_t *dest, bool after_draw)
 {
     if (!gameplay_capture_board(cpu, view, board, source, dest)) return;
     view->screen = "gameplay";
     view->owner = view->input_owner = board;
     auto &state = startup.gameplay_controller;
-    if (!view->gameplay.camel_matching) gameplay_capture_mowers(cpu, view, source, dest);
-    if (!view->gameplay.camel_matching || game_controller_prompts(startup.input))
+    if (view->gameplay.camel_matching) {
+        if (game_controller_prompts(startup.input))
+            gameplay_present_camel(cpu, *view, state, source, dest, after_draw);
+    } else {
+        gameplay_capture_mowers(cpu, view, source, dest);
         gameplay_present_cursor(view->gameplay, state);
-    view->gameplay.rail_hint = view->gameplay.show_cursor && gameplay_rail_available(view->gameplay) &&
-        gameplay_rail_tile(cpu, view->gameplay, state.column, state.row);
-    if (view->gameplay.camel_matching && view->gameplay.show_cursor) {
-        auto &play = view->gameplay;
-        const auto panel = gameplay_camel_panel(cpu, play, state);
-        if (panel.w > 0) {
-            // The native touch rectangle includes the hands and feet and starts below
-            // the panel's top edge. Fit the artwork while retaining the full hit target.
-            play.cell = {panel.x + panel.w * 0.055f, panel.y - panel.h * 0.04f,
-                         panel.w * 0.92f, panel.h * 0.88f};
-            play.aim_x = play.cell.x + play.cell.w * 0.5f;
-            play.aim_y = play.cell.y;
-        }
+        view->gameplay.rail_hint = view->gameplay.show_cursor && gameplay_rail_available(view->gameplay) &&
+            gameplay_rail_tile(cpu, view->gameplay, state.column, state.row);
     }
     gameplay_capture_hud(cpu, view, source, dest, state.board == board ? state.power : 0);
     gameplay_align_seed_focus(cpu, view->gameplay.seed_focus, gameplay_seed_index(state, view->gameplay), source, dest);
@@ -200,29 +164,32 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         if (state.board != board.board) {
             state = {};
             state.board = board.board;
-            state.column = board.columns / 2;
-            state.row = board.rows / 2;
-            state.aim_x = state.column + 0.5f;
-            state.aim_y = state.row + 0.5f;
         }
         if (!pad.enabled || pointer_active) {
             if (pointer_active) state.pointer_active = true;
             gameplay_suspend(state);
             return 1;
         }
-        const bool moved = game_grid_move(state, pad, 0, board.columns, board.rows);
-        if (moved || intent.pressed) {
+        const auto panel = gameplay_choose_camel(cpu, view, state, intent.adjust, intent.step);
+        state.camel_panel = panel.id;
+        if (panel.id) {
+            state.camel_x = panel.x();
+            state.camel_row = panel.row;
+            state.camel_had_panel = true;
+        }
+        if (intent.step || intent.adjust || intent.pressed) {
             state.pointer_active = false;
             startup.menu_activity = 1;
         }
         if (const auto *action = gameplay_hud_shortcut(view, intent.pressed)) {
             gameplay_schedule_hud_tap(view, *action);
-        } else if ((intent.pressed & (1u << GAME_MENU_A)) && gameplay_camel_panel(cpu, board, state).w > 0) {
-            // Deliver the same point used to select the panel to the native board.
-            const int x = (int)(board.lawn.x + state.aim_x * board.lawn.w / board.columns);
-            const int y = (int)(board.lawn.y + state.aim_y * board.lawn.h / board.rows);
-            gameplay_touch(GAME_TOUCH_DOWN, x, y, pad.time);
-            gameplay_touch(GAME_TOUCH_UP, x, y, pad.time);
+        } else if (panel.id && (intent.pressed & (1u << GAME_MENU_A))) {
+            // The Camel listener handles touch-down. Address the selected zombie directly
+            // so overlapping panels cannot intercept the controller press.
+            const uint64_t entry = map_call_entry(CAMEL_TOUCH_DOWN);
+            const float scale = gameplay_native.grid.app_scale;
+            return !entry || gameplay_pointer_event(cpu, entry, panel.object, GAME_TOUCH_DOWN,
+                                                    (int)(panel.x() * scale), (int)(panel.y() * scale));
         }
         return 1;
     }

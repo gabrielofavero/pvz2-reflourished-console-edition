@@ -6,6 +6,10 @@
 
 struct game_gameplay_controller : game_grid_cursor {
     uint64_t board, preview_seed, conveyor_seed, shovel_device, shovel_plant, reward, food_widget, food_device;
+    uint64_t camel_panel;
+    float camel_x;
+    int camel_row;
+    bool camel_had_panel;
     int rail_direction;
     double rail_repeat_at;
     unsigned seed, power;

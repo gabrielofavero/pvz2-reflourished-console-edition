@@ -2,6 +2,14 @@
 
 Some notes that I'm writing about the project!
 
+## Dec 27, 2026
+
+Happy (late) holidays to anyone reading this! (Which is probably no one). Things are getting more stable. I did some audits to catch ARM64-to-x64 translation issues that were crashing the game, and that helped a lot. I've also implemented JIT (just-in-time) processing in the game, meaning that if we don't have a translation, the game will try to do it in real time. Very experimental, but it might give good results. We'll see.
+
+I figured the best course of action is for me to play the entire game from scratch and, on each level, if I see a bug, a crash, or an unoptimized interface, I'll stop and fix it. This will make things extra slow in terms of delivery, but it's honestly the best way for me to safeguard quality. I've said that a few times, but it's better to release a (somewhat) stable version way in the future than to rush out some slop, even if at first it will be a beta-tester only release.
+
+Right now, I'm in Ancient Egypt. The tutorial levels are fully adapted, and I just finished adapting the camel-matching minigame.
+
 ## Dec 20, 2026
 
 Good progress. I'm seeing fewer crashes related to unimplemented features than before, but for now I haven't tested all worlds, and have only tested a few levels, so there are probably a lot of files with missing translations that will cause crashes until I figure them all out.

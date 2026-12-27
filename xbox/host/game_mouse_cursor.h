@@ -403,7 +403,7 @@ class GameSurfaceOverlay {
         const float w = cell.w * 0.36f;
         const float h = w * lawn_arrow_.height / lawn_arrow_.width;
         constexpr double tau = 6.283185307179586;
-        const float bob = cell.w * 0.023f * (float)std::sin(board.animation_time * tau);
+        const float bob = board.camel_matching ? 0 : cell.w * 0.023f * (float)std::sin(board.animation_time * tau);
         const float tip_y = board.level_won ? board.aim_y : board.aim_y - cell.h * 0.02f + bob;
         glBindTexture(texture_2d, lawn_arrow_.texture);
         quad({board.aim_x - w * 0.5f, tip_y - h, w, h}, width, height);
@@ -413,6 +413,13 @@ class GameSurfaceOverlay {
     {
         const auto &board = view.gameplay;
         if (!board.show_cursor) return;
+        if (board.camel_matching) {
+            game_menu_row focus{};
+            focus.bounds = board.cell;
+            draw_corner_focus(view, focus, view.surface, width, height);
+            draw_lawn_arrow(board, width, height);
+            return;
+        }
         if (board.level_won) {
             game_menu_row focus{};
             focus.bounds = board.cell;
