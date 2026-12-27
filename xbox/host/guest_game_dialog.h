@@ -29,6 +29,8 @@ enum {
     DIALOG_TRANSLATE = 0x14a2f54, DIALOG_DELETE_STRING_DATA = 0x531570,
     DIALOG_HOT_CONFIRM_TYPE = 0x237a280, DIALOG_HOT_TUTORIAL_TYPE = 0x2428280,
     DIALOG_AWARD_TYPE = 0x24d0c90, DIALOG_DEFEAT_TYPE = 0x248d010,
+    DIALOG_AWARD_PANEL = 0xd0, DIALOG_AWARD_CONTINUE_ID = 1000, DIALOG_AWARD_QUEST_LOG_ID = 1004,
+    DIALOG_AWARD_ALTERNATE_CONTINUE_ID = 1005,
     DIALOG_PAUSE_TYPE = 0x24bcf00, DIALOG_PAUSE_SLIDER_TYPE = 0x24e0020,
     DIALOG_PAUSE_SAVE_EXIT_ID = 0, DIALOG_PAUSE_EXIT_MENU_ID = 1,
     DIALOG_PAUSE_RESTART_ID = 2,
@@ -356,6 +358,27 @@ static void menu_capture_dialog_choice(game_menu_view *view, game_menu_target ca
     menu_capture_focus(view, view->surface);
 }
 
+static bool menu_capture_award_choice(void *cpu, game_menu_view *view, uint64_t award,
+                                      const int32_t *source, const int32_t *dest)
+{
+    const auto panel = menu_read_pointer(cpu, award + DIALOG_AWARD_PANEL);
+    if (!menu_has_type(cpu, panel, MENU_CONFIRM_TYPE) || menu_flag(cpu, panel, DIALOG_LAYOUT_DIRTY)) return false;
+    const auto buttons = menu_read_pointer(cpu, panel + DIALOG_BUTTON_LIST);
+    if (!menu_has_type(cpu, buttons, MENU_BUTTON_LIST_TYPE) ||
+        menu_read_pointer(cpu, buttons + MENU_WIDGET_PARENT) != panel) return false;
+
+    const auto quest_log = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, DIALOG_AWARD_QUEST_LOG_ID);
+    auto next = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, DIALOG_AWARD_CONTINUE_ID);
+    if (!next) next = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, DIALOG_AWARD_ALTERNATE_CONTINUE_ID);
+    const auto left = menu_control(cpu, view, quest_log, GAME_MENU_A, source, dest);
+    const auto right = menu_control(cpu, view, next, GAME_MENU_A, source, dest);
+    if (!left.enabled || !right.enabled) return false;
+
+    // The notification badge is drawn separately from the Quest Log button.
+    menu_capture_dialog_choice(view, left, right, "continue", true, "quest-log");
+    return true;
+}
+
 static bool menu_capture_game_confirmation(void *cpu, game_menu_view *view, uint64_t modal,
                                            const int32_t *source, const int32_t *dest)
 {
@@ -505,6 +528,10 @@ static void menu_capture_game_dialog(void *cpu, game_menu_view *view, uint64_t a
             menu_capture_defeat(cpu, view, modal, source, dest);
             return;
         }
+        if (menu_has_type(cpu, modal, DIALOG_AWARD_TYPE)) {
+            view->screen = "level-award";
+            if (menu_capture_award_choice(cpu, view, modal, source, dest)) return;
+        }
         if (menu_capture_game_confirmation(cpu, view, modal, source, dest)) return;
         if (menu_capture_price_confirmation(cpu, view, modal, source, dest)) {
             view->screen = "purchase-confirmation";
@@ -527,8 +554,6 @@ static void menu_capture_game_dialog(void *cpu, game_menu_view *view, uint64_t a
             view->screen = "purchase-receipt";
             button.selected_face = button.enabled;
         }
-        if (menu_has_type(cpu, modal, DIALOG_AWARD_TYPE))
-            view->screen = "level-award";
         menu_register_control(view, button, view->surface);
         return;
     }

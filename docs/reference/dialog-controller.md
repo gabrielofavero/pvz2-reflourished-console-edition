@@ -1,20 +1,25 @@
 # Controller navigation and dialog prompts
 
+See the [controller dialog inventory](inventory/controller-dialog-inventory.md)
+for per-dialog controls, entry routes and implementation notes.
+
 Confirmation dialogs with two choices use left/right on the D-pad or left stick to
 move focus and A to activate the selected button. Use the native selected button
 appearance, without corner A/B shortcut badges. Exit Level, Save and Exit, Restart,
 and two-button Store and Zen Garden confirmations start on Cancel. The tutorial
-choice starts on Play Through. B has no choice action; select Cancel with A.
+choice starts on Play Through. Level Objectives with a Travel Log button starts
+on Continue. Use A on the focused choice, including Cancel.
 
 Header close controls and tab shortcuts keep their controller glyphs.
 
 Welcome's legal links use white text for controller focus, without corner markers.
 The globe retains its original artwork. Opening either link restores focus on
-return. Skip Base Game Content uses the pinned R02 delegates, starts on Yes, and
-requires a fresh A press after leaving Welcome. The title's News badge hides with its button while a
-dialog or announcement covers the title controls.
+return. Skip Base Game Content uses the pinned guest delegates, starts on Yes,
+and requires a fresh A press after leaving Welcome. The title's News badge
+hides with its button while a dialog or announcement covers the title controls.
 
-Single-action dialogs put A before the native label. Size the button for the
+For single-action dialogs with an inline prompt, put A before the native label.
+Size the button for the
 measured glyph, font space and label, retaining the content insets and at least
 16% of the button height as padding on each side. Widen it around its existing
 center only when needed, within the dialog width. Resize the native control and

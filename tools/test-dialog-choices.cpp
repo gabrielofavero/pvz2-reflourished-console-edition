@@ -112,8 +112,8 @@ int main()
     {
         dialog_fixture fixture;
         const uint64_t base = kGuestModules[3].base;
-        fixture.pointer(0xe10, base + MENU_R02_SKIP_NO);
-        fixture.pointer(0x1010, base + MENU_R02_SKIP_YES);
+        fixture.pointer(0xe10, base + MENU_RFLIB_SKIP_NO);
+        fixture.pointer(0x1010, base + MENU_RFLIB_SKIP_YES);
         fixture.pointer(fixture.modal + 0xb8, 0x1600);
         fixture.pointer(0x1600 + MENU_LISTENER_RELEASE, kGuestModules[2].base + MENU_CONFIRM_RELEASE);
         for (uint64_t button : {fixture.cancel, fixture.confirm})
@@ -121,7 +121,7 @@ int main()
         startup.menu_focus[GAME_MENU_FOCUS_CONFIRMATION] = {};
         auto view = fixture.view();
         menu_capture_confirmation(fixture.cpu, &view, fixture.surface, fixture.surface);
-        require_choice(view.screen && !strcmp(view.screen, "skip-base-game"), "R02 onboarding confirmation recognition");
+        require_choice(view.screen && !strcmp(view.screen, "skip-base-game"), "onboarding confirmation recognition");
         require_choice(view.focus.group == GAME_MENU_FOCUS_CONFIRMATION && view.focus.selected == 2 &&
                        view.target_count == 1 && view.targets[0].widget == fixture.confirm,
                        "Yes starts selected and accepts A");
@@ -159,6 +159,29 @@ int main()
         require_choice(!menu_capture_game_confirmation(fixture.cpu, &view, fixture.modal,
                                                         fixture.surface, fixture.surface), "wait for native layout");
     }
+    {
+        dialog_fixture fixture;
+        constexpr uint64_t award = 0x1800;
+        fixture.widget(award, DIALOG_AWARD_TYPE, fixture.manager);
+        fixture.pointer(award + DIALOG_AWARD_PANEL, fixture.modal);
+        fixture.integer(fixture.cancel + MENU_BUTTON_ID, DIALOG_AWARD_QUEST_LOG_ID);
+        fixture.integer(fixture.confirm + MENU_BUTTON_ID, DIALOG_AWARD_CONTINUE_ID);
+        auto view = fixture.view();
+        menu_capture_game_dialog(fixture.cpu, &view, 0, award, fixture.surface, fixture.surface);
+        check_choice(view, 2);
+        require_choice(!strcmp(view.screen, "level-award") && view.targets[0].widget == fixture.confirm,
+                       "Level Objectives starts on Continue");
+        fixture.integer(fixture.confirm + MENU_BUTTON_ID, DIALOG_AWARD_ALTERNATE_CONTINUE_ID);
+        startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {award, 1};
+        view = fixture.view();
+        menu_capture_game_dialog(fixture.cpu, &view, 0, award, fixture.surface, fixture.surface);
+        check_choice(view, 1);
+        require_choice(view.targets[0].widget == fixture.cancel, "Quest Log receives A when selected");
+        fixture.memory[fixture.cancel + MENU_WIDGET_VISIBLE] = 0;
+        view = fixture.view();
+        menu_capture_game_dialog(fixture.cpu, &view, 0, award, fixture.surface, fixture.surface);
+        require_choice(view.focus.group != GAME_MENU_FOCUS_GAME_DIALOG, "hidden Quest Log is not a choice");
+    }
     for (bool shop : {false, true}) {
         dialog_fixture fixture;
         auto view = fixture.view();
@@ -175,6 +198,6 @@ int main()
         menu_capture_shop_dialog(fixture.cpu, &view, fixture.modal, fixture.surface, fixture.surface, shop);
         check_choice(view, 1);
     }
-    puts("PASS: R02 onboarding, Exit, Leave, Restart, tutorial, Store and Zen choices; focus, glyphs, activation and layout gate");
+    puts("PASS: onboarding, Exit, Leave, Restart, tutorial, Level Objectives, Store and Zen dialog choices");
     return 0;
 }
