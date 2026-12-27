@@ -1043,6 +1043,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
             startup.menu_focus[GAME_MENU_FOCUS_CONFIRMATION] = {};
         }
         const uint64_t board = menu_read_pointer(cpu, app + MENU_APP_BOARD);
+        if (menu_capture_foreground_narration(cpu, view, app, modal, source, dest)) return;
         if (!title && !board && menu_capture_arcade(cpu, view, modal, source, dest)) return;
         if (!title && menu_capture_store(cpu, view, modal, source, dest)) return;
         if (!title && menu_capture_almanac(cpu, view, modal, source, dest)) return;

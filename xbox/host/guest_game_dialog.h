@@ -7,6 +7,8 @@
 enum {
     DIALOG_NPC_TYPE = 0x24a7810,
     DIALOG_NPC_ACTORS = 0xb8,
+    DIALOG_APP_NPC = 0xaf0, DIALOG_NPC_COMPLETION = 0x148, DIALOG_NPC_COMPLETION_OWNER = 0x158,
+    DIALOG_NOTE_REWARD_COMPLETE = 0xdea9fc, DIALOG_AWARD_NOTE_COMPLETE = 0x13ec420,
     DIALOG_NPC_BLACKOUT = 0x1d7, DIALOG_NPC_STATE = 0x1e0,
     DIALOG_NPC_IDLE = 7, DIALOG_NPC_CLICK = 0x11f9230, DIALOG_NPC_CAN_ADVANCE = 0x11f9800,
     DIALOG_ACTOR_TEXT = 0x10, DIALOG_ACTOR_DATA_HANDLE = 0x38, DIALOG_ACTOR_STATE = 0x78,
@@ -417,13 +419,24 @@ static bool menu_capture_price_confirmation(void *cpu, game_menu_view *view, uin
     return true;
 }
 
-static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app,
-                                   const int32_t *source, const int32_t *dest)
+static bool menu_is_note_narration(void *cpu, uint64_t npc)
 {
-    const uint64_t npc = menu_find_child(cpu, view->manager, DIALOG_NPC_TYPE, -1);
+    if (!menu_has_type(cpu, npc, DIALOG_NPC_TYPE)) return false;
+    // Both fancy pickups and the native award screen can present a collectible note.
+    const auto completion = menu_read_pointer(cpu, npc + DIALOG_NPC_COMPLETION) - kGuestModules[2].base;
+    return completion == DIALOG_NOTE_REWARD_COMPLETE || completion == DIALOG_AWARD_NOTE_COMPLETE;
+}
+
+static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app,
+                                   const int32_t *source, const int32_t *dest, uint64_t npc = 0)
+{
+    if (!npc) npc = menu_find_child(cpu, view->manager, DIALOG_NPC_TYPE, -1);
+    if (!npc || menu_read_int(cpu, npc + DIALOG_NPC_STATE) == DIALOG_NPC_IDLE) return false;
+    const bool note = menu_is_note_narration(cpu, npc);
     game_menu_rect bounds;
-    if (!npc || !menu_widget_rect(cpu, npc, view->manager, &bounds, 1) ||
-        menu_read_int(cpu, npc + DIALOG_NPC_STATE) == DIALOG_NPC_IDLE) return false;
+    if (!note && !menu_widget_rect(cpu, npc, view->manager, &bounds, 1)) return false;
+    if (note && (!menu_flag(cpu, npc, MENU_WIDGET_VISIBLE) ||
+                 menu_read_pointer(cpu, npc + MENU_WIDGET_MANAGER) != view->manager)) return false;
 
     uint64_t instruction_actor = 0;
     bool awaits_gameplay = false;
@@ -440,9 +453,9 @@ static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app
     advance.action_pc = map_call_entry(DIALOG_NPC_CLICK);
     advance.button = GAME_MENU_A;
     advance.enabled = advance.action_pc != 0;
-    advance.hide_prompt = blackout || bubble.w <= 0 || bubble.h <= 0;
-    advance.bounds = advance.hide_prompt ? view->surface : menu_surface_bounds(bubble, source, dest);
-    if (instruction_actor && !advance.hide_prompt) {
+    advance.hide_prompt = blackout || (!note && (bubble.w <= 0 || bubble.h <= 0));
+    advance.bounds = note || advance.hide_prompt ? view->surface : menu_surface_bounds(bubble, source, dest);
+    if (!note && instruction_actor && !advance.hide_prompt) {
         advance.inline_glyph = GAME_MENU_INLINE_NARRATION;
         advance.inline_widget = instruction_actor;
         // The native instruction can still draw while advancing is disabled.
@@ -453,6 +466,21 @@ static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app
     if (!(menu_query(cpu, DIALOG_NPC_CAN_ADVANCE, args, 1) & 1)) return true;
     menu_register_control(view, advance, view->surface);
     return true;
+}
+
+static bool menu_capture_foreground_narration(void *cpu, game_menu_view *view, uint64_t app, uint64_t modal,
+                                              const int32_t *source, const int32_t *dest)
+{
+    if (menu_has_type(cpu, modal, DIALOG_NPC_TYPE))
+        return menu_capture_narration(cpu, view, app, source, dest, modal);
+    const uint64_t npc = menu_read_pointer(cpu, app + DIALOG_APP_NPC);
+    if (!menu_is_note_narration(cpu, npc)) return false;
+    // The award remains the native modal while the note it started covers it.
+    if (modal && (!menu_has_type(cpu, modal, DIALOG_AWARD_TYPE) ||
+                  menu_read_pointer(cpu, npc + DIALOG_NPC_COMPLETION) !=
+                      kGuestModules[2].base + DIALOG_AWARD_NOTE_COMPLETE ||
+                  menu_read_pointer(cpu, npc + DIALOG_NPC_COMPLETION_OWNER) != modal)) return false;
+    return menu_capture_narration(cpu, view, app, source, dest, npc);
 }
 
 static void menu_capture_game_dialog(void *cpu, game_menu_view *view, uint64_t app, uint64_t modal,
