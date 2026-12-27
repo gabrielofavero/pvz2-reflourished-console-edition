@@ -479,14 +479,20 @@ def hoisted_word_table(instructions, load_index, table_register, index_register)
     """Find a callee-saved table address prepared before a bounded W-index switch."""
     if not 19 <= table_register <= 28 or index_register == table_register:
         return None
-    # B.HI default; AND Xindex, Xselector, #0xffffffff; LDRSW ...
-    guard_index = load_index - 2
-    guard, extend = instructions[guard_index:load_index]
-    if (guard & 0xff00001f != 0x54000008 or
-        extend & 0xfffffc1f != 0x92407c00 | index_register):
-        return None
-    selector = (extend >> 5) & 31
-    if selector == 31:
+    # The W index is either explicitly extended after the guard or defined by
+    # a 32-bit SUB immediately before the CMP (switches with a nonzero first case).
+    guard_index = load_index - 1
+    extend = instructions[guard_index]
+    if extend & 0xfffffc1f == 0x92407c00 | index_register:
+        guard_index -= 1
+        selector = (extend >> 5) & 31
+    else:
+        selector = index_register
+        normalize, compare = instructions[guard_index - 2:guard_index]
+        if (normalize & 0xffc0001f != 0x51000000 | selector or
+            compare & 0xffc003ff != 0x7100001f | selector << 5):
+            return None
+    if instructions[guard_index] & 0xff00001f != 0x54000008 or selector == 31:
         return None
 
     # Walk back through straight-line setup only. BL preserves X19-X28.

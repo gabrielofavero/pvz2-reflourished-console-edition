@@ -13,6 +13,7 @@ $legends = [ordered]@{
     AnnouncementsBack = 'Back'
     AnnouncementsNews = 'News'
     MapEvents = 'Events'
+    RailcartMove = 'Move cart'
 }
 $fontPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'assets\fonts\FNT_MonsterFonts-HouseofTerror.ttf'
 $fonts = [System.Drawing.Text.PrivateFontCollection]::new()
@@ -29,7 +30,7 @@ try {
     $padding = $outline.Width / 2 + 2
 
     # Give every label the same baseline and vertical scale, with room for the outline.
-    $reference.AddString(($legends.Values -join ' '), $family, $regular, $emSize, $origin, $format)
+    $reference.AddString('Select Back News Events', $family, $regular, $emSize, $origin, $format)
     $line = $reference.GetBounds()
     $height = [int][Math]::Ceiling($line.Height + 2 * $padding)
     foreach ($item in $legends.GetEnumerator()) {

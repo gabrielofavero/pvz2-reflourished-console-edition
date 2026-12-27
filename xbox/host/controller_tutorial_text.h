@@ -10,6 +10,7 @@ struct gameplay_advice_instruction {
     const char32_t *text;
     unsigned button;
     std::u32string_view native_text;
+    bool inline_only = false;
 };
 
 // The narrator strips its speaker tags before handing the body to the font renderer.
@@ -66,14 +67,16 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
      U"Tile Turnip cannot be planted on a Power Tile."},
     {U"[ADVICE_TILE_PLANTS_ON_TILES]", U"Press {button} on a square without a special tile", GAME_MENU_A,
      U"Tile plants cannot be planted on existing tiles."},
-    {U"[MINECART_TUTORIAL_1]", U"Press {button} on the rails, then move up or down to move the cart", GAME_MENU_A,
+    {U"[MINECART_TUTORIAL_1]", U"On the rails, tilt {button} up or down to move the cart", GAME_MENU_RS_TILT,
      U"Drag the mine cart to a new location"},
-    {U"[MINECART_TUTORIAL_2]", U"In rail mode, press {button} to plant on an empty cart", GAME_MENU_A,
+    {U"[MINECART_TUTORIAL_2]", U"Press {button} on an empty mine cart to plant", GAME_MENU_A,
      U"Great work! You can plant on empty mine carts"},
     {U"[MIRROR_TUTORIAL_2]", U"Move to the Mirror and hold {button}", GAME_MENU_RS},
     {U"[MIRROR_TUTORIAL_3]", U"Keep holding {button} and move to the marked tile", GAME_MENU_RS},
-    {U"[CAMEL_MINIGAME_TUTORIAL_1]", U"Press {button} on a zombie to flip its panel", GAME_MENU_RS},
-    {U"[CAMEL_MINIGAME_TUTORIAL_2]", U"Press {button} on another zombie", GAME_MENU_RS},
+    {U"[CAMEL_MINIGAME_TUTORIAL_1]", U"Move to a zombie and press {button} to flip its panel", GAME_MENU_A,
+     U"Tap on a zombie to flip its panel", true},
+    {U"[CAMEL_MINIGAME_TUTORIAL_2]", U"Great! Move to another zombie and press {button}", GAME_MENU_A,
+     U"Great! Now tap on another one", true},
     {U"[ADVICE_VASEBREAKER_TUTORIAL_1]", U"Move to a vase and press {button} to break it", GAME_MENU_RS},
     {U"[ADVICE_TAP_POWERUP]", U"Select a power with LT or RT and press {button}", GAME_MENU_X},
     {U"[ADVICE_TAP_BUTTER_POWERUP]", U"Select Butter Zombie and press {button}", GAME_MENU_X},
@@ -181,8 +184,10 @@ static std::u32string controller_tutorial_plain_text(const gameplay_advice_instr
         U"LT", U"RT", U"the left stick", U"the right stick",
     };
     static_assert(sizeof buttons / sizeof *buttons == GAME_MENU_BUTTONS);
-    if (at != std::u32string::npos && instruction.button < GAME_MENU_BUTTONS)
-        text.replace(at, token.size(), buttons[instruction.button]);
+    if (at != std::u32string::npos) {
+        if (instruction.button == GAME_MENU_RS_TILT) text.replace(at, token.size(), U"the right stick");
+        else if (instruction.button < GAME_MENU_BUTTONS) text.replace(at, token.size(), buttons[instruction.button]);
+    }
     return text;
 }
 

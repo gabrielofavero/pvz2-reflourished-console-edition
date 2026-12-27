@@ -1214,7 +1214,7 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
             video.present = audit_present;
             video.clock_us = audit_clock_us;
             video.web_link = audit_web_link;
-            video.inline_glyphs = (1u << GAME_MENU_BUTTONS) - 1;
+            video.inline_glyphs = ((1u << GAME_MENU_BUTTONS) - 1) | (1u << GAME_MENU_RS_TILT);
         }
     }
     HANDLE frame_stop = route ? CreateEventW(NULL, TRUE, FALSE, NULL) : NULL;

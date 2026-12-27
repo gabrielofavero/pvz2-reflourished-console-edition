@@ -501,26 +501,35 @@ static uint64_t menu_title_quest_widget(void *cpu)
 
 static void menu_capture_title(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
 {
-    enum { PLAY = 1, PROFILE };
+    enum { PLAY = 1, PROFILE, NEWS, SETTINGS };
     view->focus.group = GAME_MENU_FOCUS_TITLE;
     view->focus.default_slot = PLAY;
     const uint64_t play = menu_find_child(cpu, view->owner, MENU_BUTTON_TYPE, 0);
     const uint64_t profile = menu_find_child(cpu, view->owner, MENU_BUTTON_TYPE, 5);
     menu_focus_node(view, PLAY, menu_control(cpu, view, play, GAME_MENU_A, source, dest),
-                    PROFILE, 0, 0, 0, false, 0, "play");
+                    PROFILE, 0, NEWS, SETTINGS, false, 0, "play");
     menu_focus_node(view, PROFILE, menu_native_button(cpu, view, profile, GAME_MENU_A, view->owner + 0xb8,
                                                     MENU_TITLE_RELEASE, source, dest),
-                    0, PLAY, 0, 0, true, 0, "profile");
-    static const struct { int id; unsigned button; } shortcuts[] = {
-        {MENU_TITLE_NEWS_ID, GAME_MENU_VIEW}, {MENU_TITLE_SETTINGS_ID, GAME_MENU_MENU},
+                    0, PLAY, NEWS, SETTINGS, true, 0, "profile");
+    static constexpr struct { int id; unsigned button, slot; const char *name; } shortcuts[] = {
+        {MENU_TITLE_NEWS_ID, GAME_MENU_VIEW, NEWS, "news"},
+        {MENU_TITLE_SETTINGS_ID, GAME_MENU_MENU, SETTINGS, "settings"},
     };
-    for (unsigned i = 0; i < sizeof shortcuts / sizeof *shortcuts; ++i) {
-        const int id = shortcuts[i].id;
-        const uint64_t widget = menu_find_child(cpu, view->owner, MENU_BUTTON_TYPE, id);
-        menu_capture_button(cpu, view, widget, shortcuts[i].button, view->owner, 0xb8, MENU_TITLE_RELEASE,
-                            view->surface, source, dest);
+    for (const auto &shortcut : shortcuts) {
+        const uint64_t widget = menu_find_child(cpu, view->owner, MENU_BUTTON_TYPE, shortcut.id);
+        const auto target = menu_native_button(cpu, view, widget, shortcut.button, view->owner + 0xb8,
+                                               MENU_TITLE_RELEASE, source, dest);
+        menu_register_control(view, target, view->surface);
+        menu_focus_node(view, shortcut.slot, target, 0, 0, 0, 0, false, 0, shortcut.name);
     }
     menu_capture_focus(view, view->surface);
+    auto &focus = view->focus;
+    auto &center = startup.menu_title_center_slot;
+    if (focus.selected == PLAY || focus.selected == PROFILE) center = focus.selected;
+    const unsigned return_slot = center && focus.nodes[center].target.enabled ? center :
+                                 focus.nodes[PLAY].target.enabled ? PLAY : PROFILE;
+    focus.nodes[NEWS].right = return_slot;
+    focus.nodes[SETTINGS].left = return_slot;
     const uint64_t base = kGuestModules[2].base;
     if (const uint64_t widget = menu_title_quest_widget(cpu)) {
         game_menu_target target = {0};
@@ -1021,7 +1030,10 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
         view->modal = modal != 0;
         view->owner = modal ? modal : title;
         view->input_owner = view->owner;
-        if (!title || modal || startup.menu_announcements) startup.menu_focus[GAME_MENU_FOCUS_TITLE] = {};
+        if (!title || modal || startup.menu_announcements) {
+            startup.menu_focus[GAME_MENU_FOCUS_TITLE] = {};
+            startup.menu_title_center_slot = 0;
+        }
         if (!title || !modal) {
             startup.menu_focus[GAME_MENU_FOCUS_EDITOR] = {};
             startup.menu_focus[GAME_MENU_FOCUS_CONFIRMATION] = {};
@@ -1536,6 +1548,10 @@ static int startup_update_main_menu(void *cpu)
         if (!view.zen.scene && !view.modal) startup.zen_scene = startup.zen_shop = 0;
     }
     if (mouse.active || startup.input.count || !view.owner || !pad->enabled) return 1;
+    if (view.map_popup && (intent.pressed & (1u << GAME_MENU_B))) {
+        map_dismiss_popup(cpu, view.map_popup);
+        return 1;
+    }
     if (!view.modal) memset(startup.menu_selections, 0, sizeof startup.menu_selections);
     const unsigned previous_group = startup.menu_selection_group;
     startup.menu_selection_group = view.selection_group;

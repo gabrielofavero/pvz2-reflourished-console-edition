@@ -232,11 +232,19 @@ static void map_capture_play_event(void *cpu, game_menu_view *view, const int32_
     map_register_hud(view, button, GAME_MENU_Y, bounds, source, dest, placement);
 }
 
+static void map_dismiss_popup(void *cpu, uint64_t popup)
+{
+    // The native dismiss routine clears this byte.
+    *static_cast<uint8_t *>(startup_host_ptr(cpu, popup + MAP_POPUP_OPEN)) = 0;
+    startup.level_map_confirm = 0;
+    startup.menu_activity = 1;
+}
+
 static void map_capture_popup(void *cpu, game_menu_view *view, uint64_t map,
                               const int32_t *source, const int32_t *dest)
 {
-    const uint64_t popup = menu_read_pointer(cpu, map + MAP_LEVEL_POPUP);
-    if (!menu_has_type(cpu, popup, MAP_POPUP_TYPE) || !menu_flag(cpu, popup, MAP_POPUP_OPEN)) return;
+    const uint64_t popup = view->map_popup;
+    if (!popup) return;
     game_menu_rect map_bounds;
     if (!menu_widget_rect(cpu, map, view->manager, &map_bounds)) return;
     // The popup draws in map coordinates with the native camera translation removed.
@@ -474,7 +482,12 @@ static void menu_capture_map(void *cpu, game_menu_view *view, const int32_t *sou
     } else if (level_map && !universe && menu_read_int(cpu, level_map + MAP_LEVEL_STATE) == MAP_LEVEL_READY) {
         view->screen = "level-select";
         view->owner = view->input_owner = level_map;
-        map_capture_hud(cpu, view, source, dest, GAME_MENU_HEADER);
+        const uint64_t popup = menu_read_pointer(cpu, level_map + MAP_LEVEL_POPUP);
+        if (menu_has_type(cpu, popup, MAP_POPUP_TYPE) && menu_flag(cpu, popup, MAP_POPUP_OPEN))
+            view->map_popup = popup;
+        unsigned hud_mask = (1u << GAME_MENU_BUTTONS) - 1;
+        if (view->map_popup) hud_mask &= ~(1u << GAME_MENU_B);
+        map_capture_hud(cpu, view, source, dest, GAME_MENU_HEADER, hud_mask);
         if (menu_flag(cpu, level_map, MAP_LEVEL_INPUT_READY) &&
             menu_read_float(cpu, level_map + MAP_LEVEL_TRANSITION) ==
                 menu_read_float(cpu, kGuestModules[2].base + MAP_NO_TRANSITION_VALUE)) {
@@ -578,6 +591,7 @@ static int menu_update_levels(void *cpu, const game_menu_view *view, game_menu_i
     const uint64_t next = game_menu_step(view, startup.level_map_selected, intent.adjust);
     const auto &action = view->rows[game_menu_row_index(view, next)].action;
     if (next != startup.level_map_selected) {
+        if (view->map_popup) map_dismiss_popup(cpu, view->map_popup);
         startup.level_map_selected = next;
         const float focus[] = {action.bounds.x + action.bounds.w * 0.5f,
                                action.bounds.y + action.bounds.h * 0.5f};

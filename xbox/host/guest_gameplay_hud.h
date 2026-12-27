@@ -82,6 +82,25 @@ static game_menu_target gameplay_hud_target(uint64_t widget, unsigned button, ga
     return target;
 }
 
+static const game_menu_target *gameplay_hud_shortcut(const game_menu_view &view, unsigned pressed)
+{
+    for (unsigned i = 0; i < view.target_count; ++i) {
+        const auto &action = view.targets[i];
+        if (action.enabled && (pressed & (1u << action.button)) &&
+            action.anchor != GAME_MENU_SHOVEL_PROMPT &&
+            action.button != GAME_MENU_LT && action.button != GAME_MENU_RT && action.button != GAME_MENU_Y)
+            return &action;
+    }
+    return nullptr;
+}
+
+static void gameplay_schedule_hud_tap(const game_menu_view &view, const game_menu_target &action)
+{
+    startup.menu_tap_owner = view.input_owner;
+    startup.menu_tap_widget = action.widget;
+    startup.menu_tap_button = action.button;
+}
+
 static void gameplay_capture_food(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
 {
     const uint64_t food = map_hud_widget(cpu, "UIPlantfood");
@@ -162,6 +181,8 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
         {"UIShovel", GAME_MENU_B}, {"UILastStandStartButton", GAME_MENU_RS},
     };
     for (const auto &control : controls) {
+        if (view->gameplay.camel_matching && control.button != GAME_MENU_MENU && control.button != GAME_MENU_VIEW)
+            continue;
         const uint64_t widget = map_hud_widget(cpu, control.name);
         game_menu_rect bounds;
         if (!gameplay_hud_bounds(cpu, widget, GAME_HUD_UI_ANCHORED_BOUNDS, &bounds) ||
@@ -169,15 +190,13 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
         if (control.button == GAME_MENU_VIEW &&
             (!menu_has_type(cpu, widget, GAME_HUD_TURBO_TYPE) || !gameplay_hud_visible(cpu, widget))) continue;
         auto target = gameplay_hud_target(widget, control.button, menu_surface_bounds(bounds, source, dest));
-        if (control.button == GAME_MENU_B) {
-            target.anchor = GAME_MENU_SHOVEL_PROMPT;
-            target.hide_prompt = view->gameplay.rail_mode;
-        }
+        if (control.button == GAME_MENU_B) target.anchor = GAME_MENU_SHOVEL_PROMPT;
         if (control.button == GAME_MENU_MENU || control.button == GAME_MENU_VIEW)
             target.anchor = GAME_MENU_BOARD_CORNER;
         menu_register_control(view, target, view->surface);
         if (control.button == GAME_MENU_B) view->gameplay.shovel_enabled = target.enabled;
     }
+    if (view->gameplay.camel_matching) return;
     gameplay_capture_food(cpu, view, source, dest);
     gameplay_capture_powers(cpu, view, source, dest, power_index);
     const uint64_t board = view->gameplay.board;

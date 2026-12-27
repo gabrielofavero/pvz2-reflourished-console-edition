@@ -20,6 +20,8 @@ enum { GAME_MENU_OVERLAP, GAME_MENU_CENTER, GAME_MENU_TAB_LEFT, GAME_MENU_TAB_RI
        GAME_MENU_DIALOG_TAB_LEFT, GAME_MENU_DIALOG_TAB_RIGHT, GAME_MENU_REPLACE_INFO, GAME_MENU_SHOVEL_PROMPT,
        GAME_MENU_STORE_PROMPT, GAME_MENU_BOARD_CORNER };
 enum { GAME_MENU_INFO_WIDGETS = GAME_MENU_ROWS + 1 };
+// Artwork for right-stick movement. It has no corresponding digital button.
+enum { GAME_MENU_RS_TILT = 16 };
 enum { GAME_MENU_INLINE_NONE, GAME_MENU_INLINE_BUTTON, GAME_MENU_INLINE_WORLD_DETAILS,
        GAME_MENU_INLINE_NARRATION, GAME_MENU_INLINE_ROCK, GAME_MENU_INLINE_ADD_PLAYER, GAME_MENU_INLINE_TUTORIAL_ADVICE,
        GAME_MENU_INLINE_MAP_ALMANAC };
@@ -169,7 +171,7 @@ typedef struct {
     int announcements, announcement_step, announcement_select;
     int map;
     game_map_events map_events;
-    uint64_t map_scroller;
+    uint64_t map_scroller, map_popup;
     float camera[2], camera_min[2], camera_max[2], camera_scale[2];
     game_gameplay_view gameplay;
     game_zen_view zen;

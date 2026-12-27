@@ -24,17 +24,25 @@ int main()
     x[8] = (uintptr_t)result;
     x[30] = 0x12345678;
     std::set<std::u32string_view> keys;
+    unsigned inline_only_keys = 0;
     for (const auto &instruction : controller_tutorial_instructions) {
         require_tutorial(keys.insert(instruction.key).second, "duplicate tutorial key");
         const std::u32string_view copy = instruction.text;
         const auto token = copy.find(U"{button}");
-        require_tutorial(instruction.button < GAME_MENU_BUTTONS ?
+        require_tutorial(instruction.button != GAME_MENU_BUTTONS ?
             token != copy.npos && copy.find(U"{button}", token + 8) == copy.npos : token == copy.npos,
             "exactly one token for inline buttons, none for text-only instructions");
         x[0] = (uintptr_t)instruction.key.data();
         cpu_u64(cpu, SNX_CPU_PC, 0);
         menu_translate_tutorial(cpu, 0);
-        require_tutorial(!tutorial_fallbacks, "mapped key fell through to native translation");
+        if (instruction.inline_only) {
+            ++inline_only_keys;
+            require_tutorial(tutorial_fallbacks == inline_only_keys, "inline-only key keeps native translation");
+            require_tutorial(controller_tutorial_advice(instruction.key) == &instruction,
+                             "inline-only key still resolves to controller advice");
+            continue;
+        }
+        require_tutorial(tutorial_fallbacks == inline_only_keys, "mapped key fell through to native translation");
         const auto expected = controller_tutorial_plain_text(instruction);
         const auto text = menu_narration_guest_text(cpu, (uintptr_t)result);
         require_tutorial(text == expected, "guest UTF-32 return text and length");
@@ -56,7 +64,19 @@ int main()
     x[0] = (uintptr_t)U"[CLICK_TO_CONTINUE]";
     x[8] = 0;
     menu_translate_tutorial(cpu, 0);
-    require_tutorial(tutorial_fallbacks == 6, "unrelated/invalid input preserved");
+    require_tutorial(tutorial_fallbacks == inline_only_keys + 6, "unrelated/invalid input preserved");
+    for (const auto *key : {U"[CAMEL_MINIGAME_TUTORIAL_1]", U"[CAMEL_MINIGAME_TUTORIAL_2]"}) {
+        const auto *camel = controller_tutorial_instruction(key);
+        require_tutorial(camel && camel->inline_only && camel->button == GAME_MENU_A,
+                         "camel panel instructions use inline A and preserve pointer wording");
+    }
+    const auto *rail = controller_tutorial_advice(U"Drag the mine cart to a new location");
+    require_tutorial(rail && rail->button == GAME_MENU_RS_TILT &&
+                     controller_tutorial_plain_text(*rail) == U"On the rails, tilt the right stick up or down to move the cart",
+                     "rail advice shows a right-stick tilt glyph and a plain-text fallback");
+    const auto *cart_planting = controller_tutorial_advice(U"Great work! You can plant on empty mine carts");
+    require_tutorial(cart_planting && cart_planting->button == GAME_MENU_A,
+                     "planting on a cart uses inline A");
     const auto *food = controller_tutorial_instruction(U"[PLANT_FOOD_TUTORIAL_1]");
     const auto *shovel = controller_tutorial_instruction(U"[ADVICE_CLICK_SHOVEL]");
     require_tutorial(food && food->button == GAME_MENU_Y, "Plant Food uses inline Y");

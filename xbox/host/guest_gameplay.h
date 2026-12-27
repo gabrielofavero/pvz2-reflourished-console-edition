@@ -9,6 +9,36 @@
 #include "guest_gameplay_hud.h"
 #include "guest_tutorial_advice.h"
 
+static game_menu_rect gameplay_camel_panel(void *cpu, const game_gameplay_view &view,
+                                           const game_gameplay_controller &state)
+{
+    enum {
+        board_pointer_listeners = 0x3e8, listener_size = 0x78, listener_object = 0x18,
+        camel_touch_type = 0x23e7978, panel_accepts_touch = 0x44c, panel_bounds = 0xc4d9ac,
+    };
+    const uint64_t listeners = menu_read_pointer(cpu, view.board + board_pointer_listeners);
+    uint64_t first;
+    const unsigned count = listeners ? map_vector_size(cpu, listeners, listener_size, 256, &first) : 0;
+    const float x = PLAY_GRID_LEFT + state.aim_x * PLAY_GRID_CELL_W;
+    const float y = PLAY_GRID_TOP + state.aim_y * PLAY_GRID_CELL_H;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto object = menu_read_pointer(cpu, first + i * listener_size + listener_object);
+        if (!menu_has_type(cpu, object, camel_touch_type) || !menu_flag(cpu, object, panel_accepts_touch))
+            continue;
+
+        // ZombieCamelTouch uses this live rectangle for its native pointer hit test.
+        game_menu_rect bounds;
+        if (!gameplay_hud_bounds(cpu, object, panel_bounds, &bounds) ||
+            x < bounds.x || y < bounds.y || x >= bounds.x + bounds.w || y >= bounds.y + bounds.h) continue;
+        const float scale_x = view.lawn.w / (view.columns * PLAY_GRID_CELL_W);
+        const float scale_y = view.lawn.h / (view.rows * PLAY_GRID_CELL_H);
+        return {view.lawn.x + (bounds.x - PLAY_GRID_LEFT) * scale_x,
+                view.lawn.y + (bounds.y - PLAY_GRID_TOP) * scale_y,
+                bounds.w * scale_x, bounds.h * scale_y};
+    }
+    return {};
+}
+
 static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t board,
                                   const int32_t *source, const int32_t *dest)
 {
@@ -16,8 +46,23 @@ static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t boar
     view->screen = "gameplay";
     view->owner = view->input_owner = board;
     auto &state = startup.gameplay_controller;
-    gameplay_capture_mowers(cpu, view, source, dest);
-    gameplay_present_cursor(view->gameplay, state);
+    if (!view->gameplay.camel_matching) gameplay_capture_mowers(cpu, view, source, dest);
+    if (!view->gameplay.camel_matching || game_controller_prompts(startup.input))
+        gameplay_present_cursor(view->gameplay, state);
+    view->gameplay.rail_hint = view->gameplay.show_cursor && gameplay_rail_available(view->gameplay) &&
+        gameplay_rail_tile(cpu, view->gameplay, state.column, state.row);
+    if (view->gameplay.camel_matching && view->gameplay.show_cursor) {
+        auto &play = view->gameplay;
+        const auto panel = gameplay_camel_panel(cpu, play, state);
+        if (panel.w > 0) {
+            // The native touch rectangle includes the hands and feet and starts below
+            // the panel's top edge. Fit the artwork while retaining the full hit target.
+            play.cell = {panel.x + panel.w * 0.055f, panel.y - panel.h * 0.04f,
+                         panel.w * 0.92f, panel.h * 0.88f};
+            play.aim_x = play.cell.x + play.cell.w * 0.5f;
+            play.aim_y = play.cell.y;
+        }
+    }
     gameplay_capture_hud(cpu, view, source, dest, state.board == board ? state.power : 0);
     gameplay_align_seed_focus(cpu, view->gameplay.seed_focus, gameplay_seed_index(state, view->gameplay), source, dest);
 }
@@ -114,7 +159,8 @@ static int gameplay_update_level_reward(void *cpu, const game_menu_view &view, c
     auto &state = startup.gameplay_controller;
     const auto &play = view.gameplay;
     gameplay_cancel_touch(pad.time);
-    state.railcart = 0;
+    state.rail_direction = 0;
+    state.rail_repeat_at = 0;
     if (!gameplay_cancel_preview(cpu, state)) return 0;
     if (state.board != play.board) {
         state = {};
@@ -130,7 +176,7 @@ static int gameplay_update_level_reward(void *cpu, const game_menu_view &view, c
     if (!state.reward) state.aim_y -= 0.5f;
     state.reward = play.reward;
     const float x = state.aim_x, y = state.aim_y;
-    const bool moved = gameplay_move_reward_cursor(state, play, view.surface, pad);
+    const bool moved = gameplay_move_free_cursor(state, play, view.surface, pad);
     const bool confirm = (pressed & (1u << GAME_MENU_A)) != 0;
     if (moved || confirm) {
         state.pointer_active = false;
@@ -150,6 +196,36 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     const auto &board = view.gameplay;
     if (board.level_won) return gameplay_update_level_reward(cpu, view, pad, intent.pressed);
     const bool pointer_active = startup.input.count != 0;
+    if (board.camel_matching) {
+        if (state.board != board.board) {
+            state = {};
+            state.board = board.board;
+            state.column = board.columns / 2;
+            state.row = board.rows / 2;
+            state.aim_x = state.column + 0.5f;
+            state.aim_y = state.row + 0.5f;
+        }
+        if (!pad.enabled || pointer_active) {
+            if (pointer_active) state.pointer_active = true;
+            gameplay_suspend(state);
+            return 1;
+        }
+        const bool moved = game_grid_move(state, pad, 0, board.columns, board.rows);
+        if (moved || intent.pressed) {
+            state.pointer_active = false;
+            startup.menu_activity = 1;
+        }
+        if (const auto *action = gameplay_hud_shortcut(view, intent.pressed)) {
+            gameplay_schedule_hud_tap(view, *action);
+        } else if ((intent.pressed & (1u << GAME_MENU_A)) && gameplay_camel_panel(cpu, board, state).w > 0) {
+            // Deliver the same point used to select the panel to the native board.
+            const int x = (int)(board.lawn.x + state.aim_x * board.lawn.w / board.columns);
+            const int y = (int)(board.lawn.y + state.aim_y * board.lawn.h / board.rows);
+            gameplay_touch(GAME_TOUCH_DOWN, x, y, pad.time);
+            gameplay_touch(GAME_TOUCH_UP, x, y, pad.time);
+        }
+        return 1;
+    }
     if (state.food_widget)
         gameplay_food_offer(cpu, state.food_widget, false);
     // A held lawn gesture belongs to the device and board that started it.
@@ -158,49 +234,20 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         gameplay_suspend(state);
         return 1;
     }
-    if (state.railcart && (state.board != board.board || state.device != pad.device || pointer_active ||
-        !pad.enabled || !gameplay_rail_available(cpu, board) ||
-        !gameplay_rail_tile(cpu, board, state.column, state.row) ||
-        gameplay_rail_cart(cpu, state.column, state.row) != state.railcart ||
-        menu_read_pointer(cpu, state.railcart + RAIL_CART_CONTACT))) state.railcart = 0;
-    if (state.railcart && (intent.pressed & (1u << GAME_MENU_B))) {
-        state.railcart = 0;
-        state.holding_food = false;
-        state.food_progress = 0;
-        state.aim_y = state.row + 0.5f;
-        startup.menu_activity = 1;
-        return gameplay_cancel_preview(cpu, state);
-    }
-    const int previous_row = state.row;
-    auto lawn_pad = pad;
-    if (state.railcart) {
-        lawn_pad.x = 0;
-        lawn_pad.buttons &= ~(GAME_MENU_LEFT | GAME_MENU_RIGHT);
-    }
-    const auto input = gameplay_read_input(state, board, lawn_pad, intent.pressed, pointer_active);
+    const auto input = gameplay_read_input(state, board, pad, intent.pressed, pointer_active);
     if (input.activity) startup.menu_activity = 1;
     if (!pad.enabled || pointer_active) {
         gameplay_cancel_touch(pad.time);
         return gameplay_cancel_preview(cpu, state);
     }
+    const bool rail_available = gameplay_rail_available(board) && !startup.gameplay_power_touch &&
+        gameplay_rail_tile(cpu, board, state.column, state.row);
+    const int direction = rail_available ? (intent.right_scroll > 0) - (intent.right_scroll < 0) : 0;
+    const int rail_step = game_grid_repeat(direction, false, pad.time, state.rail_direction, state.rail_repeat_at);
     if (startup.gameplay_power_touch && startup.gameplay_touch_button == GAME_MENU_RS) {
         gameplay_update_board_touch(cpu, board, pad, GAME_MENU_RS, false);
         return 1;
     }
-    if (state.railcart && state.row != previous_row) {
-        if (!gameplay_cancel_preview(cpu, state) ||
-            !gameplay_move_rail_cart(cpu, board, state, previous_row, state.row)) return 0;
-        if (!state.railcart) return 1;
-    }
-    if (state.railcart) {
-        // Clamp continuous stick aim at short track ends as well as the lawn edges.
-        const float center = state.row + 0.5f;
-        const float top = gameplay_rail_tile(cpu, board, state.column, state.row - 1) ? (float)state.row : center;
-        const float bottom = gameplay_rail_tile(cpu, board, state.column, state.row + 1) ? state.row + 1.0f : center;
-        state.aim_x = state.column + 0.5f;
-        state.aim_y = game_grid_clamp(state.aim_y, top, bottom);
-    }
-
     if (input.feed && !board.power_active && !board.tool_active &&
         gameplay_can_feed_cell(cpu, board.board, state.column, state.row)) {
         gameplay_cancel_shovel(state);
@@ -223,18 +270,11 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         return 1;
     }
 
-    for (unsigned i = 0; i < view.target_count; ++i) {
-        const auto &action = view.targets[i];
-        if (!action.enabled || !(intent.pressed & (1u << action.button)) ||
-            action.anchor == GAME_MENU_SHOVEL_PROMPT ||
-            action.button == GAME_MENU_LT || action.button == GAME_MENU_RT ||
-            action.button == GAME_MENU_Y) continue;
+    if (const auto *action = gameplay_hud_shortcut(view, intent.pressed)) {
         gameplay_cancel_shovel(state);
         gameplay_cancel_touch(pad.time);
         if (!gameplay_cancel_preview(cpu, state)) return 0;
-        startup.menu_tap_owner = view.input_owner;
-        startup.menu_tap_widget = action.widget;
-        startup.menu_tap_button = action.button;
+        gameplay_schedule_hud_tap(view, *action);
         return 1;
     }
 
@@ -247,6 +287,16 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         return 1;
     }
     gameplay_cancel_touch(pad.time);
+    if (rail_step && !input.activity && !state.shovel_plant && !state.holding_food) {
+        const auto cart = gameplay_find_rail_cart(cpu, board, state.column, state.row);
+        if (cart && !menu_read_pointer(cpu, cart + RAIL_CART_CONTACT)) {
+            if (!gameplay_cancel_preview(cpu, state) ||
+                !gameplay_move_rail_cart(cpu, board, state, cart, rail_step)) return 0;
+            if (!state.input_active) return 1;
+            state.pointer_active = false;
+            startup.menu_activity = 1;
+        }
+    }
     if (state.pointer_active) return 1;
     if (state.column < 0) {
         if (!gameplay_cancel_preview(cpu, state)) return 0;
@@ -261,20 +311,8 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     if (board.tool_active)
         return !input.confirm || gameplay_apply_plant(cpu, board.board, state.seed, state.column, state.row, GAME_PLAY_USE_TOOL);
 
-    if (!state.railcart && input.confirm && gameplay_rail_available(cpu, board)) {
-        const uint64_t cart = gameplay_find_rail_cart(cpu, board, state.column, state.row);
-        if (cart && !menu_read_pointer(cpu, cart + RAIL_CART_CONTACT)) {
-            gameplay_cancel_shovel(state);
-            if (!gameplay_cancel_preview(cpu, state)) return 0;
-            state.railcart = cart;
-            state.aim_x = state.column + 0.5f;
-            state.aim_y = state.row + 0.5f;
-            return gameplay_move_rail_cart(cpu, board, state, menu_read_int(cpu, cart + RAIL_CART_ROW), state.row);
-        }
-    }
-
     // The board handles right-stick taps and drags on usable plants and props.
-    if (!state.railcart && (intent.pressed & (1u << GAME_MENU_RS))) {
+    if (intent.pressed & (1u << GAME_MENU_RS)) {
         gameplay_cancel_shovel(state);
         if (!gameplay_cancel_preview(cpu, state)) return 0;
         gameplay_update_board_touch(cpu, board, pad, GAME_MENU_RS, true);

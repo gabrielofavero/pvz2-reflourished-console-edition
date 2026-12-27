@@ -522,6 +522,7 @@ typedef struct {
     game_menu_edges menu_edges;
     game_menu_selection menu_selections[GAME_MENU_LISTS];
     game_menu_focus_state menu_focus[GAME_MENU_FOCUS_GROUPS];
+    unsigned menu_title_center_slot;
     game_gameplay_controller gameplay_controller;
     game_grid_cursor zen_cursor, zen_shop_cursor;
     uint64_t zen_scene, zen_shop;

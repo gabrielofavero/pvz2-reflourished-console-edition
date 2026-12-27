@@ -7,7 +7,7 @@ typedef struct {
     char level[84];
     char policy[12];
     unsigned buttons, row_id, hold_frames;
-    float x, y;
+    float x, y, right_y;
     bool keyboard, link, wait, advance, unchanged, scan_lawn, disable_pad, profile_return;
 } audit_step;
 
@@ -25,7 +25,7 @@ typedef struct {
     uint64_t observed_board;
     int observed_phase;
     unsigned observed_controls;
-    float held_x, held_y;
+    float held_x, held_y, held_right_y;
     bool advance_ready;
     // Development-only state for bounded, controller-driven board exercise.
     const char *policy_stage;
@@ -173,6 +173,10 @@ static bool audit_parse_action(audit_step *step, const char *action)
         step->buttons = 1u << (*action == 'a' ? GAME_MENU_A : GAME_MENU_RS);
         action = strchr(action, '+') + 1;
     }
+    if (!strcmp(action, "right-stick-up") || !strcmp(action, "right-stick-down")) {
+        step->right_y = !strcmp(action, "right-stick-up") ? 1.0f : -1.0f;
+        return true;
+    }
     const bool stick = strncmp(action, "stick-", 6) == 0;
     const char *direction = stick ? action + 6 : action;
     for (unsigned i = 0; i < (sizeof directions / sizeof *directions); ++i) {
@@ -315,7 +319,7 @@ static int audit_target_available(void *cpu, const game_menu_view *view, uint64_
     if (step->profile_return && view->screen && !strcmp(view->screen, "title")) return true;
     if (step->keyboard || step->unchanged || step->wait) return true;
     if (step->scan_lawn) return view->gameplay.board && map_call_entry(PLAY_PLANT_AT_CELL);
-    if (step->buttons >= GAME_MENU_UP || step->x || step->y) return view->input_owner != 0;
+    if (step->buttons >= GAME_MENU_UP || step->x || step->y || step->right_y) return view->input_owner != 0;
     if (view->map_events.open && (step->buttons & ((1u << GAME_MENU_A) | (1u << GAME_MENU_B)))) return true;
     if (view->map_events.count && step->buttons == (1u << GAME_MENU_LS)) return true;
     const unsigned row = game_menu_row_index(view, selected);
@@ -327,14 +331,9 @@ static int audit_target_available(void *cpu, const game_menu_view *view, uint64_
         return !view->gameplay.tool_active && !view->gameplay.power_active;
     if (view->gameplay.board && (step->buttons & (1u << GAME_MENU_Y)))
         return view->gameplay.food_widget || (!view->gameplay.tool_active && !view->gameplay.power_active);
-    if (view->gameplay.rail_mode && step->buttons == (1u << GAME_MENU_B)) return true;
-    if (view->gameplay.board && step->buttons == (1u << GAME_MENU_A)) {
-        const auto &cursor = startup.gameplay_controller;
+    if (view->gameplay.board && step->buttons == (1u << GAME_MENU_A))
         return view->gameplay.reward || view->gameplay.seed_count || view->gameplay.tool_active ||
-               view->gameplay.power_active ||
-               (cursor.board == view->gameplay.board && gameplay_rail_available(cpu, view->gameplay) &&
-                gameplay_rail_tile(cpu, view->gameplay, cursor.column, cursor.row));
-    }
+               view->gameplay.power_active;
     if (view->gameplay.seed_count && (step->buttons & ((1u << GAME_MENU_LB) | (1u << GAME_MENU_RB)))) return 1;
     return step->buttons == (1u << GAME_MENU_A) && row < view->row_count && view->rows[row].action.enabled;
 }
@@ -426,7 +425,7 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
         } else if (key == "sun") actual = menu_read_int(cpu, board + 0x184);
         else if (key == "phase") actual = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
         else if (key == "cursor") actual = view.gameplay.show_cursor;
-        else if (key == "rail") actual = view.gameplay.rail_mode;
+        else if (key == "rail-hint") actual = view.gameplay.rail_hint;
         else if (key == "cart") {
             if (view.gameplay.board != board || !map_call_entry(RAIL_FIND_CART)) return false;
             actual = gameplay_rail_tile(cpu, view.gameplay, cursor.column, cursor.row) &&
@@ -954,7 +953,7 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
     queue->menu_pad.enabled = *keyboard == GAME_KEYBOARD_HIDDEN;
     queue->menu_pad.time = (double)GetTickCount64() / 1000.0;
     queue->menu_pad.buttons = 0;
-    queue->menu_pad.x = queue->menu_pad.y = 0;
+    queue->menu_pad.x = queue->menu_pad.y = queue->menu_pad.right_y = 0;
     if (audit->done) return;
     if (audit->maximum_speed && !audit->speed_setup_done) {
         if (!audit->speed_setup_cooldown && audit->speed_setup_button) {
@@ -978,6 +977,7 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
         queue->menu_pad.buttons = audit->held_buttons;
         queue->menu_pad.x = audit->held_x;
         queue->menu_pad.y = audit->held_y;
+        queue->menu_pad.right_y = audit->held_right_y;
         return;
     }
     if (audit->row_direction) {
@@ -1061,6 +1061,7 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
             audit->held_buttons = step->buttons;
             audit->held_x = step->x;
             audit->held_y = step->y;
+            audit->held_right_y = step->right_y;
             audit->hold_frames = step->hold_frames - 1;
         }
         if (step->advance) audit->advance_cooldown = 12;
@@ -1069,10 +1070,11 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
             queue->menu_pad.buttons = 0;
         queue->menu_pad.x = step->x;
         queue->menu_pad.y = step->y;
+        queue->menu_pad.right_y = step->right_y;
         const unsigned contact = step->buttons & ((1u << GAME_MENU_A) | (1u << GAME_MENU_RS));
         if (step->hold_frames && contact) {
             queue->menu_pad.buttons = contact;
-            queue->menu_pad.x = queue->menu_pad.y = 0;
+            queue->menu_pad.x = queue->menu_pad.y = queue->menu_pad.right_y = 0;
         }
         audit->sent = 1;
     }

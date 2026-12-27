@@ -307,6 +307,23 @@ bool memory(Code &code, uint32_t w)
 {
     const unsigned rt = w & 31, rn = (w >> 5) & 31;
     const bool read = (w & (1 << 22)) != 0;
+    if ((w & 0xff800000) == 0xfd000000) { // LDR/STR Dt, [Xn|SP, #imm]
+        code.address(rn, int(((w >> 10) & 4095) * 8));
+        const unsigned lane = SNX_CPU_V + rt * 16;
+        if (read) {
+            code.emit({0x49, 0x8b, 0x00}); // mov rax, [r8]
+            code.emit({0x48, 0x89, 0x81}); // mov [rcx + lane], rax
+            code.word(lane);
+            code.emit({0x48, 0xc7, 0x81}); // clear the upper 64 bits
+            code.word(lane + 8);
+            code.word(0);
+        } else {
+            code.emit({0x48, 0x8b, 0x81}); // mov rax, [rcx + lane]
+            code.word(lane);
+            code.emit({0x49, 0x89, 0x00}); // mov [r8], rax
+        }
+        return true;
+    }
     if ((w & 0x3fa00c00) == 0x38200800) {
         // Register-offset transfers. UXTW, LSL, SXTW and SXTX are the
         // valid index extensions for this addressing mode.

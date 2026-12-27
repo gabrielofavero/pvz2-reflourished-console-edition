@@ -94,8 +94,8 @@
     "id": "railcart",
     "profile": "cowboy1",
     "screen": "Wild West 1 • Occupied railcart",
-    "controller": "Press A on the empty rail above the planted cart. Check that the cart arrives, Left and Right stay on the track, and B exits rail mode.",
-    "steps": "title:a:gameplay/cowboy1,gameplay/cowboy1:seek-plant:gameplay/cowboy1?plant=1&column=2&row=2,gameplay/cowboy1?plant=1&column=2&row=2:up:gameplay/cowboy1?cart=0&column=2&row=1,gameplay/cowboy1?cart=0&column=2&row=1:a:gameplay/cowboy1?rail=1&cart=1&plant=1&row=1,gameplay/cowboy1?rail=1&cart=1&plant=1&row=1:ignore=left:gameplay/cowboy1?rail=1&cart=1&plant=1&row=1,gameplay/cowboy1?rail=1&cart=1&plant=1&row=1:ignore=right:gameplay/cowboy1?rail=1&cart=1&plant=1&row=1,gameplay/cowboy1?rail=1&cart=1&plant=1&row=1:down:gameplay/cowboy1?rail=1&cart=1&plant=1&row=2,gameplay/cowboy1?rail=1&cart=1&plant=1&row=2:b:gameplay/cowboy1?rail=0&cart=1&plant=1&row=2,gameplay/cowboy1?rail=0&cart=1&plant=1&row=2:up:gameplay/cowboy1?rail=0&plant=0&row=1"
+    "controller": "Navigate below the occupied cart, then tilt the right stick up. The cart moves up from its own row and the cursor follows. Move away and back with the D-pad.",
+    "steps": "title:a:gameplay/cowboy1,gameplay/cowboy1:seek-plant:gameplay/cowboy1?plant=1&cart=1&column=2&row=2,gameplay/cowboy1?plant=1&cart=1&column=2&row=2:down:gameplay/cowboy1?cart=0&column=2&row=3,gameplay/cowboy1?cart=0&column=2&row=3:right-stick-up:gameplay/cowboy1?cart=1&plant=1&column=2&row=1,gameplay/cowboy1?cart=1&plant=1&column=2&row=1:left:gameplay/cowboy1?rail-hint=0&column=1&row=1,gameplay/cowboy1?rail-hint=0&column=1&row=1:right:gameplay/cowboy1?cart=1&plant=1&column=2&row=1"
   },
   {
     "id": "potato-mine",
@@ -185,7 +185,7 @@
     "id": "railcart-stick",
     "profile": "cowboy1",
     "screen": "Wild West 1 • Railcart stick movement",
-    "controller": "Enter rail mode on the planted cart. Move it to the far end with the left stick, then exit with B.",
-    "steps": "title:a:gameplay/cowboy1,gameplay/cowboy1:seek-plant:gameplay/cowboy1?plant=1&column=2&row=2,gameplay/cowboy1?plant=1&column=2&row=2:a:gameplay/cowboy1?rail=1&cart=1&plant=1&row=2,gameplay/cowboy1?rail=1&cart=1&plant=1&row=2:hold=stick-down*45:gameplay/cowboy1?rail=1&cart=1&plant=1&row=3,gameplay/cowboy1?rail=1&cart=1&plant=1&row=3:b:gameplay/cowboy1?rail=0&cart=1&plant=1&row=3,gameplay/cowboy1?rail=0&cart=1&plant=1&row=3:up:gameplay/cowboy1?rail=0&row=2&plant=0"
+    "controller": "Hold the right stick down to reach the end of the track, then use the left stick to navigate up the lawn while the cart stays at the end. Return to the cart with the D-pad.",
+    "steps": "title:a:gameplay/cowboy1,gameplay/cowboy1:seek-plant:gameplay/cowboy1?plant=1&cart=1&column=2&row=2,gameplay/cowboy1?plant=1&cart=1&column=2&row=2:hold=right-stick-down*90:gameplay/cowboy1?cart=1&plant=1&column=2&row=3,gameplay/cowboy1?cart=1&plant=1&column=2&row=3:hold=stick-up*120:gameplay/cowboy1?cart=0&column=2&row=0,gameplay/cowboy1?cart=0&column=2&row=0:down:gameplay/cowboy1?cart=0&column=2&row=1,gameplay/cowboy1?cart=0&column=2&row=1:down:gameplay/cowboy1?cart=0&column=2&row=2,gameplay/cowboy1?cart=0&column=2&row=2:down:gameplay/cowboy1?cart=1&plant=1&column=2&row=3"
   }
 ]

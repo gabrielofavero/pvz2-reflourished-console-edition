@@ -10,6 +10,8 @@ enum {
     PLAY_PLANT_MANAGER = 0x256ad20,
     PLAY_BOARD_ACTIVE_CURSORS = 0x3f0, PLAY_BOARD_PENDING_CURSOR = 0x408,
     PLAY_BOARD_CAMERA = 0x460, PLAY_BOARD_PAUSE_REGISTRY = 0x6c8,
+    PLAY_BOARD_MODULE_MANAGER = 0x3e0, PLAY_FIND_LEVEL_MODULE = 0xa84a1c,
+    PLAY_CAMEL_MODULE_CLASS = 0x256f3f8, PLAY_CAMEL_MODULE_TYPE = 0x2394a58,
     PLAY_CAMPAIGN_INTRO = 4, PLAY_PLAYING_LEVEL = 5, PLAY_LEVEL_WON = 7,
     PLAY_BOARD_ANY_PAUSED = 0x7dec64,
     PLAY_APP_SCALE = 0x980,
@@ -205,6 +207,15 @@ static std::string_view gameplay_board_level(void *cpu, uint64_t board)
 
 static bool gameplay_hud_visible(void *cpu, uint64_t widget);
 
+static bool gameplay_is_camel_matching(void *cpu, uint64_t board)
+{
+    const auto manager = menu_read_pointer(cpu, board + PLAY_BOARD_MODULE_MANAGER);
+    const auto type = menu_read_pointer(cpu, kGuestModules[2].base + PLAY_CAMEL_MODULE_CLASS);
+    const unsigned long long args[] = {manager, type};
+    return manager && type && menu_has_type(cpu, menu_query(cpu, PLAY_FIND_LEVEL_MODULE, args, 2),
+                                            PLAY_CAMEL_MODULE_TYPE);
+}
+
 static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t board,
                                    const int32_t *source, const int32_t *dest)
 {
@@ -215,8 +226,9 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
         gameplay_native.board = board;
     }
     const int phase = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
-    if (phase != PLAY_PLAYING_LEVEL) {
-        if (phase != PLAY_CAMPAIGN_INTRO) return false;
+    if (phase != PLAY_CAMPAIGN_INTRO && phase != PLAY_PLAYING_LEVEL) return false;
+    const bool camel_matching = gameplay_is_camel_matching(cpu, board);
+    if (phase == PLAY_CAMPAIGN_INTRO && !camel_matching) {
         const auto level = gameplay_board_level(cpu, board);
         const char *ready_widget;
         if (level == "egypt2" || level == "egypt3") ready_widget = "UIPlantfood";
@@ -241,7 +253,9 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
     if (!gameplay_read_grid(cpu, board, app, grid)) return false;
     game_gameplay_view *play = &view->gameplay;
     play->board = board;
+    play->camel_matching = camel_matching;
     gameplay_capture_lawn(*play, *grid, source, dest);
+    if (camel_matching) return true;
     const unsigned long long args[] = {board};
     const uint64_t bank = menu_query(cpu, PLAY_GET_BANK, args, 1);
     play->conveyor = menu_has_type(cpu, bank, PLAY_CONVEYOR_BANK);

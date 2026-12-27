@@ -125,7 +125,8 @@ static bool menu_capture_almanac(void *cpu, game_menu_view *view, uint64_t modal
         view->rows[0].bounds = menu_surface_bounds(bounds, source, dest);
         view->rows[0].id = view->preferred_row = entry;
         view->row_count = 1;
-        view->corner_focus = 1;
+        // The Plants tab already draws corners around the native selection.
+        view->corner_focus = list.tab != GAME_MENU_ALMANAC_PLANTS;
     }
     return true;
 }

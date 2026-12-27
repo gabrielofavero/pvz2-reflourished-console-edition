@@ -80,7 +80,7 @@ static void startup_capture_inline_text(void *cpu, const game_menu_view &view, u
     if (!target || !target->widget) return;
     const bool text_only = target->inline_glyph == GAME_MENU_INLINE_TUTORIAL_ADVICE &&
                            target->button == GAME_MENU_BUTTONS;
-    if (!text_only && (target->button >= GAME_MENU_BUTTONS ||
+    if (!text_only && ((target->button >= GAME_MENU_BUTTONS && target->button != GAME_MENU_RS_TILT) ||
         !(startup.video->inline_glyphs & (1u << target->button)))) return;
     if (target->inline_glyph != GAME_MENU_INLINE_BUTTON && !can_draw_layout) return;
     startup.menu_inline_clip = game_menu_clip(view.surface, target->bounds);
@@ -477,7 +477,9 @@ static menu_inline_line menu_inline_prepare_line(void *cpu, uint64_t font, uint6
         const float lower = a.address && b.address ? fmaxf(a.ink.y + a.ink.h, b.ink.y + b.ink.h) :
                             a.address ? a.ink.y + a.ink.h : b.ink.y + b.ink.h;
         const float glyph_h = lower - upper;
-        const float glyph_w = button == GAME_MENU_RS ? glyph_h * 145 / 157 : glyph_h * INLINE_ART_WIDTH / INLINE_ART_HEIGHT;
+        float glyph_w = glyph_h * INLINE_ART_WIDTH / INLINE_ART_HEIGHT;
+        if (button == GAME_MENU_RS) glyph_w = glyph_h * 145 / 157;
+        if (button == GAME_MENU_RS_TILT) glyph_w = glyph_h * 159 / 167;
         const float measured_space = menu_inline_space(cpu, font);
         // Some native fonts do not report a space advance for an inline image.
         const float space = measured_space > 0 ? measured_space : glyph_h * 0.25f;
@@ -569,7 +571,7 @@ static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics,
                                     game_menu_rect line, const gameplay_advice_instruction &instruction)
 {
     const float baseline = line.y + line.h * 0.5f;
-    if (instruction.button < GAME_MENU_BUTTONS)
+    if (instruction.button != GAME_MENU_BUTTONS)
         return menu_inline_draw_line(cpu, font, graphics, color, line, baseline, instruction.text, true);
 
     const uint64_t layout = menu_inline_make_run(cpu, font, color, instruction.text, baseline, &line);
@@ -635,7 +637,7 @@ static void menu_translate_tutorial(void *cpu, unsigned long long pc)
             size_t length = 0;
             while (length < 128 && key[length]) ++length;
             const auto *instruction = length < 128 ? controller_tutorial_instruction({key, length}) : nullptr;
-            if (instruction) {
+            if (instruction && !instruction->inline_only) {
                 const auto text = controller_tutorial_plain_text(*instruction);
                 // This is the same libc++ UTF-32 string ABI used by the native
                 // translator and the same heap used by guest malloc/free.

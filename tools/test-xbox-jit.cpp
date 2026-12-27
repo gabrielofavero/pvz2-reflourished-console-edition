@@ -117,6 +117,25 @@ int wmain(int argc, wchar_t **argv)
               "Modern Day SCVTF fallback");
         puts("R02 JIT targets PASS");
     }
+    auto *state = reinterpret_cast<uint8_t *>(x);
+    auto *scratch = reinterpret_cast<uint64_t *>(image.data() + SNX_GUEST_IMAGE_SPAN);
+    constexpr uint64_t payload = 0x7ff8001200000034ull;
+    if (!strcmp(jit_image_hash, "3f50599377260a5ce1e6f5176a74ee837af27ab33526f5b1ac9a062797971388")) {
+        // Enter the missing gameplay case at its first instruction and stub
+        // its virtual call and the translated continuation.
+        constexpr uint64_t entry = 0x5a000108b42cull, resume = 0x5a000108b448ull;
+        set_aot(start);
+        set_aot(resume);
+        x[19] = end + 64;
+        x[31] = end;
+        scratch[8] = end + 128;
+        scratch[(128 + 0x250) / 8] = start;
+        memcpy(state + SNX_CPU_V + 8 * 16, &payload, sizeof payload);
+        x[30] = sentinel;
+        check(guest_jit_run(x, entry, failure), "gameplay switch dispatch");
+        check(scratch[2] == payload && x[0] == x[19] && !x[1] && x[8] == end + 24 &&
+              last_target == resume, "gameplay switch spill and virtual call");
+    }
     // Keep synthetic cases independent of the exact game version.
     const uint64_t pc = jit_ranges[0].begin;
     uint32_t *words = reinterpret_cast<uint32_t *>(image.data() + pc - base);
@@ -127,12 +146,23 @@ int wmain(int argc, wchar_t **argv)
     words[4] = 0xd65f03c0;
     words[5] = 0x1e2203e3; // SCVTF S3, WZR
     words[6] = 0xd65f03c0;
+    words[7] = 0xfd000be8; // STR D8, [SP, #16]
+    words[8] = 0xfd400bff; // LDR D31, [SP, #16]
+    words[9] = 0xd65f03c0;
     run(pc);
     check(x[0] == 42, "translated constant");
     run(pc);
     check(!guest_jit_run(x, pc + 8, failure) && failure.pc == pc + 8 &&
           failure.instruction == words[2], "unknown instruction");
-    auto *state = reinterpret_cast<uint8_t *>(x);
+    x[31] = end;
+    scratch[1] = scratch[3] = sentinel;
+    memcpy(state + SNX_CPU_V + 8 * 16, &payload, sizeof payload);
+    memset(state + SNX_CPU_V + 31 * 16, 0xff, 16);
+    run(pc + 28);
+    uint64_t loaded[2];
+    memcpy(loaded, state + SNX_CPU_V + 31 * 16, sizeof loaded);
+    check(scratch[1] == sentinel && scratch[2] == payload && scratch[3] == sentinel &&
+          loaded[0] == payload && !loaded[1], "D register spill and reload");
     constexpr unsigned fpcr_offset = SNX_CPU_TPIDR - 8, fpsr_offset = fpcr_offset + 4;
     struct Conversion {
         uint32_t input, rounding, result, fpsr;

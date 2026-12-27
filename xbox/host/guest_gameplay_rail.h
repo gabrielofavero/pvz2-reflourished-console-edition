@@ -22,9 +22,10 @@ static uint64_t gameplay_rail_cart(void *cpu, int column, int row)
     return menu_has_type(cpu, cart, RAIL_CART_TYPE) ? cart : 0;
 }
 
-static bool gameplay_rail_available(void *cpu, const game_gameplay_view &board)
+static bool gameplay_rail_available(const game_gameplay_view &board)
 {
-    return !board.power_active && !board.tool_active && !board.aiming_plant &&
+    return !board.level_won && !board.camel_matching && !board.power_active && !board.tool_active &&
+           !board.aiming_plant &&
            map_call_entry(RAIL_FIND_CART) && map_call_entry(RAIL_MOVE_CART);
 }
 
@@ -46,27 +47,26 @@ static uint64_t gameplay_find_rail_cart(void *cpu, const game_gameplay_view &boa
 }
 
 static bool gameplay_move_rail_cart(void *cpu, const game_gameplay_view &board,
-                                    game_gameplay_controller &state, int from, int requested)
+                                    game_gameplay_controller &state, uint64_t cart, int direction)
 {
-    // Limit the request to the contiguous rail. The guest handles blockers,
-    // moves the plant stack and signals the tutorial through its usual delegate.
-    int row = from;
-    const int step = requested > from ? 1 : -1;
-    while (row != requested && gameplay_rail_tile(cpu, board, state.column, row + step)) row += step;
-    if (row != from) {
-        const auto cell = gameplay_center_of_cell((unsigned)state.column, (unsigned)row);
+    int row = menu_read_int(cpu, cart + RAIL_CART_ROW);
+    const int next = row + direction;
+    // The guest handles blockers, moves the plant stack, and signals the tutorial.
+    if (gameplay_rail_tile(cpu, board, state.column, next)) {
+        const auto cell = gameplay_center_of_cell((unsigned)state.column, (unsigned)next);
         const float scale = gameplay_native.grid.app_scale;
-        if (!gameplay_pointer_event(cpu, map_call_entry(RAIL_MOVE_CART), state.railcart,
-                                    GAME_TOUCH_MOVE, (int)(cell.x * scale), (int)(cell.y * scale))) return false;
+        if (!gameplay_pointer_event(cpu, map_call_entry(RAIL_MOVE_CART), cart, GAME_TOUCH_MOVE,
+                                    (int)(cell.x * scale), (int)(cell.y * scale))) return false;
         const uint64_t app = gameplay_lawn_app(cpu);
         if (!app || menu_read_pointer(cpu, app + MENU_APP_BOARD) != board.board) {
             gameplay_suspend(state);
             return true;
         }
-        row = menu_read_int(cpu, state.railcart + RAIL_CART_ROW);
+        row = menu_read_int(cpu, cart + RAIL_CART_ROW);
     }
     state.row = row;
-    if (row != requested) state.aim_y = row + 0.5f;
+    state.aim_x = state.column + 0.5f;
+    state.aim_y = row + 0.5f;
     return true;
 }
 

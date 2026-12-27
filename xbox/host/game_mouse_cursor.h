@@ -74,7 +74,7 @@ class GameSurfaceOverlay {
     struct Banner { Image image; std::wstring action; };
     enum { sprite, fill, dot, clipped_sprite, focus_sprite, mower_progress, shovel_progress };
     Image mouse_{}, corner_{}, lawn_arrow_{}, buttons_[GAME_MENU_BUTTONS]{};
-    Image footer_[3]{}, events_label_{}, events_stick_{}, loading_{}, unavailable_{};
+    Image footer_[3]{}, events_label_{}, events_stick_{}, loading_{}, unavailable_{}, rail_label_{};
     Image almanac_scroll_label_{}, right_stick_press_{};
     AnnouncementDownload announcement_download_;
     std::vector<Banner> banners_;
@@ -338,8 +338,10 @@ class GameSurfaceOverlay {
 
     void draw_glyph_ink(unsigned button, game_menu_rect bounds, game_menu_rect clip, int width, int height) const
     {
-        if (button >= GAME_MENU_BUTTONS || bounds.w <= 0 || bounds.h <= 0 || clip.w <= 0 || clip.h <= 0) return;
-        const auto &art = button == GAME_MENU_RS ? right_stick_press_ : buttons_[button];
+        if ((button >= GAME_MENU_BUTTONS && button != GAME_MENU_RS_TILT) ||
+            bounds.w <= 0 || bounds.h <= 0 || clip.w <= 0 || clip.h <= 0) return;
+        const auto &art = button == GAME_MENU_RS ? right_stick_press_ :
+                          buttons_[button == GAME_MENU_RS_TILT ? GAME_MENU_RS : button];
         if (!art.texture || art.width <= 4 || art.height <= 4) return;
         // Restore the two pixels of PNG padding on each edge around the visible ink.
         const float sx = bounds.w / (art.width - 4), sy = bounds.h / (art.height - 4);
@@ -465,18 +467,20 @@ class GameSurfaceOverlay {
             draw_lawn_arrow(board, width, height);
         }
 
-        if (board.rail_mode || board.seed_count) {
+        if (board.rail_hint || board.seed_count) {
             const auto &surface = view.surface;
             const float glyph = surface.h * 0.029f;
             const float x = surface.x + glyph * 0.58f;
             const float y = surface.y + surface.h - glyph * 1.32f;
-            if (board.rail_mode) {
-                label(buttons_[GAME_MENU_B], x, y, glyph, width, height);
-                label(footer_[1], x + glyph * 1.08f, y + glyph * 0.13f, glyph * 0.74f, width, height);
-            } else {
+            if (board.seed_count) {
                 label(buttons_[GAME_MENU_LB], x, y, glyph, width, height);
                 label(buttons_[GAME_MENU_RB], x + glyph * 1.72f, y, glyph, width, height);
                 label(footer_[0], x + glyph * 3.5f, y + glyph * 0.13f, glyph * 0.74f, width, height);
+            }
+            if (board.rail_hint && rail_label_.texture && buttons_[GAME_MENU_RS].texture) {
+                const float rail_y = board.seed_count ? y - glyph * 1.12f : y;
+                label(buttons_[GAME_MENU_RS], x, rail_y, glyph, width, height);
+                label(rail_label_, x + glyph * 1.08f, rail_y + glyph * 0.13f, glyph * 0.74f, width, height);
             }
         }
     }
@@ -589,6 +593,7 @@ public:
         footer_[0] = load(L"Assets\\AnnouncementsSelect.png");
         footer_[1] = load(L"Assets\\AnnouncementsBack.png");
         footer_[2] = load(L"Assets\\AnnouncementsNews.png");
+        rail_label_ = load(L"Assets\\RailcartMove.png");
         events_stick_ = load(L"Assets\\Buttons\\19 Left Stick Press.png");
         right_stick_press_ = load(L"Assets\\Buttons\\20 Right Stick Press.png");
         events_label_ = load(L"Assets\\MapEvents.png");
@@ -606,6 +611,8 @@ public:
         if (!ready_) return available;
         if (right_stick_press_.texture && right_stick_press_.width == 149 && right_stick_press_.height == 161)
             available |= 1u << GAME_MENU_RS;
+        if (buttons_[GAME_MENU_RS].texture && buttons_[GAME_MENU_RS].width == 163 && buttons_[GAME_MENU_RS].height == 171)
+            available |= 1u << GAME_MENU_RS_TILT;
         for (const unsigned button : {GAME_MENU_A, GAME_MENU_B, GAME_MENU_X, GAME_MENU_Y})
             if (buttons_[button].texture && buttons_[button].width == 143 && buttons_[button].height == 151)
                 available |= 1u << button;
