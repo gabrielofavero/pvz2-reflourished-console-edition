@@ -59,6 +59,7 @@ See the [gameplay dialog adapter](../../../xbox/host/guest_game_dialog.h),
 
 | Dialog or route | Controller behavior | Implementation notes |
 | --- | --- | --- |
+| Plant Food HUD offer | Hold Y to reveal the native offer and invoke its purchase action at one second when available. | Uses the live plus-button eligibility. A quick Y tap still applies Plant Food. The HUD offer and any resulting confirmation are separate input paths. [HUD adapter](../../../xbox/host/guest_gameplay_hud.h) |
 | In-level price confirmation, including the scripted Plant Food offer | A confirms the price and B uses the separate header X. | `purchase-confirmation` matches one native list action plus a separate X. The price uses the selected face. Ancient Egypt Day 3 is a documented Plant Food route. |
 | In-level plant purchase receipt | A activates Continue. | `purchase-receipt` recognizes the Continue callback type rather than using the visible label as its identity. The native label can receive the inline A treatment. |
 | Seed Chooser | Directions select plants, A acts on the focused packet, and X starts the level when Let's Rock is enabled. | `plant-select` covers the chooser and its subpanels. Let's Rock has inline X only while enabled. The seed bank and grid have distinct focus paths. |
