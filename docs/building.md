@@ -253,7 +253,9 @@ run-audit
 
 `run-audit` starts the entire content smoke campaign in the detached supervisor
 and follows it from the terminal. It displays the current case, percentage,
-pass/fail/blocked counts, and a rough ETA once the inventory is ready. It uses
+pass, fail, timeout, and blocked counts, and a rough ETA once the inventory is
+ready. `Gaps` counts blocked obligations with inventory or fixture dependencies.
+It uses
 `out/tutorial-fixtures/day2` by default. Supply `-ProfileRoot` for a different
 checkpoint, `-InventoryFile` to reuse an inventory, or `-ZombieSeconds` to change
 the observation window.
@@ -270,8 +272,8 @@ The terminal prints the run ID and report path.
 $fixture = 'out/tutorial-fixtures/day2'
 $inventory = '<inventory run path>/cases/inventory/1/inventory.json'
 
-audit-game -Suite content-smoke -PlanOnly -ProfileRoot $fixture -InventoryFile $inventory
-audit-game -Suite content-smoke -Case calibration -ProfileRoot $fixture -InventoryFile $inventory
+./scripts/compatibility-audit.ps1 -Suite content-smoke -PlanOnly -ProfileRoot $fixture -InventoryFile $inventory
+./scripts/compatibility-audit.ps1 -Suite content-smoke -Case calibration -ProfileRoot $fixture -InventoryFile $inventory
 ```
 
 For a few-hour session, pick one scope per run and reuse the same inventory
@@ -280,16 +282,16 @@ December 27 inventory. Run each part once and advance after it finishes.
 
 | Focus | Scope arguments | Runs | Estimated time per run |
 |---|---|---:|---|
-| World levels | `-Focus worlds -Parts 3 -Part 1` through `-Part 3` | 3 | 1½–2½ hours |
+| World levels | `-Focus worlds -Parts 3 -Part 1` through `-Part 3` | 3 | About 3½–4 hours for boots and observation |
 | Minigames | `-Focus minigames` | 1 | 10–30 minutes |
 | Plants and Plant Food | `-Focus plants` | 1 | 1½–2½ hours |
 | Zombies | `-Focus zombies -Parts 4 -Part 1` through `-Part 4` | 4 | 2–3 hours |
 
-The estimates assume three-second zombie windows and working batches. Native
-failures or mode setup timeouts can add individual retries.
+The entity estimates assume three-second zombie windows and working batches.
+Native failures or mode setup timeouts can add time.
 
 ```powershell
-audit-game -Suite content-smoke -Focus worlds -Parts 3 -Part 1 `
+./scripts/compatibility-audit.ps1 -Suite content-smoke -Focus worlds -Parts 3 -Part 1 `
   -ProfileRoot $fixture -InventoryFile $inventory
 ```
 
@@ -308,15 +310,16 @@ specific obligations in independent guest sessions. World and minigame cases
 observe ten seconds of active gameplay. The zombie window accepts 1–60 seconds.
 Plant placement earns its own result. The Plant Food result records a consumed
 activation, a confirmed lack of ability, or an unverified activation.
-The campaign batches compatible cases to amortize guest startup and retries
+The campaign starts each world level and minigame in its own guest session.
+It batches compatible plant and zombie cases on a shared board and retries
 unfinished obligations separately. The desktop executable is a development
 tool. The Xbox package contains no content smoke entry point.
 
 ```powershell
-audit-game -Action Status -RunId '<run-id>'
-audit-game -Action Report -RunId '<run-id>'
-audit-game -Action Cancel -RunId '<run-id>'
-audit-game -Action Resume -RunId '<run-id>'
+./scripts/compatibility-audit.ps1 -Action Status -RunId '<run-id>'
+./scripts/compatibility-audit.ps1 -Action Report -RunId '<run-id>'
+./scripts/compatibility-audit.ps1 -Action Cancel -RunId '<run-id>'
+./scripts/compatibility-audit.ps1 -Action Resume -RunId '<run-id>'
 ```
 
 Return the run ID and `report.md` when the campaign finishes. `coverage.json`
@@ -328,22 +331,20 @@ See the [campaign scope and inventory](plans/in-progress/2026-12-20-automated-co
 
 The audit runner provides a Windows PowerShell 5.1-compatible entry point and requires
 Python 3.10 or later (already required by setup). It never builds or deploys
-missing prerequisites. Dot-source from any directory; custom work roots use
-the same build configuration as the other development commands:
+missing prerequisites. Pass `-WorkRoot` directly to the script to override
+the configured work root. Use the absolute script path from other directories.
 
 ```powershell
-. 'D:\Gabriel\Documentos\Coding\games\pvz2-reflourished-xbox\dev.ps1' -WorkRoot D:\snx
-audit-game -Suite smoke -ProfileRoot <checkpoint-root> -Obb <canonical-obb> `
+./scripts/compatibility-audit.ps1 -Suite smoke -WorkRoot D:\snx -ProfileRoot <checkpoint-root> -Obb <canonical-obb> `
   -StartupCdnArchive <canonical-startup-archive>
-audit-game -Action Status -RunId <id>
-audit-game -Action Report -RunId <id>
-audit-game -Action Cancel -RunId <id>
-audit-game -Action Resume -RunId <id>
+./scripts/compatibility-audit.ps1 -Action Status -RunId <id>
+./scripts/compatibility-audit.ps1 -Action Report -RunId <id>
+./scripts/compatibility-audit.ps1 -Action Cancel -RunId <id>
+./scripts/compatibility-audit.ps1 -Action Resume -RunId <id>
 ```
 
-The standalone `scripts/compatibility-audit.ps1` supports the same parameters
-and structured receipt/status/report objects; `Run` is its internal supervisor
-action. Start and Resume launch a hidden independent Python process, with a
+The script returns structured receipt, status, and report objects. `Run` is its
+internal supervisor action. Start and Resume launch a hidden independent Python process, with a
 startup handshake bounded to ten seconds. Closing the shell leaves the run
 active. The receipt always distinguishes confirmed, unconfirmed, and failed
 startup; launching successfully does not establish test success.
@@ -355,7 +356,7 @@ after its launch receipt; inspect status to distinguish launch from acceptance.
 An interruption before initial hashes finish requires a new run, because the
 original byte identities were not frozen yet.
 
-Every receipt contains absolute dot-source and standalone commands, the run
+Every receipt contains absolute PowerShell management commands, the run
 path under `out/compatibility-audit/<id>`, and a manual AI resume prompt.
 Read `status.json`, `report.md` and `ai-handoff.md` on the next turn. There is
 no configured automatic AI completion callback. Verify survival across an AI
@@ -413,7 +414,7 @@ On slow machines, run the complete integration pass detached rather than
 keeping a foreground shell or AI turn open:
 
 ```powershell
-audit-game -Suite self-test -Case integration -CaseTimeoutSeconds 1200 `
+./scripts/compatibility-audit.ps1 -Suite self-test -Case integration -CaseTimeoutSeconds 1200 `
   -StageTimeoutSeconds 1200 -TotalTimeoutSeconds 1500
 ```
 
@@ -442,7 +443,7 @@ in an ignored project directory:
 ```powershell
 python -m pip install --target out/content-inventory-deps -r tools/content-inventory-requirements.txt
 . ./dev.ps1
-audit-game -Suite inventory -Obb '<canonical OBB>' -StartupCdnArchive '<canonical startup tar>' `
+./scripts/compatibility-audit.ps1 -Suite inventory -Obb '<canonical OBB>' -StartupCdnArchive '<canonical startup tar>' `
   -CaseTimeoutSeconds 1200 -StageTimeoutSeconds 300 -TotalTimeoutSeconds 3600
 python tools/test-content-inventory.py
 ```
@@ -490,7 +491,7 @@ participate in reference resolution where their namespace is known.
 
 ### Desktop scenario setup (Phase 2)
 
-`audit-game -Suite scenario` uses `scripts/scenario-audit.json` and the
+`./scripts/compatibility-audit.ps1 -Suite scenario` uses `scripts/scenario-audit.json` and the
 versioned scenario/fixture contract `tools/scenario-audit.schema.json`.
 Use `-RoutesFile` for another scenario catalog. A scenario has a fixture and
 ordered stages with a source assertion, action, destination assertion and
@@ -501,7 +502,7 @@ probe's 32-step and 4,095-byte limits; invalid routes fail preflight.
 ```powershell
 . ./dev.ps1
 ./scripts/build-audit-probe.ps1
-audit-game -Suite scenario -InventoryFile '<inventory.json from a canonical run>' `
+./scripts/compatibility-audit.ps1 -Suite scenario -InventoryFile '<inventory.json from a canonical run>' `
   -ProfileRoot '<tutorial day-two checkpoint root>' -Obb '<canonical OBB>' `
   -StartupCdnArchive '<canonical startup tar>' -CaseTimeoutSeconds 180 `
   -StageTimeoutSeconds 120 -TotalTimeoutSeconds 3600 -ArtifactBudgetMB 4096
@@ -570,7 +571,7 @@ A crash or stage timeout does not prevent later independent cases.
 ```powershell
 . ./dev.ps1
 ./scripts/build-audit-probe.ps1
-audit-game -Suite all-level-load -ProfileRoot '<day-two checkpoint>' `
+./scripts/compatibility-audit.ps1 -Suite all-level-load -ProfileRoot '<day-two checkpoint>' `
   -Obb '<canonical OBB>' -StartupCdnArchive '<canonical startup tar>'
 ```
 
@@ -602,7 +603,7 @@ transition to another board records the observed successor ID. A successor's
 intended identity still requires authored evidence. No outcome is forced.
 
 ```powershell
-audit-game -Suite all-level-play -InventoryFile '<inventory.json>' `
+./scripts/compatibility-audit.ps1 -Suite all-level-play -InventoryFile '<inventory.json>' `
   -ProfileRoot '<day-two checkpoint>' -Obb '<canonical OBB>' `
   -StartupCdnArchive '<canonical startup tar>' -Case '<stable level case ID>' `
   -CaseTimeoutSeconds 900 -StageTimeoutSeconds 240 -GameplayIdleTimeoutSeconds 180
@@ -624,7 +625,7 @@ separate acceptance candidates.
 
 ### Mechanic, UI and interaction coverage (Phase 4)
 
-`audit-game -Suite mechanics` uses `scripts/mechanic-audit.json` and the
+`./scripts/compatibility-audit.ps1 -Suite mechanics` uses `scripts/mechanic-audit.json` and the
 versioned `tools/mechanic-audit.schema.json` contract. It imports the existing
 screen, tutorial, confirmation and structured scenario catalogs by route ID.
 The tutorial checkpoint root is the **parent** of `day2`, `tutorial3`,
@@ -649,7 +650,7 @@ until native telemetry or the applicable fixture is available.
 
 ```powershell
 . ./dev.ps1
-audit-game -Suite mechanics -InventoryFile '<canonical v2 inventory.json>' `
+./scripts/compatibility-audit.ps1 -Suite mechanics -InventoryFile '<canonical v2 inventory.json>' `
   -ProfileRoot out/tutorial-fixtures -Obb '<canonical OBB>' `
   -StartupCdnArchive '<canonical startup tar>' -ExplorationSeed 0
 ```
@@ -680,7 +681,7 @@ and resume work through the same durable receipt, and no automatic AI resumption
 is implied.
 
 ```powershell
-audit-game -Suite mechanics -InventoryFile '<canonical v2 inventory.json>' `
+./scripts/compatibility-audit.ps1 -Suite mechanics -InventoryFile '<canonical v2 inventory.json>' `
   -ProfileRoot out/tutorial-fixtures -Obb '<canonical OBB>' `
   -StartupCdnArchive '<canonical startup tar>' -AfterRunId '<active run-id>' `
   -GuestDir '<active run>/pinned/guest' -Probe '<active run>/pinned/probe/aotprobe.exe' `
@@ -817,7 +818,7 @@ validation is recorded separately from a dispatch that actually executed.
 ./scripts/build-audit-jit.ps1
 python tools/aot_audit.py identity D:/snx/dev-xbox-guest out/guest-identity.json
 . ./dev.ps1
-audit-game -Suite scenario -Case menu-entry -Backend jit `
+./scripts/compatibility-audit.ps1 -Suite scenario -Case menu-entry -Backend jit `
   -ProfileRoot out/tutorial-fixtures -AotIdentity out/guest-identity.json `
   -CaseTimeoutSeconds 900 -StageTimeoutSeconds 600 -TotalTimeoutSeconds 3600
 ```
@@ -854,7 +855,7 @@ all reviewed offsets in the mandatory static dispatch-entry gate. Unmodified
 upstream JIT libraries and baked AOT variants can have different hashes. A
 reviewed hint must match the translation inputs. Historical raw hint files
 require the explicit `-AllowUnverifiedHints` switch. Re-run the original case
-through `audit-game -Backend aot` using the rebuilt guest and matched probe to
+through `./scripts/compatibility-audit.ps1 -Backend aot` using the rebuilt guest and matched probe to
 verify behavior. Keep structural scanner fixes and isolated native regressions
 for newly discovered patterns.
 
@@ -896,7 +897,7 @@ before using the experiment for a broader purpose.
 ./scripts/build-audit-probe.ps1 -OutputName aotprobe-phase6.exe
 . ./dev.ps1
 # Use matching fixture, inventory, archive, and probe paths for each run.
-audit-game -Suite scenario -Case ordinary,menu-board-entry,pause-resume `
+./scripts/compatibility-audit.ps1 -Suite scenario -Case ordinary,menu-board-entry,pause-resume `
   -Surface 640x360 -Pacing normal -CaseMemoryBudgetMB 4096 `
   -Probe '<work-root>/dev-xbox-probe/aotprobe-phase6.exe' `
   -ProfileRoot '<checkpoint>' -InventoryFile '<inventory.json>' `
@@ -928,8 +929,8 @@ unsupported special policy or missing checkpoint remains a reported gap.
 
 ```powershell
 . ./dev.ps1
-audit-game -Suite full -PlanOnly -InventoryFile '<inventory.json>' -ProfileRoot out/tutorial-fixtures
-audit-game -Suite full -InventoryFile '<inventory.json>' -ProfileRoot out/tutorial-fixtures `
+./scripts/compatibility-audit.ps1 -Suite full -PlanOnly -InventoryFile '<inventory.json>' -ProfileRoot out/tutorial-fixtures
+./scripts/compatibility-audit.ps1 -Suite full -InventoryFile '<inventory.json>' -ProfileRoot out/tutorial-fixtures `
   -Probe '<matching desktop probe>' -GuestDir '<matching guest>' `
   -AotIdentity '<guest identity.json>' -StartupCdnArchive '<canonical startup tar>' `
   -CaseMemoryBudgetMB 4096 -ArtifactBudgetMB 16384 -TotalTimeoutSeconds 604800
@@ -961,10 +962,10 @@ export `triage/<finding-id>/rerun.json` with up to five reproducible samples
 and `hint-candidates.json` for explicit review through `tools/aot_audit.py`.
 
 ```powershell
-audit-game -Action Triage -RunId '<terminal-run-id>'
-audit-game -RerunManifest 'out/compatibility-audit/<run-id>/triage/<finding-id>/rerun.json' `
+./scripts/compatibility-audit.ps1 -Action Triage -RunId '<terminal-run-id>'
+./scripts/compatibility-audit.ps1 -RerunManifest 'out/compatibility-audit/<run-id>/triage/<finding-id>/rerun.json' `
   -GuestDir '<rebuilt guest dir>' -Probe '<matching probe>' -AotIdentity '<matching identity>'
-audit-game -Action Triage -RunId '<new-run-id>' -BaselineRunId '<previous-terminal-run-id>'
+./scripts/compatibility-audit.ps1 -Action Triage -RunId '<new-run-id>' -BaselineRunId '<previous-terminal-run-id>'
 ```
 
 A rerun freezes a fresh attempt, retains the original selected case definitions
@@ -985,9 +986,9 @@ on a reliable, uninterrupted normal-rate AOT smoke run. Use the same source,
 probe, guest binaries and archive inputs for the gate.
 
 ```powershell
-audit-game -Suite smoke -ProfileRoot out/tutorial-fixtures/day2 -InventoryFile '<inventory.json>' `
+./scripts/compatibility-audit.ps1 -Suite smoke -ProfileRoot out/tutorial-fixtures/day2 -InventoryFile '<inventory.json>' `
   -Probe '<matching probe>' -GuestDir '<guest dir>' -StartupCdnArchive '<canonical startup tar>'
-audit-game -Action Gate -RunId '<passed smoke run>' -GateMaxSeconds <measured-ceiling>
+./scripts/compatibility-audit.ps1 -Action Gate -RunId '<passed smoke run>' -GateMaxSeconds <measured-ceiling>
 build-xbox -SmokeRunId '<passed smoke run>' -SmokeMaxSeconds <measured-ceiling>
 ```
 
@@ -1005,7 +1006,7 @@ family and version through Device Portal, and reads live telemetry using
 undisturbed. Run it with the retained package and configured console reachable:
 
 ```powershell
-audit-game -Suite xbox -XboxPackage '<signed Xbox APPX>' -ConsoleIp xbox
+./scripts/compatibility-audit.ps1 -Suite xbox -XboxPackage '<signed Xbox APPX>' -ConsoleIp xbox
 ```
 
 The captured `console-assessment.json` and `console-live.json` link observed

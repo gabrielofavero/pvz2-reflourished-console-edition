@@ -160,26 +160,23 @@ def execution_plan(cases, zombie_seconds):
     plan = []
     for case in cases:
         category = case['content_smoke']['category']
-        if case['setup_dependency'] or case['id'] in CALIBRATION:
+        # A warm handoff can stall after a level has passed, before the
+        # next board is even requested. Start each level from a fresh title.
+        if category in ('world', 'mode') or case['setup_dependency'] or case['id'] in CALIBRATION:
             plan.append(case)
         else:
-            groups['level' if category in ('world', 'mode') else category].append(case)
+            groups[category].append(case)
     for group, members in groups.items():
-        size = {'level': 4, 'plant': 10, 'zombie': max(1, min(10, 30 // zombie_seconds))}[group]
+        size = {'plant': 10, 'zombie': max(1, min(10, 30 // zombie_seconds))}[group]
         for start in range(0, len(members), size):
             chunk = members[start:start + size]
             if len(chunk) == 1:
                 plan.extend(chunk)
                 continue
-            stages = []
-            for member in chunk:
-                load, observation = member['stages']
-                previous = stages[-1]['assert'] if stages else 'title'
-                if group == 'level' or not stages:
-                    stages.append({**load, 'from': previous})
-                    stages.append(observation)
-                else:
-                    stages.append({**observation, 'from': previous})
+            stages = list(chunk[0]['stages'])
+            for member in chunk[1:]:
+                observation = member['stages'][1]
+                stages.append({**observation, 'from': stages[-1]['assert']})
             batch = 'content-batch-' + group + '-' + hashlib.sha256(','.join(c['id'] for c in chunk).encode()).hexdigest()[:12]
             plan.append(dict(id=batch, steps=compile_steps(stages), stages=stages, setup_dependency=None,
                              fixture_kind='checkpoint', fixture=chunk[0]['fixture'],

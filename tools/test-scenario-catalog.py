@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import compatibility_audit as audit
 from content_smoke import content_plan
+from run_audit import progress_line
 from scenario_catalog import compile_steps, generate_level_cases, load_catalog, profile_progress
 
 
@@ -33,22 +34,28 @@ class ScenarioTests(unittest.TestCase):
             entry_links=[node('egypt10', ['egypt10']), node('egypt11', ['egypt11']),
                          node('camel1', ['camel1'], 'minigame'), node('camel2', ['camel2'], 'minigame'),
                          node('missing', []), node('replay', ['replay'], world='travellog_replay')],
-            documents=[dict(path='packages/planttypes.rton', objects=[entity('sunflower', 'PlantType')]),
+            documents=[dict(path='packages/planttypes.rton', objects=[
+                           entity('sunflower', 'PlantType'), entity('cabbagepult', 'PlantType'),
+                           entity('kernelpult', 'PlantType')]),
                        dict(path='packages/zombietypes.rton', objects=[entity('basic', 'ZombieType')]),
                        dict(path='packages/levels/replay.rton', objects=[entity('local', 'ZombieType')])])
         cases, summary = content_plan(inventory, ROOT, None, 7)
         cases = {c['id']: c for c in cases}
-        self.assertEqual(summary['counts'], {'plant': 1, 'zombie': 2, 'world': 2, 'mode': 1, 'world-gap': 1})
+        self.assertEqual(summary['counts'], {'plant': 3, 'zombie': 2, 'world': 2, 'mode': 1, 'world-gap': 1})
         self.assertEqual(cases['mode-camel-matching']['content_smoke']['members'], ['camel1', 'camel2'])
         self.assertIn('observe=z/7/basic', cases['zombie-basic']['steps'])
         self.assertIn('owning-level', cases['zombie-local']['setup_dependency'])
         self.assertEqual(cases['world-gap-missing']['levels'], [])
-        batch = cases[cases['world-egypt11']['content_batch']]
-        self.assertIn('soaked/', batch['steps'])
-        self.assertEqual(len(batch['batch_members']), 2)
+        for case_id, level in [('world-egypt11', 'egypt11'), ('mode-camel-matching', 'camel1')]:
+            self.assertNotIn('content_batch', cases[case_id])
+            self.assertEqual(cases[case_id]['steps'],
+                             f'title:load={level}:initialized/{level},initialized/{level}:observe=l/10:soaked/{level}')
+        batch = cases[cases['plant-cabbagepult']['content_batch']]
+        self.assertEqual(batch['steps'].count(':load='), 1)
+        self.assertEqual(len(batch['batch_members']), 3)
 
         focused_ids = set()
-        for focus, parts, expected in [('worlds', 2, 3), ('minigames', 1, 1), ('plants', 1, 1), ('zombies', 2, 2)]:
+        for focus, parts, expected in [('worlds', 2, 3), ('minigames', 1, 1), ('plants', 1, 3), ('zombies', 2, 2)]:
             focus_ids = set()
             for part in range(1, parts + 1):
                 plan, scoped = content_plan(inventory, ROOT, None, 7, focus=focus, part=part, parts=parts)
@@ -66,6 +73,12 @@ class ScenarioTests(unittest.TestCase):
             content_plan(inventory, ROOT, ['zombie-basic'], 7, focus='plants')
         with self.assertRaisesRegex(ValueError, 'requires -Focus, -Part and -Parts'):
             content_plan(inventory, ROOT, None, 7, focus='zombies', parts=2)
+
+    def test_progress_reports_timeouts_and_setup_gaps_separately(self):
+        scope = dict(selected=100, settled=65, runnable=60, setup_blocked=40,
+                     outcomes={'passed': 20, 'failed': 1, 'timed-out': 3, 'blocked': 41})
+        line = progress_line(dict(performance=dict(elapsed_case_seconds=1500)), scope)
+        self.assertIn('Pass 20 Fail 1 Timeout 3 Blocked 1 Gaps 40 ETA ~35m', line)
 
     def test_crashed_batch_requires_timed_evidence_for_each_member(self):
         case = dict(id='plant-sunflower', levels=['egypt10'], stages=[{'assert': 'plant/sunflower'}],

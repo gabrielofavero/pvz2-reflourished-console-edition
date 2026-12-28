@@ -438,7 +438,7 @@ with process.Lock(run / 'run.lock'):
 
     def test_fresh_powershell_wrapper_outside_repository(self):
         # The PowerShell launcher exits before the worker completes.
-        command = f". '{ROOT / 'dev.ps1'}' -WorkRoot '{ROOT.anchor}audit-test-work'; $before=(Get-Location).Path; $r=audit-game -Suite self-test -Case @('pass','slow') -CaseTimeoutSeconds 20 -StageTimeoutSeconds 20; if ((Get-Location).Path -ne $before) {{ throw 'cwd changed' }}; $r | ConvertTo-Json -Depth 20 -Compress"
+        command = f"$before=(Get-Location).Path; $r=& '{SCRIPT}' -WorkRoot '{ROOT.anchor}audit-test-work' -Suite self-test -Case @('pass','slow') -CaseTimeoutSeconds 20 -StageTimeoutSeconds 20; if ((Get-Location).Path -ne $before) {{ throw 'cwd changed' }}; $r | ConvertTo-Json -Depth 20 -Compress"
         completed = subprocess.run(['powershell.exe', '-NoProfile', '-Command', command], cwd=os.environ['TEMP'], capture_output=True, text=True, timeout=15)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         value = json.loads(completed.stdout)

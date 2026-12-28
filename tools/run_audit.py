@@ -91,22 +91,28 @@ def progress_line(status, scope):
         return 'Preparing the content inventory and audit plan. ETA pending.'
     counts = scope.get('outcomes', {})
     done = settled(scope)
+    setup_gaps = scope.get('setup_blocked', 0)
+    runnable = scope.get('runnable', total)
+    runnable_done = done - setup_gaps
+    remaining = max(0, runnable - runnable_done)
     filled = min(16, int(16 * done / total))
     bar = '#' * filled + '-' * (16 - filled)
-    if done >= total:
+    if not remaining:
         eta = '0m'
     else:
         measured = status.get('performance', {}).get('elapsed_case_seconds', 0)
         budget = 60 * scope.get('planned_boots', 0) + scope.get('observation_seconds', 0)
-        if done >= 20 and measured:
-            eta = eta_label(measured / done * (total - done))
+        if runnable_done >= 20 and measured:
+            eta = eta_label(measured / runnable_done * remaining)
         elif budget:
-            eta = eta_label(budget * (total - done) / total)
+            eta = eta_label(budget * remaining / runnable)
         else:
             eta = 'pending'
-    fails = counts.get('failed', 0) + counts.get('timed-out', 0)
+    blocked = counts.get('blocked', 0) - setup_gaps
+    gaps = f' Gaps {setup_gaps}' if 'setup_blocked' in scope else ''
     return (f"[{bar}] {100 * done / total:5.1f}% {done}/{total}  "
-            f"Pass {counts.get('passed', 0)}  Fail {fails}  Blocked {counts.get('blocked', 0)}  ETA {eta}")
+            f"Pass {counts.get('passed', 0)} Fail {counts.get('failed', 0)} Timeout {counts.get('timed-out', 0)} "
+            f"Blocked {blocked}{gaps} ETA {eta}")
 
 
 def watch(run, stopped):

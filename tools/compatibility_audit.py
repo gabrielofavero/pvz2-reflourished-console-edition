@@ -142,10 +142,9 @@ def clean(path, parent):
 
 def commands(root, run_id):
     quote = lambda s: "'" + str(s).replace("'", "''") + "'"
-    return dict(dot_source='. ' + quote(root / 'dev.ps1'),
-                **{a.lower(): f'audit-game -Action {a} -RunId {quote(run_id)}' for a in ('Status', 'Report', 'Triage', 'Cancel', 'Resume')},
-                standalone={a.lower(): f'& {quote(root / "scripts/compatibility-audit.ps1")} -Action {a} -RunId {quote(run_id)}'
-                            for a in ('Status', 'Report', 'Triage', 'Cancel', 'Resume')})
+    script = quote(root / 'scripts/compatibility-audit.ps1')
+    return {action.lower(): f'& {script} -Action {action} -RunId {quote(run_id)}'
+            for action in ('Status', 'Report', 'Triage', 'Cancel', 'Resume')}
 
 def append(run, kind, **data):
     record = dict(utc=utc(), kind=kind, **data)
@@ -329,7 +328,7 @@ def publish(run, status=None, manifest=None):
     content_counts = {k: 0 for k in counts}
     content_categories = {}
     plants, food_counts = {}, {}
-    settled = 0
+    settled = setup_blocked = 0
     for case in content_cases:
         result = latest.get(case['id'], {})
         outcome = result.get('outcome', 'not-run')
@@ -338,6 +337,7 @@ def publish(run, status=None, manifest=None):
         categories[outcome] = categories.get(outcome, 0) + 1
         content_counts[outcome] += 1
         settled += outcome in DONE or bool(result.get('case_local'))
+        setup_blocked += outcome == 'blocked' and bool(case.get('setup_dependency'))
         if category == 'plant':
             placement, food_state, _ = plant_observation(result.get('content_observations', ()), case['content_smoke']['target'])
             plants[case['id']] = dict(plant_placement='verified' if placement else 'not-observed', plant_food=food_state)
@@ -346,9 +346,11 @@ def publish(run, status=None, manifest=None):
     scope = smoke_plan.get('scope') if smoke_plan else None
     if scope:
         s['content_scope'] = dict(scope, selected=len(content_cases), outcomes=content_counts, settled=settled,
+                                  setup_blocked=setup_blocked, runnable=smoke_plan['selected_runnable'],
                                   planned_boots=smoke_plan['planned_boots'],
                                   observation_seconds=smoke_plan['selected_observation_seconds'])
     smoke_report = dict(smoke_plan, outcomes=content_counts, by_category=content_categories,
+                        setup_blocked=setup_blocked, settled=settled,
                         plant_placement_verified=sum(p['plant_placement'] == 'verified' for p in plants.values()),
                         plant_food=food_counts) if smoke_plan else None
     if content_cases:
@@ -409,7 +411,7 @@ def publish(run, status=None, manifest=None):
                    'Native win/loss evidence is separate from reward/exit milestones. No forced outcomes are used. Wave/objective counters and entity effects beyond placement require verified native telemetry.',
                    'One worker; no verified seed injection. JIT exploration uses a lazy compiler with AOT seed entries and grants no AOT acceptance.',
                    'Unpaced runs are experimental and need matched normal-rate acceptance; modest surfaces do not certify visual layout.']), durable=False)
-    cmd = read(run / 'receipt.json')['commands']
+    cmd = commands(run.parents[2], run.name)
     host_counts = {}
     for result in attempts:
         for event in result.get('host_events', []):
@@ -475,17 +477,14 @@ def publish(run, status=None, manifest=None):
     lines += ['', '## Gaps', '',
         '- Unobserved stages and unavailable definitions remain explicit gaps. No Xbox, exhaustive mechanic or lifecycle certification.',
         '- No automatic AI completion integration is available. Manual resumption is required.', '',
-        '## Manage this run', '', '```powershell', cmd['dot_source'], cmd['status'], cmd['report'],
-        cmd.get('triage', f"audit-game -Action Triage -RunId '{run.name}'"), cmd['cancel'], cmd['resume'], '```', '',
-        'Standalone alternatives:', '', '```powershell', *cmd['standalone'].values(), '```']
+        '## Manage this run', '', '```powershell', *cmd.values(), '```']
     atomic(run / 'report.md', '\n'.join(lines) + '\n', text=True, durable=False)
     prompt = f'Analyze compatibility audit {run.name} at {run}. Read status.json, report.md, and ai-handoff.md first. If still active, report status and end the turn without waiting. If terminal, summarize failures and coverage gaps, then continue the previously authorized work.'
     atomic(run / 'ai-handoff.md', '\n'.join(['# AI handoff', '', f'Status: {run / "status.json"}',
         f'Report: {run / "report.md"}', f'Coverage: {run / "coverage.json"}', '',
         'Read the concise status/report first. Inspect only evidence linked to relevant failures. Unfinished runs are incomplete.',
         'Automatic AI resumption is unavailable; a detached process cannot inject an AI turn.', '', prompt, '',
-        '```powershell', cmd['dot_source'], cmd['status'], cmd['report'], cmd.get('triage', f"audit-game -Action Triage -RunId '{run.name}'"), cmd['cancel'], cmd['resume'], '```', '',
-        '```powershell', *cmd['standalone'].values(), '```']) + '\n', text=True, durable=False)
+        '```powershell', *cmd.values(), '```']) + '\n', text=True, durable=False)
     # Publish terminal state only after its report/results are ready for readers.
     atomic(run / 'status.json', s)
 
@@ -1006,7 +1005,7 @@ def start(config):
     run.mkdir(parents=True)
     cmd = commands(root, run.name)
     receipt = dict(schema=1, run_id=run.name, run_path=str(run), created_utc=utc(), process=process.identity(),
-                   startup_confirmation='not-launched', commands=cmd,
+                   startup_confirmation='not-launched', commands=dict(cmd, standalone=cmd),
                    automatic_ai_resumption=False, after_run=config.get('AfterRunId'), resume_prompt=f'Analyze compatibility audit {run.name} at {run}; read status.json, report.md, and ai-handoff.md first.')
     atomic(run / 'receipt.json', receipt)
     manifest = dict(schema=1, created_epoch=time.time(), config=config, source=source(root), cases=[], inputs=[],

@@ -124,7 +124,7 @@ PC version `0.16.85.0` was installed as `PvZ2Reflourished.DevPC_wns4bc77s9tde`; 
 
 The mechanic audit imports `scripts/tutorial-audit-routes.json` by stable route
 ID and retains the existing checkpoint definitions and native assertions.
-`audit-game -Suite mechanics -ProfileRoot out/tutorial-fixtures -InventoryFile
+`./scripts/compatibility-audit.ps1 -Suite mechanics -ProfileRoot out/tutorial-fixtures -InventoryFile
 <canonical-inventory.json>` runs these routes with the same disposable profiles
 and records exact reached predicates. The selected assisted variants enter
 matching native levels from the day-two checkpoint; their original tutorial

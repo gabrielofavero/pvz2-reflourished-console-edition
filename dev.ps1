@@ -19,62 +19,6 @@ $pvz2Dev.XboxOut = Join-Path $pvz2Dev.Root 'out\dev-xbox'
 $pvz2Dev.PcUwpOut = Join-Path $pvz2Dev.Root 'out\dev-pc-uwp'
 . (Join-Path $pvz2Dev.Root 'scripts\xbox-package-identity.ps1')
 
-function audit-game {
-    [CmdletBinding()]
-    param(
-        [ValidateSet('Start','Status','Report','Cancel','Resume','Triage','Gate')][string]$Action = 'Start',
-        [string]$RunId,
-        [ValidateSet('smoke','content-smoke','inventory','scenario','all-level-load','all-level-play','mechanics','full','xbox','self-test')][string]$Suite = 'smoke',
-        [string[]]$Case,
-        [switch]$PlanOnly,
-        [switch]$SkipIfBusy,
-        [ValidateSet('aot','jit')][string]$Backend = 'aot',
-        [int[]]$Seed = @(0),
-        [ValidateRange(0,2147483647)][int]$ExplorationSeed = 0,
-        [ValidateRange(0,64)][int]$GeneratedCases = 8,
-        [ValidateRange(0,16)][int]$ExplorationCases = 4,
-        [ValidateSet('all','worlds','minigames','plants','zombies')][string]$Focus = 'all',
-        [int]$Part,
-        [int]$Parts = 1,
-        [ValidateRange(1,60)][int]$ZombieSeconds = 3,
-        [ValidateSet('640x360','1280x720','1920x1080','3840x2160')][string]$Surface = '1280x720',
-        [ValidateSet('normal','unpaced')][string]$Pacing = 'normal',
-        [ValidateSet('normal','maximum')][string]$GameplaySpeed = 'normal',
-        [ValidateRange(0,1048576)][int]$CaseMemoryBudgetMB = 0,
-        [ValidateRange(1,32)][int]$Workers = 1,
-        [ValidateRange(1,86400)][int]$CaseTimeoutSeconds = 120,
-        [ValidateRange(1,86400)][int]$StageTimeoutSeconds = 60,
-        [ValidateRange(1,86400)][int]$DiscoveryTimeoutSeconds = 1800,
-        [ValidateRange(1,86400)][int]$GameplayIdleTimeoutSeconds = 180,
-        [ValidateRange(1,604800)][int]$TotalTimeoutSeconds = 600,
-        [ValidateRange(16,1048576)][int]$ArtifactBudgetMB = 2048,
-        [string]$RoutesFile,
-        [string]$ProfileRoot,
-        [string]$Obb,
-        [string]$StartupCdnArchive,
-        [string]$Probe,
-        [string]$GuestDir,
-        [string]$JitDir,
-        [string]$AotIdentity,
-        [string]$AngleDir,
-        [string]$InventoryDependencies,
-        [string]$InventoryFile,
-        [string]$XboxPackage,
-        [string]$ConsoleIp,
-        [string]$XboxObservations,
-        [string]$AfterRunId,
-        [string]$ParentRunId,
-        [string]$BaselineRunId,
-        [string]$RerunManifest,
-        [ValidateRange(1,86400)][int]$GateMaxSeconds
-    )
-    $arguments = @{}
-    foreach ($key in $PSBoundParameters.Keys) { $arguments[$key] = $PSBoundParameters[$key] }
-    $arguments.WorkRoot = $pvz2Dev.WorkRoot
-    $arguments.Msys2Root = $pvz2Dev.Msys2Root
-    & (Join-Path $pvz2Dev.Root 'scripts\compatibility-audit.ps1') @arguments
-}
-
 function run-audit {
     [CmdletBinding()]
     param(
@@ -495,7 +439,7 @@ function Build-DevUwpPackage {
         --out (Join-Path $outDir 'switch-audit.json')
     if ($LASTEXITCODE -ne 0) { throw 'Compact switch preflight could not complete' }
     if ($SmokeRunId) {
-        audit-game -Action Gate -RunId $SmokeRunId -GateMaxSeconds $SmokeMaxSeconds `
+        & (Join-Path $scripts 'compatibility-audit.ps1') @tools -Action Gate -RunId $SmokeRunId -GateMaxSeconds $SmokeMaxSeconds `
             -GuestDir $guestDir -Obb $Obb -StartupCdnArchive $StartupCdnArchive | Out-Host
     }
 

@@ -6,7 +6,7 @@ Created December 20, 2026. Updated December 27, 2026.
 ## Content smoke campaign
 
 Use `run-audit` from `dev.ps1` to start or resume the full content smoke campaign
-with terminal progress, or `audit-game -Suite content-smoke` for scriptable
+with terminal progress, or `./scripts/compatibility-audit.ps1 -Suite content-smoke` for scriptable
 or focused runs. Ctrl+C requests a durable stop. Restart keeps the previous
 report and creates a fresh run. The older
 `all-level-load`, `all-level-play`, `mechanics`, and `full` suites remain
@@ -35,8 +35,11 @@ Food unverified while retaining placement evidence.
 
 The silent desktop probe issues bounded, layout-checked native operations and
 activates required intro/seed chooser controls directly when the level presents
-them. Each result records the native action and measured window. Four level
-checks or up to ten entity checks can share a guest boot. The runner retries
+them. Each result records the native action and measured window. Each level or
+minigame gets a fresh guest boot. In run `20261228T021523Z-145f3da256`, the
+Beach 17 observation completed, but the batch timed out before it requested
+Beach 18. Beach 18 passed in a fresh session. Up to ten same-board entity checks
+can still share a guest boot. The runner retries
 unfinished obligations in independent probes after a partial batch. A batch
 fault retains its evidence even if a later singleton passes. `coverage.json`
 contains each obligation and its source records, and `report.md` summarizes
@@ -44,11 +47,11 @@ outcomes. Separate controller, AOT/JIT, and Xbox acceptance evidence still
 applies. See the terminal commands in the [build guide](../../building.md#content-smoke-campaign).
 
 With three-second zombie windows, the executable plan budgets 15,508 seconds
-of active observation and about 492 guest boots before retries. Representative
-cold boots took about 51–56 seconds to reach the title. Allow roughly 14–20
-hours on this PC if batches generally succeed. Mode-specific setup, native
-faults and individual fallback attempts can add time. The initial calibration
-takes about five to seven minutes including input preparation.
+of active observation and 960 guest boots before retries. At the observed
+51–56 seconds to reach the title, boot and observation alone account for about
+18–19 hours. Mode-specific setup, native faults and individual fallback
+attempts can add time. The previous batched campaign's ETA is based on its
+observed timeout-heavy pace and is not a measurement of the revised plan.
 
 For independent sessions, use three parts for `-Focus worlds`, one run each for
 `-Focus minigames` and `-Focus plants`, and four parts for `-Focus zombies`.
@@ -59,8 +62,8 @@ zombie families are ordered by their inventory world when available. A part's
 report records its scope, cold-boot count, and observation budget. Plant placement
 and Plant Food share the plant run and retain separate results.
 
-The audit runner now has `scripts/compatibility-audit.ps1`, the `audit-game` development
-command, and a Python 3.10+ Windows supervisor. See the
+The audit runner uses `scripts/compatibility-audit.ps1` and a Python 3.10+
+Windows supervisor. The `run-audit` development command follows content smoke runs. See the
 [build guide](../../building.md#detached-compatibility-audits) for its current
 supported scope and `tools/test-compatibility-audit.py` for silent failure
 injection. Deterministic seed injection, concurrent workers,
@@ -98,7 +101,7 @@ parse errors, 66 level files without an available definition, 218 duplicate
 aliases and 7,631 unresolved/ambiguous references. These counts are discovery
 evidence, with zero runtime coverage; the generated inventory passed its v1 schema.
 
-Inventory execution now uses `audit-game -Suite inventory` with the same durable
+Inventory execution now uses `./scripts/compatibility-audit.ps1 -Suite inventory` with the same durable
 receipt/status/cancel/resume contract as replay audits. It freezes canonical
 archive and Zstandard dependency hashes, publishes extraction/mapping progress,
 and retains compact JSON plus a concise summary in per-attempt evidence. Runtime
@@ -146,7 +149,7 @@ through the detached audit supervisor. The initial smoke run
 `20261221T211312Z-acc84ee65d` retained one passed route and was blocked by a file
 sharing violation during scratch cleanup; this remains a separate acceptance gap.
 
-Phase 2 implementation: `audit-game -Suite scenario` uses the same durable
+Phase 2 implementation: `./scripts/compatibility-audit.ps1 -Suite scenario` uses the same durable
 supervisor, the v1 authored catalog and fixture schema, and the desktop probe's
 explicit `scenario-v1` mode. It checks unique decoded level IDs and archive
 provenance, imports legacy controller routes, and validates bounded stages
@@ -358,7 +361,7 @@ supervisor expanded to 4,399 total cases including its discovery case and is
 executing the full load sweep. Source and binary provenance remain recorded per
 run. This discovery does not grant runtime feature coverage.
 
-Phase 4 delivery enables `audit-game -Suite mechanics` with the existing
+Phase 4 delivery enables `./scripts/compatibility-audit.ps1 -Suite mechanics` with the existing
 controller probe, the versioned mechanic catalog and an assertion-bound feature
 matrix. It imports all existing tutorial and confirmation routes, screen routes
 including manual gaps, and selected Phase 2/3 scenarios. Additional assisted
@@ -512,7 +515,7 @@ generated from it. [Triage](../../../out/compatibility-audit/20261222T003743Z-91
 
 Default regression smoke selects the menu, controller board entry, pause/resume
 and ordinary natural-outcome route. Explicit legacy screen routes remain
-available. `audit-game -Action Gate` requires a completed, uninterrupted,
+available. `./scripts/compatibility-audit.ps1 -Action Gate` requires a completed, uninterrupted,
 normal-rate AOT smoke run with native gameplay, an explicit measured active
 time ceiling and matching source/guest/archive identities. Optional
 `build-xbox -SmokeRunId ... -SmokeMaxSeconds ...` checks the candidate before
@@ -563,7 +566,7 @@ regressions.
 | [Static dispatch verification](../../../tools/verify-aot-coverage.py), [crash preflight](../../reference/crash-preflight.md) | Keep the required-seed build gate and native regressions. Static discovery establishes coverage only for patterns it recognizes. |
 | [Desktop coverage loop](../../../scripts/close-loop.ps1) | Collect hash-matched JIT destinations for AOT seeding; replay against AOT to establish compatibility. |
 | [Build environment](../../../scripts/build-environment.ps1) | Resolve the configured work root and canonical assets; reuse disk-space accounting and normal caches. Do not introduce another hard-coded work-root resolver. |
-| [Development commands](../../../dev.ps1) | Add the public `audit-game` command alongside the existing build/play commands. Forward to the standalone audit script using the already resolved repository and work-root configuration. |
+| [Development commands](../../../dev.ps1) | Expose interactive content smoke through `run-audit` using the resolved repository and work-root configuration. |
 
 The launcher and inventory are implemented with the limits described
 above. Phase 2 adds a bounded development scenario interface; its runtime
@@ -631,54 +634,24 @@ and input locations. Resolve defaults through the existing build configuration.
 Never start builds implicitly just because a test prerequisite is missing.
 Return a clear blocked result and concrete prerequisite instead.
 
-### Required dev.ps1 entry point
+### Audit entry points
 
-Expose the complete workflow through `dev.ps1`, following its existing
-dot-sourced function convention. Add `audit-game` as a thin wrapper around
-`scripts/compatibility-audit.ps1`; keep supervision, persistence, and report
-logic in the standalone script so both entry points behave identically.
-
-Proposed developer commands, available only after implementation:
+Use `run-audit` from `dev.ps1` for interactive content smoke progress and
+resumption. Use the standalone script for detached and targeted runs.
 
 ```powershell
-. ./dev.ps1
-
-# Start is the default action and returns promptly with a run receipt.
-audit-game -Suite smoke
-audit-game -Suite all-level-load
-audit-game -Suite full
-
-# Manage an existing run without waiting for completion.
-audit-game -Action Status -RunId <id>
-audit-game -Action Report -RunId <id>
-audit-game -Action Cancel -RunId <id>
-audit-game -Action Resume -RunId <id>
+./scripts/compatibility-audit.ps1 -Suite smoke
+./scripts/compatibility-audit.ps1 -Action Status -RunId <id>
+./scripts/compatibility-audit.ps1 -Action Report -RunId <id>
+./scripts/compatibility-audit.ps1 -Action Cancel -RunId <id>
+./scripts/compatibility-audit.ps1 -Action Resume -RunId <id>
 ```
 
-- Expose public actions `Start`, `Status`, `Report`, `Cancel`, and `Resume`,
-  defaulting to `Start` with the `smoke` suite. Keep `Run` as the standalone
-  supervisor's internal action. `Resume` launches detached and returns promptly
-  just like `Start`.
-- Resolve the script from `$pvz2Dev.Root` and forward the configured
-  `$pvz2Dev.WorkRoot` and other applicable resolved paths. Expose the suite,
-  case filters, run ID, backend, seed, surface, worker count, timeout, budget,
-  and input overrides needed by the standalone interface. Preserve explicitly
-  supplied values and argument arrays; avoid command-string construction.
-- Preserve structured receipt/status output and propagate launch/preflight
-  failures. Do not make the wrapper wait for the supervisor, trigger an
-  implicit build/deployment, or change the caller's current directory.
-- Print and persist copyable developer commands in receipts and AI handoffs,
-  including the absolute dot-source command needed in a fresh PowerShell
-  session. Retain the standalone script commands for environments that do not
-  load development functions. Do not depend on functions or variables inherited
-  from the launching shell inside the detached supervisor.
-- Document `audit-game` with the other development commands in the build guide.
-  Verify custom work roots and invocation from outside the repository.
-
-**Acceptance:** start a short audit through `audit-game`, then use a fresh
-PowerShell session to inspect its report, cancel a separate running case, and
-resume an interrupted run. The dev wrapper and standalone entry point produce
-the same run/report contract, and the supervisor survives the original shell.
+Start and Resume return a structured receipt. Keep the supervisor internal
+action and report contract in the standalone runner. Receipts and AI handoffs
+include absolute PowerShell commands for use from any directory. Verify custom
+work roots, launcher exit survival, and report, cancellation, and resumption
+from a fresh PowerShell session.
 
 ### Process ownership and persistence
 
@@ -1019,7 +992,7 @@ build/deployment gates distinguish test failures from incomplete infrastructure.
 
 ## Delivery order and final acceptance
 
-1. Deliver the audit runner, including the `dev.ps1` `audit-game` entry point, with
+1. Deliver the audit runner, including the standalone PowerShell entry point, with
    existing short routes and failure-injection workers. Establish detached
    execution and report handoff before any long sweep.
 2. Deliver inventory and reliable scenario entry. Publish the initial coverage

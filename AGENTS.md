@@ -69,10 +69,9 @@
 
 - Follow [the compatibility audit plan](docs/plans/in-progress/2026-12-20-automated-compatibility-audit.md)
   when implementing or running broad content, gameplay, or screen sweeps.
-- Expose audit start/status/report/cancel/resume through the `audit-game`
-  function in `dev.ps1`. Once implemented, prefer that development entry point;
-  keep its detached execution and report contract identical to the standalone
-  audit script.
+- Use `run-audit` in `dev.ps1` for interactive content smoke campaigns. Use
+  `scripts/compatibility-audit.ps1` for detached starts and for status, report,
+  cancel, and resume commands by run ID.
 - Run audits expected to take more than two minutes, or whose duration is
   unknown, through a script that survives the end of the AI turn and writes a
   durable run receipt, status, incremental results, and a final report. Use a
