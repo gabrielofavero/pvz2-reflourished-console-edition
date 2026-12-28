@@ -41,6 +41,12 @@ enum {
     DIALOG_EXIT_CANCEL = 0x12dc8fc, DIALOG_EXIT_CONFIRM = 0x12dc90c,
     DIALOG_LEAVE_CANCEL = 0x12dc954, DIALOG_LEAVE_CONFIRM = 0x12dc964,
     DIALOG_RESTART_CANCEL = 0x12dc9ac, DIALOG_RESTART_CONFIRM = 0x12dc9bc,
+    DIALOG_DANGER_ROOM_CANCEL = 0x12dccbc, DIALOG_DANGER_ROOM_RETIRE = 0x12dcccc,
+    DIALOG_JOUST_CANCEL = 0x12dcd04, DIALOG_JOUST_FORFEIT = 0x12dcd14,
+    DIALOG_RIFT_CANCEL = 0x12dcd58, DIALOG_RIFT_FORFEIT = 0x12dcd68,
+    DIALOG_RIFT_PERK_REPICK = 0x988d84, DIALOG_RIFT_PERK_CONTINUE = 0x988d88,
+    DIALOG_PERK_REPICK = 0x1290514, DIALOG_PERK_CONTINUE = 0x12904e8,
+    DIALOG_STREAK_CANCEL = 0x14362d0, DIALOG_STREAK_RESTART = 0x143632c,
     DIALOG_TUTORIAL_SKIP = 0x79414c, DIALOG_TUTORIAL_PLAY = 0x794808,
     DIALOG_TURBO_CONTINUE = 0x9e77bc,
     DIALOG_PLANT_PURCHASE_RECEIPT_CALLBACK = 0x24cfc68,
@@ -354,8 +360,9 @@ static void menu_capture_dialog_choice(game_menu_view *view, game_menu_target ca
 {
     view->focus.group = GAME_MENU_FOCUS_GAME_DIALOG;
     view->focus.default_slot = prefer_confirm ? 2 : 1;
-    menu_focus_node(view, 1, cancel, 0, 0, 0, 2, false, 0, cancel_name);
-    menu_focus_node(view, 2, confirm, 0, 0, 1, 0, false, 0, confirm_name);
+    const bool cancel_on_left = cancel.bounds.x <= confirm.bounds.x;
+    menu_focus_node(view, 1, cancel, 0, 0, cancel_on_left ? 0 : 2, cancel_on_left ? 2 : 0, false, 0, cancel_name);
+    menu_focus_node(view, 2, confirm, 0, 0, cancel_on_left ? 1 : 0, cancel_on_left ? 0 : 1, false, 0, confirm_name);
     menu_capture_focus(view, view->surface);
 }
 
@@ -413,34 +420,42 @@ static bool menu_capture_game_confirmation(void *cpu, game_menu_view *view, uint
     if (!menu_has_type(cpu, buttons, MENU_BUTTON_LIST_TYPE) ||
         menu_read_pointer(cpu, buttons + MENU_WIDGET_PARENT) != modal) return false;
 
-    game_menu_target cancel = {}, confirm = {};
-    uint64_t cancel_handler = 0, confirm_handler = 0;
+    const uint64_t first = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, 1000);
+    const uint64_t second = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, 1001);
+    if (!first || !second) return false;
+    const uint64_t first_handler = menu_confirm_handler(cpu, buttons, first);
+    const uint64_t second_handler = menu_confirm_handler(cpu, buttons, second);
     const uint64_t base = kGuestModules[2].base;
-    for (int id = 1000; id <= 1001; ++id) {
-        const uint64_t button = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, id);
-        if (!button) continue;
-        const uint64_t handler = menu_confirm_handler(cpu, buttons, button);
-        if (handler == base + DIALOG_EXIT_CANCEL || handler == base + DIALOG_LEAVE_CANCEL ||
-            handler == base + DIALOG_RESTART_CANCEL || handler == base + DIALOG_TUTORIAL_SKIP) {
-            cancel = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
-            cancel_handler = handler;
-        }
-        if (handler == base + DIALOG_EXIT_CONFIRM || handler == base + DIALOG_LEAVE_CONFIRM ||
-            handler == base + DIALOG_RESTART_CONFIRM || handler == base + DIALOG_TUTORIAL_PLAY) {
-            confirm = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
-            confirm_handler = handler;
-        }
+    constexpr struct {
+        uint64_t negative, positive;
+        const char *action;
+        const char *screen = "pause-confirmation";
+        const char *cancel = "cancel";
+        bool prefer_confirm = false;
+    } choices[] = {
+        {DIALOG_EXIT_CANCEL, DIALOG_EXIT_CONFIRM, "exit"},
+        {DIALOG_LEAVE_CANCEL, DIALOG_LEAVE_CONFIRM, "exit"},
+        {DIALOG_RESTART_CANCEL, DIALOG_RESTART_CONFIRM, "restart"},
+        {DIALOG_DANGER_ROOM_CANCEL, DIALOG_DANGER_ROOM_RETIRE, "retire"},
+        {DIALOG_JOUST_CANCEL, DIALOG_JOUST_FORFEIT, "forfeit"},
+        {DIALOG_RIFT_CANCEL, DIALOG_RIFT_FORFEIT, "forfeit"},
+        {DIALOG_RIFT_PERK_REPICK, DIALOG_RIFT_PERK_CONTINUE, "continue", "perk-confirmation", "repick"},
+        {DIALOG_PERK_REPICK, DIALOG_PERK_CONTINUE, "continue", "perk-confirmation", "repick"},
+        {DIALOG_STREAK_CANCEL, DIALOG_STREAK_RESTART, "restart", "streak-confirmation"},
+        {DIALOG_TUTORIAL_SKIP, DIALOG_TUTORIAL_PLAY, "play-through", "tutorial-choice", "skip-over", true},
+    };
+    for (const auto &choice : choices) {
+        const auto cancel_pc = base + choice.negative, confirm_pc = base + choice.positive;
+        const bool reversed = first_handler == confirm_pc && second_handler == cancel_pc;
+        if (!reversed && (first_handler != cancel_pc || second_handler != confirm_pc)) continue;
+        const auto cancel = menu_control(cpu, view, reversed ? second : first, GAME_MENU_A, source, dest);
+        const auto confirm = menu_control(cpu, view, reversed ? first : second, GAME_MENU_A, source, dest);
+        if (!cancel.enabled || !confirm.enabled) return false;
+        view->screen = choice.screen;
+        menu_capture_dialog_choice(view, cancel, confirm, choice.action, choice.prefer_confirm, choice.cancel);
+        return true;
     }
-    if (!cancel.enabled || !confirm.enabled) return false;
-    const bool tutorial_choice = cancel_handler == base + DIALOG_TUTORIAL_SKIP &&
-                                 confirm_handler == base + DIALOG_TUTORIAL_PLAY;
-    const bool restart_confirmation = cancel_handler == base + DIALOG_RESTART_CANCEL &&
-                                      confirm_handler == base + DIALOG_RESTART_CONFIRM;
-    view->screen = tutorial_choice ? "tutorial-choice" : "pause-confirmation";
-    menu_capture_dialog_choice(view, cancel, confirm,
-        tutorial_choice ? "play-through" : restart_confirmation ? "restart" : "exit",
-        tutorial_choice, tutorial_choice ? "skip-over" : "cancel");
-    return true;
+    return false;
 }
 
 static bool menu_capture_price_confirmation(void *cpu, game_menu_view *view, uint64_t modal,

@@ -47,6 +47,11 @@ confirmations.
 | Exit Level confirmation | Cancel on the left. Right selects Exit. | `pause-confirmation` with the native Exit Level delegates. A on Cancel returns to Pause. |
 | Save and Exit confirmation | Cancel on the left. Right selects the exit action. | Uses the native leave/save delegates under `pause-confirmation`. The audit focus name for the affirmative action is `exit`. |
 | Restart confirmation | Cancel on the left. Right selects Restart. | Uses the native Restart delegates under `pause-confirmation`. A on Cancel returns to Pause. |
+| Endless Zone Start Level and results | Start Game or the applicable retry action starts selected. Left/right move among visible actions, including Save and Quit. A activates focus. | `danger-room-results` follows the live list of the current panel. Both native start IDs are supported. The panel takes input from the underlying card screen. |
+| Exit Endless Zone confirmation | Cancel starts selected. Right selects Retire. | `pause-confirmation` uses the Endless Zone's separate native delegate pair. |
+| Arena and Rift exit confirmations | Cancel starts selected. Right selects Forfeit. | `pause-confirmation` covers the native Joust and Rift pairs. Rift and its Zomboss variant use the same action delegates. |
+| Continue without perks | Repick starts selected. Left/right follow the visible button order. | `perk-confirmation` handles both native Repick/Continue delegate pairs, including their reversed registration order. |
+| Restart to continue a streak | No starts selected. Move to Yes to restart. | `streak-confirmation` uses the native Continue? delegate pair. |
 | Defeat / Game Over with multiple actions | Retry is preferred. Left/right moves among the available entries in native order, Exit, optional Zen Garden, and Retry. | `level-defeat` uses the native button list and skips unavailable entries. The historical defeat replay exercised Retry. |
 | Defeat / Game Over with only Continue | A activates Continue. | The one-entry defeat list keeps its own focus and uses the eligible single-button treatment. |
 | Winning-board pickup and subsequent award | A collects the ready native reward. Each ensuing note, narration scene or award panel takes its own input. | `level-reward` is the pickup stage, including taco and note rewards. The following dialog uses its own route and readiness checks. |
@@ -130,6 +135,9 @@ See the [narration adapter](../../../xbox/host/guest_game_dialog.h),
   screen audit records their entry actions. Likewise, the Arcade pack reward
   has a verified source binding on its parent panel, while its child
   presentation has no dedicated adapter identified in this inventory.
+- The source sweep checked the Pause dialog factory and both perk-selection
+  paths in the pinned guest. Console and visual verification of the mode-specific
+  pairs still requires the corresponding game modes and saved state.
 - The retired controller sampled pixels to guess a Continue button on
   Objectives and similar panels, and offered a stick-click cursor toggle.
   The current controller uses live widget identity and native callbacks.

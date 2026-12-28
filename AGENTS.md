@@ -21,6 +21,8 @@
 
 # Local build and scratch cleanup
 
+- Start a build or rebuild only after the user explicitly authorizes it. A direct
+  request to build counts as authorization.
 - Check free space on the repository drive, the work-root drive, and the drive
   that holds `%TEMP%` before packaging, guest compilation, or screen audits.
   Account for the OBB, package staging, the APPX, and per-case replay data.

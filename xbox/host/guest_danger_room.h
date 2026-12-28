@@ -7,38 +7,66 @@ enum {
     DANGER_ROOM_STATE = 0xd4, DANGER_ROOM_PICK_CARD = 0,
     DANGER_ROOM_CARDS = 0x1c0, DANGER_ROOM_ACCEPT = 0x228, DANGER_ROOM_REVEAL = 0x230,
     DANGER_ROOM_RESULTS = 0x238,
-    DANGER_ROOM_START_ID = 0, DANGER_ROOM_CONTINUE_ID = 1,
-    DANGER_ROOM_CASH_OUT_ID = 2, DANGER_ROOM_SAVE_QUIT_ID = 4,
+    DANGER_ROOM_NEW_GAME_ID = 0, DANGER_ROOM_START_ID = 1,
+    DANGER_ROOM_LEAVE_ID = 2, DANGER_ROOM_SAVE_QUIT_ID = 4,
     DANGER_CARD_TYPE = 0x248f7d0, DANGER_CARD_RECT = 0x20,
     DANGER_CARD_SELECTED = 0x34, DANGER_CARD_FACE_DOWN = 0x36,
 };
 
-static void menu_capture_danger_room_results(void *cpu, game_menu_view *view, uint64_t room,
+static bool menu_capture_danger_room_results(void *cpu, game_menu_view *view, uint64_t panel,
                                              const int32_t *source, const int32_t *dest)
 {
-    const uint64_t panel = menu_read_pointer(cpu, room + DANGER_ROOM_RESULTS);
-    if (!menu_has_type(cpu, panel, MENU_CONFIRM_TYPE)) return;
-    constexpr int actions[] = {DANGER_ROOM_START_ID, DANGER_ROOM_CONTINUE_ID,
-                               DANGER_ROOM_CASH_OUT_ID, DANGER_ROOM_SAVE_QUIT_ID};
-    for (int id : actions) {
-        const uint64_t widget = menu_find_child(cpu, panel, MENU_BUTTON_TYPE, id);
-        auto target = menu_control(cpu, view, widget, GAME_MENU_A, source, dest);
-        if (!target.enabled || !game_menu_contains(view->viewport, target.bounds)) continue;
-        target.hide_prompt = target.selected_face = 1;
-        auto &row = view->rows[view->row_count++];
-        row.id = row.widget = widget;
-        row.bounds = target.bounds;
-        row.action = target;
-        if (!view->preferred_row) view->preferred_row = widget;
+    game_menu_rect bounds;
+    if (!menu_has_type(cpu, panel, MENU_CONFIRM_TYPE) ||
+        !menu_widget_rect(cpu, panel, view->manager, &bounds, 1)) return false;
+
+    view->owner = view->input_owner = panel;
+    view->screen = "danger-room-results";
+    view->modal = 1;
+    if (menu_flag(cpu, panel, DIALOG_LAYOUT_DIRTY)) return true;
+
+    const uint64_t list = menu_read_pointer(cpu, panel + DIALOG_BUTTON_LIST);
+    if (!menu_has_type(cpu, list, MENU_BUTTON_LIST_TYPE) ||
+        menu_read_pointer(cpu, list + MENU_WIDGET_PARENT) != panel) return true;
+
+    // These are the native button-list IDs, including the shared leave action.
+    constexpr struct { int id; const char *name; } actions[] = {
+        {DANGER_ROOM_START_ID, "start"}, {DANGER_ROOM_NEW_GAME_ID, "new-game"},
+        {DANGER_ROOM_LEAVE_ID, "leave"}, {DANGER_ROOM_SAVE_QUIT_ID, "save-quit"},
+    };
+    unsigned slots[_countof(actions)], count = 0;
+    view->focus.group = GAME_MENU_FOCUS_DANGER_ROOM;
+    for (unsigned i = 0; i < _countof(actions); ++i) {
+        const int id = actions[i].id;
+        auto widget = menu_find_child(cpu, list, MENU_BUTTON_TYPE, id);
+        if (!widget) widget = menu_find_child(cpu, list, MENU_HOT_BUTTON_TYPE, id);
+        const auto target = menu_control(cpu, view, widget, GAME_MENU_A, source, dest);
+        if (!target.enabled || !game_menu_contains(view->surface, target.bounds)) continue;
+        const unsigned slot = i + 1;
+        menu_focus_node(view, slot, target, 0, 0, 0, 0, false, 0, actions[i].name);
+        slots[count++] = slot;
     }
-    std::sort(view->rows, view->rows + view->row_count, [](const game_menu_row &a, const game_menu_row &b) {
-        return a.bounds.x < b.bounds.x;
+    if (!count) return true;
+    view->focus.default_slot = slots[0];
+    auto &nodes = view->focus.nodes;
+    std::sort(slots, slots + count, [&](unsigned a, unsigned b) {
+        return nodes[a].target.bounds.x < nodes[b].target.bounds.x;
     });
+    for (unsigned i = 1; i < count; ++i) {
+        nodes[slots[i - 1]].right = slots[i];
+        nodes[slots[i]].left = slots[i - 1];
+    }
+    menu_capture_focus(view, view->surface);
+    return true;
 }
 
 static bool menu_capture_danger_room(void *cpu, game_menu_view *view, uint64_t room,
                                      const int32_t *source, const int32_t *dest)
 {
+    const uint64_t panel = menu_read_pointer(cpu, room + DANGER_ROOM_RESULTS);
+    if (menu_capture_danger_room_results(cpu, view, panel, source, dest)) return true;
+    startup.menu_focus[GAME_MENU_FOCUS_DANGER_ROOM] = {};
+
     game_menu_rect room_bounds;
     if (!menu_widget_rect(cpu, room, view->manager, &room_bounds, 1)) return false;
     view->owner = view->input_owner = room;
@@ -46,10 +74,7 @@ static bool menu_capture_danger_room(void *cpu, game_menu_view *view, uint64_t r
     view->screen = "danger-room";
     view->selection_group = GAME_MENU_LIST_DANGER_ROOM;
     view->viewport = view->surface;
-    if (menu_read_int(cpu, room + DANGER_ROOM_STATE) != DANGER_ROOM_PICK_CARD) {
-        menu_capture_danger_room_results(cpu, view, room, source, dest);
-        return true;
-    }
+    if (menu_read_int(cpu, room + DANGER_ROOM_STATE) != DANGER_ROOM_PICK_CARD) return true;
 
     const uint64_t pause = map_hud_widget(cpu, "UIPauseButton");
     game_menu_rect pause_bounds;

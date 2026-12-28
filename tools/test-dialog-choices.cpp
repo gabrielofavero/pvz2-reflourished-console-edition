@@ -140,6 +140,12 @@ int main()
         {DIALOG_EXIT_CANCEL, DIALOG_EXIT_CONFIRM},
         {DIALOG_LEAVE_CANCEL, DIALOG_LEAVE_CONFIRM},
         {DIALOG_RESTART_CANCEL, DIALOG_RESTART_CONFIRM},
+        {DIALOG_DANGER_ROOM_CANCEL, DIALOG_DANGER_ROOM_RETIRE},
+        {DIALOG_JOUST_CANCEL, DIALOG_JOUST_FORFEIT},
+        {DIALOG_RIFT_CANCEL, DIALOG_RIFT_FORFEIT},
+        {DIALOG_RIFT_PERK_REPICK, DIALOG_RIFT_PERK_CONTINUE},
+        {DIALOG_PERK_REPICK, DIALOG_PERK_CONTINUE},
+        {DIALOG_STREAK_CANCEL, DIALOG_STREAK_RESTART},
         {DIALOG_TUTORIAL_SKIP, DIALOG_TUTORIAL_PLAY},
     };
     for (unsigned i = 0; i < _countof(handlers); ++i) {
@@ -149,7 +155,7 @@ int main()
         auto view = fixture.view();
         require_choice(menu_capture_game_confirmation(fixture.cpu, &view, fixture.modal,
                                                        fixture.surface, fixture.surface), "recognized handler pair");
-        check_choice(view, i == 3 ? 2 : 1);
+        check_choice(view, handlers[i][0] == DIALOG_TUTORIAL_SKIP ? 2 : 1);
         startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {view.input_owner, 2};
         view = fixture.view();
         menu_capture_game_confirmation(fixture.cpu, &view, fixture.modal, fixture.surface, fixture.surface);
@@ -158,6 +164,62 @@ int main()
         view = fixture.view();
         require_choice(!menu_capture_game_confirmation(fixture.cpu, &view, fixture.modal,
                                                         fixture.surface, fixture.surface), "wait for native layout");
+    }
+    {
+        dialog_fixture fixture;
+        fixture.pointer(0xe10, kGuestModules[2].base + DIALOG_PERK_CONTINUE);
+        fixture.pointer(0x1010, kGuestModules[2].base + DIALOG_PERK_REPICK);
+        auto view = fixture.view();
+        require_choice(menu_capture_game_confirmation(fixture.cpu, &view, fixture.modal,
+                                                       fixture.surface, fixture.surface) &&
+                       view.target_count == 1 && view.targets[0].widget == fixture.confirm &&
+                       view.focus.nodes[1].left == 2 && view.focus.nodes[2].right == 1,
+                       "Repick starts selected and navigation follows the on-screen order");
+        fixture.pointer(0xe10, kGuestModules[2].base + DIALOG_STREAK_RESTART);
+        view = fixture.view();
+        require_choice(!menu_capture_game_confirmation(fixture.cpu, &view, fixture.modal,
+                                                        fixture.surface, fixture.surface),
+                       "unrelated native actions cannot form a confirmation");
+    }
+    {
+        dialog_fixture fixture;
+        constexpr uint64_t room = 0x1800;
+        fixture.widget(room, DANGER_ROOM_TYPE, fixture.manager);
+        fixture.pointer(fixture.modal + MENU_WIDGET_PARENT, room);
+        fixture.pointer(room + DANGER_ROOM_RESULTS, fixture.modal);
+        fixture.integer(fixture.cancel + MENU_BUTTON_ID, DANGER_ROOM_LEAVE_ID);
+        fixture.integer(fixture.confirm + MENU_BUTTON_ID, DANGER_ROOM_START_ID);
+        auto view = fixture.view();
+        require_choice(menu_capture_danger_room(fixture.cpu, &view, room, fixture.surface, fixture.surface),
+                       "capture the visible Endless Zone panel even when the room is in card state");
+        const unsigned start = view.focus.selected, leave = view.focus.nodes[start].left;
+        require_choice(!strcmp(view.screen, "danger-room-results") && view.input_owner == fixture.modal &&
+                       view.modal && view.target_count == 1 && view.targets[0].widget == fixture.confirm &&
+                       leave && view.focus.nodes[leave].right == start && view.targets[0].selected_face,
+                       "Start owns A and Left selects the native leave button");
+        startup.menu_focus[GAME_MENU_FOCUS_DANGER_ROOM] = {fixture.modal, leave};
+        view = fixture.view();
+        menu_capture_danger_room(fixture.cpu, &view, room, fixture.surface, fixture.surface);
+        require_choice(view.target_count == 1 && view.targets[0].widget == fixture.cancel,
+                       "A follows the selected leave button");
+        fixture.memory[fixture.modal + DIALOG_LAYOUT_DIRTY] = 1;
+        view = fixture.view();
+        menu_capture_danger_room(fixture.cpu, &view, room, fixture.surface, fixture.surface);
+        require_choice(view.input_owner == fixture.modal && view.target_count == 0,
+                       "the opening animation keeps input away from the underlying cards");
+        fixture.memory[fixture.modal + MENU_WIDGET_VISIBLE] = 0;
+        fixture.integer(room + DANGER_ROOM_STATE, 1);
+        view = fixture.view();
+        menu_capture_danger_room(fixture.cpu, &view, room, fixture.surface, fixture.surface);
+        require_choice(view.input_owner == room && !startup.menu_focus[GAME_MENU_FOCUS_DANGER_ROOM].owner,
+                       "closing the panel clears its remembered focus");
+        fixture.memory[fixture.modal + MENU_WIDGET_VISIBLE] = 1;
+        fixture.memory[fixture.modal + DIALOG_LAYOUT_DIRTY] = 0;
+        fixture.integer(fixture.confirm + MENU_BUTTON_ID, DANGER_ROOM_NEW_GAME_ID);
+        view = fixture.view();
+        menu_capture_danger_room(fixture.cpu, &view, room, fixture.surface, fixture.surface);
+        require_choice(view.target_count == 1 && view.targets[0].widget == fixture.confirm,
+                       "alternate native start ID receives default focus on re-entry");
     }
     {
         dialog_fixture fixture;
@@ -237,6 +299,6 @@ int main()
         menu_capture_shop_dialog(fixture.cpu, &view, fixture.modal, fixture.surface, fixture.surface, shop);
         check_choice(view, 1);
     }
-    puts("PASS: onboarding, Exit, Leave, Restart, tutorial, Level Objectives, New Plant, Store and Zen dialog choices");
+    puts("PASS: onboarding, pause confirmations, Endless Zone, tutorial, awards, Store and Zen dialog choices");
     return 0;
 }

@@ -1073,6 +1073,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
                 if (view->owner || menu_capture_danger_room(cpu, view, room, source, dest)) return;
             }
         }
+        startup.menu_focus[GAME_MENU_FOCUS_DANGER_ROOM] = {};
         if (!title && !board && menu_capture_event_details(cpu, view, modal, source, dest)) return;
         if (!title && board) {
             menu_capture_game_dialog(cpu, view, app, modal, source, dest);
@@ -1092,6 +1093,8 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
                 view->screen = view->settings_subpage ? "news" : "settings";
             } else if (menu_has_type(cpu, modal, MENU_CONFIRM_TYPE)) {
                 menu_capture_confirmation(cpu, view, source, dest);
+                if (!view->target_count && view->screen == std::string_view("unknown-modal"))
+                    menu_capture_game_confirmation(cpu, view, modal, source, dest);
             } else if (title && modal == menu_read_pointer(cpu, title + 0xd0)) {
                 const uint64_t active = menu_pane_content(cpu, modal);
                 if (menu_has_type(cpu, active, MENU_EDITOR_TYPE)) {
@@ -1107,6 +1110,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
             if (view->target_count == 0 && view->screen == std::string_view("unknown-modal"))
                 menu_register_control(view, menu_game_dialog_button(cpu, view, modal, source, dest), view->surface);
         } else {
+            startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {};
             if (!title) {
                 if (!menu_capture_narration(cpu, view, app, source, dest))
                     menu_capture_map(cpu, view, source, dest);
