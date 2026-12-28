@@ -6,11 +6,11 @@
 #include "game_keyboard.h"
 #include "game_mouse_cursor.h"
 #include <cmath>
-#include <cwchar>
 #include <iterator>
 #include <windows.ui.core.h>
 #include <winrt/Windows.Devices.Input.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.System.Profile.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Input.h>
 
@@ -66,6 +66,7 @@ struct GameSurface {
     unsigned mouse_speed_index = 2;
     double next_mouse_check = 0, last_pad_mouse_poll = 0;
     bool xbox = false, physical_mouse = false, mouse_check_failed = false;
+    bool mouse_presence_known = false;
     bool pad_mouse = false, pad_mouse_down = false, stick_chord_latched = false;
     bool controller_focus = false;
     bool pointer_down = false, guest_pointer_down = false, pointer_is_mouse = false, mouse_captured = false;
@@ -264,6 +265,7 @@ void bind_relative_mouse(GameSurface &state)
                 move_relative_mouse(state, delta.X, delta.Y);
             });
         state.mouse_device = device;
+        xbox_log("game physical mouse: relative motion bound");
     }
 }
 
@@ -274,11 +276,13 @@ void refresh_physical_mouse(GameSurface &state, double now)
     try {
         // MouseDevice is scoped to the view. MousePresent reports connected mice.
         const bool connected = MouseCapabilities{}.MousePresent() != 0;
+        if (!state.mouse_presence_known || connected != state.physical_mouse)
+            xbox_log("game physical mouse: %s", connected ? "connected" : "disconnected");
+        state.mouse_presence_known = true;
         if (connected != state.physical_mouse) {
             state.physical_mouse = connected;
             state.pad_mouse = false;
             state.input_reset = true;
-            xbox_log("game physical mouse: %s", connected ? "connected" : "disconnected");
         }
         if (connected) bind_relative_mouse(state);
         state.mouse_check_failed = false;
@@ -292,7 +296,12 @@ void refresh_physical_mouse(GameSurface &state, double now)
 void bind_external_input(GameSurface &state, const CoreWindow &window)
 {
     state.core_window = window;
-    state.xbox = std::wcscmp(state.metrics->family, L"Windows.Xbox") == 0;
+    try {
+        using winrt::Windows::System::Profile::AnalyticsInfo;
+        state.xbox = AnalyticsInfo::VersionInfo().DeviceFamily() == L"Windows.Xbox";
+    } catch (const winrt::hresult_error &error) {
+        xbox_log("game mouse device family: 0x%08x", static_cast<unsigned>(error.code().value));
+    }
     try {
         state.system_cursor = window.PointerCursor();
         if (!state.system_cursor) state.system_cursor = CoreCursor{CoreCursorType::Arrow, 0};
@@ -411,6 +420,7 @@ void update_pad_mouse(GameSurface &state, const xbox_pad &pad, unsigned mask, do
         state.stick_chord_latched = true;
         if (enabled && !state.physical_mouse) {
             state.pad_mouse = !state.pad_mouse;
+            xbox_log("game controller mouse: %s", state.pad_mouse ? "enabled" : "disabled");
             state.mouse_visible = state.pad_mouse;
             state.controller_focus = false;
             if (!state.pad_mouse && state.pad_mouse_down) {
@@ -419,6 +429,8 @@ void update_pad_mouse(GameSurface &state, const xbox_pad &pad, unsigned mask, do
             }
             return;
         }
+        if (enabled && state.physical_mouse)
+            xbox_log("game controller mouse: shortcut ignored while a physical mouse is connected");
     } else if (!(pad.buttons & sticks) && pad.device) {
         state.stick_chord_latched = false;
     }
