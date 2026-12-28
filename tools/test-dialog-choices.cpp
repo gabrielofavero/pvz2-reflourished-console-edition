@@ -136,6 +136,37 @@ int main()
         menu_capture_confirmation(fixture.cpu, &view, fixture.surface, fixture.surface);
         require_choice(!view.target_count, "incomplete title confirmation cannot activate a stale choice");
     }
+    {
+        dialog_fixture fixture;
+        fixture.widget(fixture.modal, DIALOG_PAUSE_TYPE, fixture.manager);
+        fixture.pointer(fixture.modal + 0x10, 0x1440);
+        fixture.pointer(0x1440 + 16, fixture.list);
+        fixture.pointer(0x1440 + 8, fixture.modal + 8);
+        fixture.integer(fixture.list + MENU_BUTTON_ID, DIALOG_PAUSE_BUTTONS_ID);
+        fixture.integer(fixture.cancel + MENU_BUTTON_ID, DIALOG_PAUSE_DANGER_ROOM_EXIT_ID);
+        fixture.integer(fixture.confirm + MENU_BUTTON_ID, DIALOG_PAUSE_RESUME_ID);
+        startup.menu_focus[GAME_MENU_FOCUS_PAUSE] = {};
+
+        auto view = fixture.view();
+        menu_capture_game_dialog(fixture.cpu, &view, 0, fixture.modal, fixture.surface, fixture.surface);
+        const unsigned resume_slot = view.focus.selected;
+        const unsigned exit_slot = view.focus.nodes[resume_slot].left;
+        require_choice(view.focus.group == GAME_MENU_FOCUS_PAUSE &&
+                       view.focus.nodes[resume_slot].target.widget == fixture.confirm && exit_slot &&
+                       view.focus.nodes[exit_slot].target.widget == fixture.cancel &&
+                       view.focus.nodes[exit_slot].right == resume_slot,
+                       "Endless Zone pause goes directly between Resume and Save and Exit");
+
+        startup.menu_focus[GAME_MENU_FOCUS_PAUSE] = {view.input_owner, exit_slot};
+        view = fixture.view();
+        menu_capture_game_dialog(fixture.cpu, &view, 0, fixture.modal, fixture.surface, fixture.surface);
+        bool exit_action = false;
+        for (unsigned i = 0; i < view.target_count; ++i) {
+            const auto &target = view.targets[i];
+            if (target.button == GAME_MENU_A && target.widget == fixture.cancel) exit_action = true;
+        }
+        require_choice(exit_action, "A activates the native Endless Zone pause exit action when focused");
+    }
     static constexpr unsigned handlers[][2] = {
         {DIALOG_EXIT_CANCEL, DIALOG_EXIT_CONFIRM},
         {DIALOG_LEAVE_CANCEL, DIALOG_LEAVE_CONFIRM},

@@ -362,7 +362,10 @@ void bind_external_input(GameSurface &state, const CoreWindow &window)
          * Claim it so that button never suspends or closes the game. */
         const auto navigation = SystemNavigationManager::GetForCurrentView();
         state.back_requested = navigation.BackRequested(winrt::auto_revoke,
-            [](auto const &, auto const &args) { args.Handled(true); });
+            [&state](auto const &, auto const &args) {
+                if (state.keyboard.profile_name_active()) state.keyboard.dismiss();
+                args.Handled(true);
+            });
     } catch (const winrt::hresult_error &error) {
         xbox_log("game back request: 0x%08x", static_cast<unsigned>(error.code().value));
     }

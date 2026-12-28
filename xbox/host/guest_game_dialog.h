@@ -34,7 +34,7 @@ enum {
     DIALOG_AWARD_ALTERNATE_CONTINUE_ID = 1005,
     DIALOG_PAUSE_TYPE = 0x24bcf00, DIALOG_PAUSE_SLIDER_TYPE = 0x24e0020,
     DIALOG_PAUSE_SAVE_EXIT_ID = 0, DIALOG_PAUSE_EXIT_MENU_ID = 1,
-    DIALOG_PAUSE_RESTART_ID = 2,
+    DIALOG_PAUSE_RESTART_ID = 2, DIALOG_PAUSE_DANGER_ROOM_EXIT_ID = 5,
     DIALOG_PAUSE_BUTTONS_ID = 1000, DIALOG_PAUSE_RESUME_ID = 1001,
     DIALOG_PAUSE_MUSIC_SLIDER = 0x1c0, DIALOG_PAUSE_SOUND_SLIDER = 0x1c8,
     DIALOG_PAUSE_MUSIC_LABEL = 0x1d0, DIALOG_PAUSE_SOUND_LABEL = 0x1d8,
@@ -283,6 +283,8 @@ static void menu_capture_pause(void *cpu, game_menu_view *view, uint64_t modal,
     };
     for (const auto &action : actions) {
         uint64_t button = find_button(action.id);
+        // Endless Zones use this action for both Save and Exit and Retire.
+        if (!button && action.slot == EXIT) button = find_button(DIALOG_PAUSE_DANGER_ROOM_EXIT_ID);
         const bool exit_to_menu = !button && action.slot == EXIT;
         if (exit_to_menu) button = find_button(DIALOG_PAUSE_EXIT_MENU_ID);
         auto target = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
