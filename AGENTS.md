@@ -1,3 +1,8 @@
+# Plan document naming
+
+- Name each plan file under `docs/plans/` as `YYYY-MM-DD-short-description.md`, using the plan's original creation date in ISO format. Prefer its first Git-added date when available.
+- Keep the date prefix unchanged when updating a plan or moving it between status folders, and update links when a filename changes.
+
 # Agent notifications
 
 - When `NTFY_URL` is set in the environment or the repository's ignored
@@ -43,7 +48,7 @@
   the input's position in the text.
 - Before changing a shared prompt, text hook, overlay, or viewport transform,
   identify the affected screens and compare against the last accepted captures
-  or the screen-specific requirements in `docs/plans/done/ui-improvement-pack-1.md`.
+  or the screen-specific requirements in `docs/plans/done/2026-12-16-ui-improvement-pack-1.md`.
   Keep unrelated placements intact. Check the rendered frame with the production
   overlay and controller artwork at 1080p and 4K, using the same screen, input
   mode, and UI scale for each before/after pair.
@@ -60,7 +65,7 @@
 
 # Long-running automated audits
 
-- Follow [the compatibility audit plan](docs/plans/in-progress/automated-compatibility-audit.md)
+- Follow [the compatibility audit plan](docs/plans/in-progress/2026-12-20-automated-compatibility-audit.md)
   when implementing or running broad content, gameplay, or screen sweeps.
 - Expose audit start/status/report/cancel/resume through the `audit-game`
   function in `dev.ps1`. Once implemented, prefer that development entry point;

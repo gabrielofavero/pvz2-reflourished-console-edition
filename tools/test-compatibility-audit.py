@@ -4,11 +4,12 @@ Each run is short and bounded. Keep durable reports; remove owned test scratch.
 """
 import json
 import ctypes
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 import importlib.util
 import io
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from unittest.mock import patch
 
 import compatibility_audit as audit
 import audit_process as process
+import run_audit as terminal
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/compatibility-audit.ps1'
@@ -247,6 +249,64 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(s['verdict'], 'pass')
         self.assertEqual([r['attempt'] for r in audit.results(run) if r['case_id'] == 'pass'], [1])
         self.assertEqual([r['attempt'] for r in audit.results(run) if r['case_id'] == 'slow'], [1, 2])
+
+    def test_terminal_interrupt_and_resume_keep_finished_cases(self):
+        run = self.start(['pass', 'slow'], CaseTimeoutSeconds=30, StageTimeoutSeconds=30)
+        wait_for(run, lambda s: s.get('active_cases') and s['active_cases'][0]['case_id'] == 'slow')
+        manifest = audit.read(run / 'run.json')
+        watch = terminal.watch
+
+        def interrupt(run, stop):
+            signal.raise_signal(signal.SIGINT)
+            return watch(run, stop)
+
+        with (patch.object(terminal, 'latest_campaign', side_effect=lambda _: (run, manifest, audit.recover(run))),
+              patch('builtins.input', return_value=''), redirect_stdout(io.StringIO()) as output):
+            with patch.object(terminal, 'watch', side_effect=interrupt):
+                self.assertEqual(terminal.run_campaign(manifest['config']), 130)
+            wait_for(run, lambda s: s['state'] == 'cancelled')
+            self.assertIn('Stop requested', output.getvalue())
+            self.assertEqual(terminal.run_campaign(manifest['config']), 0)
+        self.assertEqual([r['attempt'] for r in audit.results(run) if r['case_id'] == 'pass'], [1])
+        self.assertEqual([r['outcome'] for r in audit.results(run) if r['case_id'] == 'slow'], ['cancelled', 'passed'])
+
+    def test_resume_can_finish_input_preparation_after_an_early_stop(self):
+        config = audit.configuration(dict(Root=str(ROOT), WorkRoot=str(ROOT), Suite='self-test'))
+        source = ROOT / 'tools/run_audit.py'
+        case = dict(id='pass', fake='pass')
+        item = dict(path=str(source), size=source.stat().st_size, sha256=None)
+        with (patch.object(audit, 'prepare', return_value=([case], [item])),
+              patch.object(audit, 'launch', side_effect=lambda run: audit.read(run / 'receipt.json'))):
+            result, code = audit.start(config)
+        self.assertEqual(code, 0, result)
+        run = Path(result['receipt']['run_path'])
+        self.runs.append(run)
+        audit.finish(run, 'cancelled', final_exit_code=4)
+        resumed, code = audit.manage(dict(Root=str(ROOT), Action='Resume', RunId=run.name))
+        self.assertEqual(code, 0, resumed)
+        status = wait_for(run, lambda s: s['state'] in audit.TERMINAL)
+        self.assertEqual(status['verdict'], 'pass')
+        self.assertEqual(audit.read(run / 'run.json')['inputs'][0]['sha256'], audit.digest(source))
+
+    def test_terminal_progress_counts_only_content_obligations(self):
+        scope = dict(selected=200, settled=100, planned_boots=30, observation_seconds=500,
+                     outcomes={'passed': 93, 'failed': 2, 'timed-out': 1, 'blocked': 4})
+        line = terminal.progress_line({'performance': {'elapsed_case_seconds': 3600}}, scope)
+        self.assertIn('50.0% 100/200', line)
+        self.assertIn('Pass 93  Fail 3  Blocked 4  ETA ~1h 00m', line)
+
+    def test_terminal_restart_starts_a_new_campaign(self):
+        original = ROOT / 'out/compatibility-audit/20261227T000000Z-0000000000'
+        replacement = original.with_name('20261227T000001Z-0000000001')
+        cfg = {'Root': str(ROOT)}
+        with (patch.object(terminal, 'latest_campaign', return_value=(original, {'cases': ['case']}, {'state': 'cancelled'})),
+              patch('builtins.input', return_value='restart'), patch.object(terminal, 'manage') as manage,
+              patch.object(audit, 'start_request', return_value=({'receipt': {'run_path': str(replacement)}}, 0)) as start,
+              patch.object(terminal, 'watch', return_value=0) as watch, redirect_stdout(io.StringIO())):
+            self.assertEqual(terminal.run_campaign(cfg), 0)
+        start.assert_called_once_with(cfg)
+        manage.assert_not_called()
+        self.assertEqual(watch.call_args.args[0], replacement)
 
     def test_hard_kill_job_descendants_and_event_recovery(self):
         run = self.start(['pass', 'child'], CaseTimeoutSeconds=4, StageTimeoutSeconds=30)

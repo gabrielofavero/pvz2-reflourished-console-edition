@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import compatibility_audit as audit
+from content_smoke import content_plan
 from scenario_catalog import compile_steps, generate_level_cases, load_catalog, profile_progress
 
 
@@ -15,6 +16,79 @@ CATALOG = json.loads((ROOT / 'scripts/scenario-audit.json').read_text(encoding='
 
 
 class ScenarioTests(unittest.TestCase):
+    def test_content_smoke_keeps_distinct_modes_entities_and_gaps(self):
+        def level(name, module=None):
+            return dict(case_id=name, object=f'packages/levels/{name}.rton#0',
+                        modules=[dict(classes=[module])] if module else [])
+
+        def node(name, resolved, kind='normal', world='egypt'):
+            return dict(kind='world-map', world=world, target=name, resolved=resolved, node=dict(m_levelNodeType=kind))
+
+        def entity(name, kind):
+            return dict(index=0, objclass=kind, aliases=[name], metadata=dict(TypeName=name))
+
+        inventory = dict(schema_version=2, worlds=[dict(name='egypt'), dict(name='travellog_replay')],
+            levels=[level('egypt10'), level('egypt11'), level('camel1', 'CamelMinigameProperties'),
+                    level('camel2', 'CamelMinigameProperties'), level('replay')],
+            entry_links=[node('egypt10', ['egypt10']), node('egypt11', ['egypt11']),
+                         node('camel1', ['camel1'], 'minigame'), node('camel2', ['camel2'], 'minigame'),
+                         node('missing', []), node('replay', ['replay'], world='travellog_replay')],
+            documents=[dict(path='packages/planttypes.rton', objects=[entity('sunflower', 'PlantType')]),
+                       dict(path='packages/zombietypes.rton', objects=[entity('basic', 'ZombieType')]),
+                       dict(path='packages/levels/replay.rton', objects=[entity('local', 'ZombieType')])])
+        cases, summary = content_plan(inventory, ROOT, None, 7)
+        cases = {c['id']: c for c in cases}
+        self.assertEqual(summary['counts'], {'plant': 1, 'zombie': 2, 'world': 2, 'mode': 1, 'world-gap': 1})
+        self.assertEqual(cases['mode-camel-matching']['content_smoke']['members'], ['camel1', 'camel2'])
+        self.assertIn('observe=z/7/basic', cases['zombie-basic']['steps'])
+        self.assertIn('owning-level', cases['zombie-local']['setup_dependency'])
+        self.assertEqual(cases['world-gap-missing']['levels'], [])
+        batch = cases[cases['world-egypt11']['content_batch']]
+        self.assertIn('soaked/', batch['steps'])
+        self.assertEqual(len(batch['batch_members']), 2)
+
+        focused_ids = set()
+        for focus, parts, expected in [('worlds', 2, 3), ('minigames', 1, 1), ('plants', 1, 1), ('zombies', 2, 2)]:
+            focus_ids = set()
+            for part in range(1, parts + 1):
+                plan, scoped = content_plan(inventory, ROOT, None, 7, focus=focus, part=part, parts=parts)
+                ids = {c['id'] for c in plan if c.get('content_smoke')}
+                self.assertTrue(ids)
+                self.assertFalse(focused_ids & ids)
+                self.assertTrue(all(set(c['batch_members']) <= ids for c in plan if c.get('batch_members')))
+                self.assertEqual(scoped['scope']['focus_obligations'], expected)
+                self.assertEqual(scoped['scope']['part_obligations'], len(ids))
+                focused_ids.update(ids)
+                focus_ids.update(ids)
+            self.assertEqual(len(focus_ids), expected)
+        self.assertEqual(focused_ids, {case['id'] for case in cases.values() if case.get('content_smoke')})
+        with self.assertRaisesRegex(ValueError, 'outside this content smoke focus/part'):
+            content_plan(inventory, ROOT, ['zombie-basic'], 7, focus='plants')
+        with self.assertRaisesRegex(ValueError, 'requires -Focus, -Part and -Parts'):
+            content_plan(inventory, ROOT, None, 7, focus='zombies', parts=2)
+
+    def test_crashed_batch_requires_timed_evidence_for_each_member(self):
+        case = dict(id='plant-sunflower', levels=['egypt10'], stages=[{'assert': 'plant/sunflower'}],
+                    content_smoke=dict(category='plant', target='sunflower', seconds=2))
+        batch = dict(case_id='content-batch-plant-123', evidence='cases/batch/1', outcome='failed',
+                     milestones=['initialized/egypt10', 'plant/sunflower'], content_observations=[])
+        with patch.object(audit, 'append') as append:
+            self.assertFalse(audit.record_content_batch_member(ROOT, case, batch))
+            append.assert_not_called()
+            batch['content_observations'] = ['audit progress: planted sunflower cell=0,0', 'audit progress: fed sunflower',
+                                             'audit progress: observed plant/sunflower active_ms=2004 frames=141']
+            self.assertTrue(audit.record_content_batch_member(ROOT, case, batch))
+            self.assertEqual(append.call_args.kwargs['result']['shared_attempt'], batch['case_id'])
+            batch['content_observations'][1] = 'audit progress: plant food not applicable sunflower'
+            self.assertTrue(audit.record_content_batch_member(ROOT, case, batch))
+            self.assertEqual(append.call_args.kwargs['result']['plant_food'], 'not-applicable')
+            self.assertEqual(append.call_args.kwargs['result']['outcome'], 'passed')
+            batch['content_observations'][1] = 'audit progress: plant food unverified sunflower reason=native activation refused'
+            self.assertTrue(audit.record_content_batch_member(ROOT, case, batch))
+            self.assertEqual(append.call_args.kwargs['result']['plant_placement'], 'verified')
+            self.assertEqual(append.call_args.kwargs['result']['plant_food'], 'unverified')
+            self.assertEqual(append.call_args.kwargs['result']['outcome'], 'blocked')
+
     def test_catalog_preserves_native_assertions_and_dependencies(self):
         cases = {c['id']: c for c in load_catalog(CATALOG, None, ROOT)}
         self.assertEqual(cases['ordinary']['steps'], 'title:load=egypt6:initialized/egypt6')

@@ -1,7 +1,63 @@
 # Automated compatibility audit implementation plan
 
-Status: **In progress — Phases 0–7 infrastructure implemented; real compatibility campaign and hardware acceptance pending.**
-Created December 20, 2026. Updated December 21, 2026.
+Status: **In progress. The content smoke campaign supersedes exhaustive level playthroughs.**
+Created December 20, 2026. Updated December 27, 2026.
+
+## Content smoke campaign
+
+Use `run-audit` from `dev.ps1` to start or resume the full content smoke campaign
+with terminal progress, or `audit-game -Suite content-smoke` for scriptable
+or focused runs. Ctrl+C requests a durable stop. Restart keeps the previous
+report and creates a fresh run. The older
+`all-level-load`, `all-level-play`, `mechanics`, and `full` suites remain
+available for targeted investigation and historical comparisons. The phase
+records below describe that earlier work.
+
+| Obligation | Discovery rule | Runtime evidence |
+|---|---|---|
+| World level | Unique native level IDs linked from the campaign world maps, including tutorial and hidden worlds. The main Travel Log map is included. The `travellog_*` event/replay maps are listed separately. | Exact native board ID followed by at least 10 real seconds of continuous, unpaused active gameplay. |
+| Minigame | One representative for a repeated, identified native minigame module or Arcade mode. Endless Arcade variants get their own representative. Map nodes without a known mode identity retain their individual level cases. | Same 10-second observation, with every grouped level ID listed under its representative. |
+| Plant | Every distinct native `TypeName` from effective plant definitions, including specialized `PlantType` subclasses. Retain source records, aliases, framework, and home world. | The native placement registers at the selected empty cell and the board remains active for two more seconds. Plant Food evidence records consumption, confirmed inapplicability, or a specific unverified outcome. |
+| Zombie | Every distinct native `TypeName` from effective zombie definitions. Retain aliases and source records, including level-local variants. | The native registry resolves the type, the spawn returns an instance, and the board runs for `-ZombieSeconds` (default 3). The disposable probe session clears the board's entities at batch teardown. |
+
+The December 27 canonical inventory decoded 4,714 effective RTON files and
+found 4,374 level definitions. The smoke plan contains **613 individually
+selected world levels, 13 minigame representatives, 676 plant IDs, and 2,644
+zombie IDs** across 20 campaign maps. It also retains 27 unresolved world
+references and 12 zombie registry or fixture dependencies. A type with no
+unique global registry definition is a fixture gap.
+Aliased or customized records sharing a native type name remain visible in
+the inventory. A passing global type case covers the globally resolved type.
+Terrain-dependent plants, scripted zombies, and mode-specific setup may need
+additional fixtures. A plant's permanently disabled native Plant Food capability
+establishes inapplicability. Missing data or a refused activation leaves Plant
+Food unverified while retaining placement evidence.
+
+The silent desktop probe issues bounded, layout-checked native operations and
+activates required intro/seed chooser controls directly when the level presents
+them. Each result records the native action and measured window. Four level
+checks or up to ten entity checks can share a guest boot. The runner retries
+unfinished obligations in independent probes after a partial batch. A batch
+fault retains its evidence even if a later singleton passes. `coverage.json`
+contains each obligation and its source records, and `report.md` summarizes
+outcomes. Separate controller, AOT/JIT, and Xbox acceptance evidence still
+applies. See the terminal commands in the [build guide](../../building.md#content-smoke-campaign).
+
+With three-second zombie windows, the executable plan budgets 15,508 seconds
+of active observation and about 492 guest boots before retries. Representative
+cold boots took about 51–56 seconds to reach the title. Allow roughly 14–20
+hours on this PC if batches generally succeed. Mode-specific setup, native
+faults and individual fallback attempts can add time. The initial calibration
+takes about five to seven minutes including input preparation.
+
+For independent sessions, use three parts for `-Focus worlds`, one run each for
+`-Focus minigames` and `-Focus plants`, and four parts for `-Focus zombies`.
+`-Part` and `-Parts` partition a focus deterministically before batching. All nine
+reports together cover the same inventory obligations as the single campaign.
+Keep the same frozen inventory and part count across a focus. World levels and
+zombie families are ordered by their inventory world when available. A part's
+report records its scope, cold-boot count, and observation budget. Plant placement
+and Plant Food share the plant run and retain separate results.
 
 The audit runner now has `scripts/compatibility-audit.ps1`, the `audit-game` development
 command, and a Python 3.10+ Windows supervisor. See the
@@ -316,7 +372,7 @@ outcomes. Evidence distinguishes construction, activation, transition and
 behavior; exact native milestones or recorded real outcome events are required.
 Missing checkpoints, individual unbound feature/ability telemetry, unsupported
 mode predicates, reward pickup, save/reload, Xbox lifecycle and the separate
-[co-op plan](../to-do/two-player-co-op.md) remain explicit gaps.
+[co-op plan](../to-do/2026-12-20-two-player-co-op.md) remain explicit gaps.
 
 The canonical v2 mechanic plan enumerates the complete 6,246-feature denominator
 and 60 behavior requirements across seven families. Native entry initialization
@@ -492,10 +548,10 @@ Build a script-driven suite that inventories the pinned game's content, loads
 levels and scenarios, exercises mechanics and transitions, and leaves durable
 evidence that a later AI turn can analyze without watching the run.
 
-Attempt every discovered level and track every identified feature. Do not
-claim that one playthrough exhausts all interactions or that desktop success
-certifies Xbox compatibility. Separate discovery, initialization, actual
-behavior, completion, and console verification in the coverage report.
+Track the campaign obligations in the content smoke inventory. Separate
+discovery, initialization, observed behavior, and console verification in the
+coverage report. Keep authored completion and controller routes for focused
+regressions.
 
 ## Existing foundation and gaps
 
@@ -935,6 +991,7 @@ Define suites:
 | Suite | Purpose and execution |
 |---|---|
 | `smoke` | Bounded startup, ordinary gameplay, controller action, and transition regressions; establish a measured short budget. |
+| `content-smoke` | World levels and deduplicated minigames observed in gameplay for ten seconds, plant placement and Plant Food, and timed zombie spawn checks. Detached execution. |
 | `all-level-load` | Every discovered effective level's load/initialization obligations, with explicit reachability/setup gaps. Detached execution. |
 | `mechanics` | Authored feature, tutorial, mode, and host-service scenarios. Detached when above the short-run budget. |
 | `full` | All broad level, mechanic, menu, outcome, and transition obligations with defined seeds and total budget. Detached execution. |
@@ -967,8 +1024,9 @@ build/deployment gates distinguish test failures from incomplete infrastructure.
    execution and report handoff before any long sweep.
 2. Deliver inventory and reliable scenario entry. Publish the initial coverage
    denominator and setup gaps before claiming broad compatibility.
-3. Run the first full level-load sweep in the background. Analyze it on a later
-   turn and turn failure groups into focused regressions.
+3. Validate a representative content smoke calibration, then run the content
+   smoke campaign in the background. Analyze its report on a later turn and
+   turn failure groups into focused regressions.
 4. Add gameplay policies, mechanic/UI scenarios, and outcome transitions in
    batches prioritized by uncovered features and historical crashes.
 5. Expand JIT discovery/AOT acceptance and host-service instrumentation. Measure
@@ -978,7 +1036,7 @@ build/deployment gates distinguish test failures from incomplete infrastructure.
 
 The implementation is ready when long runs finish without an active AI turn,
 leave recoverable incremental and final reports, and can be cancelled/resumed
-safely; every discovered level and feature has evidence or an explicit gap;
+safely; every scoped content obligation has evidence or an explicit gap;
 known failures are caught before deployment; and representative console
 verification remains tied to the actual installed build. No claim of exhaustive
 interaction coverage is required or justified.

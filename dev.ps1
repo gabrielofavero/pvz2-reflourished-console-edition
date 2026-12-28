@@ -24,7 +24,7 @@ function audit-game {
     param(
         [ValidateSet('Start','Status','Report','Cancel','Resume','Triage','Gate')][string]$Action = 'Start',
         [string]$RunId,
-        [ValidateSet('smoke','inventory','scenario','all-level-load','all-level-play','mechanics','full','xbox','self-test')][string]$Suite = 'smoke',
+        [ValidateSet('smoke','content-smoke','inventory','scenario','all-level-load','all-level-play','mechanics','full','xbox','self-test')][string]$Suite = 'smoke',
         [string[]]$Case,
         [switch]$PlanOnly,
         [switch]$SkipIfBusy,
@@ -33,6 +33,10 @@ function audit-game {
         [ValidateRange(0,2147483647)][int]$ExplorationSeed = 0,
         [ValidateRange(0,64)][int]$GeneratedCases = 8,
         [ValidateRange(0,16)][int]$ExplorationCases = 4,
+        [ValidateSet('all','worlds','minigames','plants','zombies')][string]$Focus = 'all',
+        [int]$Part,
+        [int]$Parts = 1,
+        [ValidateRange(1,60)][int]$ZombieSeconds = 3,
         [ValidateSet('640x360','1280x720','1920x1080','3840x2160')][string]$Surface = '1280x720',
         [ValidateSet('normal','unpaced')][string]$Pacing = 'normal',
         [ValidateSet('normal','maximum')][string]$GameplaySpeed = 'normal',
@@ -69,6 +73,19 @@ function audit-game {
     $arguments.WorkRoot = $pvz2Dev.WorkRoot
     $arguments.Msys2Root = $pvz2Dev.Msys2Root
     & (Join-Path $pvz2Dev.Root 'scripts\compatibility-audit.ps1') @arguments
+}
+
+function run-audit {
+    [CmdletBinding()]
+    param(
+        [string]$ProfileRoot,
+        [string]$InventoryFile,
+        [ValidateRange(1,60)][int]$ZombieSeconds = 3
+    )
+    $arguments = @{}
+    foreach ($key in $PSBoundParameters.Keys) { $arguments[$key] = $PSBoundParameters[$key] }
+    & (Join-Path $pvz2Dev.Root 'scripts\compatibility-audit.ps1') -Action Interactive -Suite content-smoke `
+        -WorkRoot $pvz2Dev.WorkRoot -Msys2Root $pvz2Dev.Msys2Root @arguments
 }
 
 function run-pc {

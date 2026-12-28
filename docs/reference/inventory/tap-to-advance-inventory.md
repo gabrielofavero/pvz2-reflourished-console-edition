@@ -40,7 +40,7 @@ control back to the reward flow when it finishes.
 | Screen family | Controller path |
 | --- | --- |
 | World-map conversations, including map tutorials, world unlocks and scripted banners | The live narration manager handles A. Banner prompts use the existing corner glyph. |
-| Lawn narration, including first-play and replay intros and outros, tutorial speech, scripted rewards and event narration | A advances click-ready lines through the narration manager. Speech bubbles show the A artwork inside the continue instruction. The [campaign narration catalog](../../plans/done/controller-tutorial-coverage.md#campaign-narration-and-wave-messages) lists level candidates. |
+| Lawn narration, including first-play and replay intros and outros, tutorial speech, scripted rewards and event narration | A advances click-ready lines through the narration manager. Speech bubbles show the A artwork inside the continue instruction. The [campaign narration catalog](../../plans/done/2026-12-17-controller-tutorial-coverage.md#campaign-narration-and-wave-messages) lists level candidates. |
 | Arcade narration, including scripted Vasebreaker introductions | The native Vasebreaker narration action uses the same manager as lawn narration. Route-by-route replay remains unverified. |
 | Lawn tutorials that wait for planting, shoveling or Plant Food | The tutorial's required lawn action advances the scene. Narration marked `{NO_CLICK}` leaves that input route available. |
 | Timed wave messages, auto-advancing lines and fades | Native timing controls the transition. A is only offered when the native manager reports that it accepts a click. |

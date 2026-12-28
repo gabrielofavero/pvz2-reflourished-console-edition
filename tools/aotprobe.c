@@ -1316,6 +1316,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "audit-capabilities")) {
         puts("phase6-pacing-v1");
         puts("gameplay-speed-v1");
+        puts("content-smoke-v1");
         return 0;
     }
     if (argc == 3 && !strcmp(argv[1], "jit-bridge-test")) {

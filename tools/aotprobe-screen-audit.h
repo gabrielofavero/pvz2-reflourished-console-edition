@@ -6,7 +6,10 @@ typedef struct {
     char from[96], to[96], text[25];
     char level[84];
     char policy[12];
+    char entity[80];
     unsigned buttons, row_id, hold_frames;
+    unsigned smoke_seconds;
+    char smoke_kind;
     float x, y, right_y;
     bool keyboard, link, wait, advance, unchanged, scan_lawn, disable_pad, profile_return;
 } audit_step;
@@ -38,6 +41,11 @@ typedef struct {
     bool policy_pause_requested, policy_paused, policy_resumed, policy_retry_requested;
     bool policy_scan_up;
 
+    uint64_t smoke_board, smoke_started;
+    unsigned smoke_frames, smoke_setup_actions, smoke_setup_cooldown;
+    unsigned smoke_slot, smoke_tap, smoke_plant_wait;
+    int smoke_x, smoke_y;
+
     bool maximum_speed, speed_configured, speed_setup_done, fast_forward_verified, fast_forward_active;
     unsigned speed_setup_button, speed_setup_cooldown, speed_setup_inputs, speed_settings_frames;
     unsigned fast_forward_attempts, fast_forward_wait;
@@ -53,10 +61,8 @@ typedef struct {
     bool dismiss_keyboard, unexpected_transition, scenario;
 } screen_audit;
 
-static bool audit_level_entry_matches(void *cpu, uint64_t entry)
+static bool audit_entry_matches(void *cpu, uint64_t entry, const uint32_t (&prologue)[4])
 {
-    static const uint8_t prologue[] = {0xff, 0x03, 0x02, 0xd1, 0xf9, 0x1b, 0x00, 0xf9,
-        0xf8, 0x5f, 0x04, 0xa9, 0xf6, 0x57, 0x05, 0xa9};
     if (!memcmp(startup_host_ptr(cpu, entry), prologue, sizeof prologue)) return true;
     // Baked hooks replace the original entry with ADRP/LDR/CBNZ/B/BR;
     // validate the original ABI at its recorded trampoline and the entry's
@@ -108,14 +114,14 @@ static bool audit_request_level(screen_audit &audit, const audit_step &step)
     const uint64_t base = kGuestModules[2].base;
     const uint64_t entry = map_call_entry(0xcad7cc);
     const uint64_t app = gameplay_lawn_app(cpu);
-    if (!entry || !audit_level_entry_matches(cpu, entry))
+    if (!entry || !audit_entry_matches(cpu, entry, {0xd10203ff, 0xf9001bf9, 0xa9045ff8, 0xa90557f6}))
         return audit_level_rejected("translated level transition or its baked ABI does not match");
     if (!app) return audit_level_rejected("level transition requires an initialized application");
     const uint64_t board = menu_read_pointer(cpu, app + MENU_APP_BOARD);
-    if (!strncmp(step.from, "initialized/", 12)) {
+    if (!strncmp(step.from, "initialized/", 12) || !strncmp(step.from, "soaked/", 7)) {
         // Explicit warm-load experiments may request another level from the
         // verified old board through the game's own development transition.
-        if (!board || audit_board_level(cpu, board) != step.from + 12)
+        if (!board || audit_board_level(cpu, board) != strchr(step.from, '/') + 1)
             return audit_level_rejected("warm level transition requires the previously verified board");
     } else if (board) {
         return audit_level_rejected("level transition requires a board-free native menu");
@@ -276,6 +282,7 @@ static int audit_parse(screen_audit *audit, const char *spec)
             const audit_step *previous = audit->count ? &audit->steps[audit->count - 1] : NULL;
             const bool warm_source = previous &&
                 ((!strncmp(token, "transition/", 11) && previous->policy[0]) ||
+                 (!strncmp(token, "soaked/", 7) && previous->smoke_kind == 'l' && strcmp(previous->level, level)) ||
                  (!strncmp(token, "initialized/", 12) && !strchr(token, '?') &&
                   previous->level[0] && strcmp(previous->level, level)));
             if (!length || length >= sizeof step->level || hold || step->unchanged || row ||
@@ -285,6 +292,35 @@ static int audit_parse(screen_audit *audit, const char *spec)
                 name.substr(0, 12) != "initialized/" || name.substr(12) != level ||
                 (query != std::string_view::npos && destination.substr(query + 1) != "ui=tutorial-choice/play-through")) return 0;
             strcpy_s(step->level, sizeof step->level, level);
+        } else if (audit->scenario && !strncmp(button, "observe=", 8)) {
+            const auto &previous = audit->steps[audit->count ? audit->count - 1 : 0];
+            const std::string_view source(token), destination(to);
+            const char *value = button + 8;
+            const char kind = *value;
+            const bool from_load = source.substr(0, 12) == "initialized/" && !previous.smoke_kind &&
+                                   source.substr(12) == previous.level;
+            const bool from_entity = (kind == 'p' || kind == 'z') && previous.smoke_kind == kind;
+            if (!audit->count || !previous.level[0] || hold || step->unchanged || row ||
+                (!from_load && !from_entity) ||
+                !kind || value[1] != '/' || (kind != 'l' && kind != 'p' && kind != 'z')) return 0;
+            const char *seconds = value + 2;
+            char *end;
+            const auto duration = strtoul(seconds, &end, 10);
+            if (*seconds < '1' || *seconds > '9' || duration < 1 || duration > 60) return 0;
+            if (kind == 'l') {
+                if (*end || destination.substr(0, 7) != "soaked/" || destination.substr(7) != previous.level) return 0;
+            } else {
+                const char *entity = *end == '/' ? end + 1 : "";
+                const auto length = strlen(entity);
+                const std::string_view prefix = kind == 'p' ? "plant/" : "zombie/";
+                if (!length || length >= sizeof step->entity ||
+                    strspn(entity, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != length ||
+                    destination.substr(0, prefix.size()) != prefix || destination.substr(prefix.size()) != entity) return 0;
+                strcpy_s(step->entity, sizeof step->entity, entity);
+            }
+            step->smoke_seconds = (unsigned)duration;
+            step->smoke_kind = kind;
+            strcpy_s(step->level, sizeof step->level, previous.level);
         } else if (audit->scenario && !strncmp(button, "exercise=", 9)) {
             const char *policy = button + 9;
             const std::string_view source(token), destination(to);
@@ -370,6 +406,9 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
             (!strcmp(screen, "tutorial-choice") && view.modal && focus && !strcmp(focus, "play-through") &&
              menu_read_int(cpu, board + PLAY_BOARD_PHASE) == PLAY_CAMPAIGN_INTRO);
     }
+    if (audit.scenario && name.substr(0, separator) == "soaked")
+        return board && separator != std::string_view::npos && name.substr(separator + 1) == audit_board_level(cpu, board) &&
+            menu_read_int(cpu, board + PLAY_BOARD_PHASE) == PLAY_PLAYING_LEVEL;
     if (name.substr(0, separator) != screen) return false;
     if (separator != std::string_view::npos) {
         const auto label = name.substr(separator + 1);
@@ -812,6 +851,235 @@ static void audit_exercise(screen_audit &audit, const audit_step &step, const ga
     fflush(stdout);
 }
 
+static uint64_t audit_smoke_entry(void *cpu, unsigned offset, const uint32_t (&signature)[4])
+{
+    const auto entry = map_call_entry(offset);
+    return entry && audit_entry_matches(cpu, entry, signature) ? entry : 0;
+}
+
+static void audit_smoke_block(screen_audit &audit, const char *reason)
+{
+    audit_level_rejected(reason);
+    audit.done = -1;
+}
+
+static bool audit_smoke_action(screen_audit &audit, const game_menu_target &action)
+{
+    if (action.action_pc) {
+        const unsigned long long args[] = {action.listener, action.action_argument};
+        return !startup_guest_callback_parallel(audit.cpu, action.action_pc, args, 2);
+    }
+    if (!audit.smoke_tap && action.hit_bounds.w > 0 && action.hit_bounds.h > 0) {
+        audit.smoke_x = (int)(action.hit_bounds.x + action.hit_bounds.w / 2);
+        audit.smoke_y = (int)(action.hit_bounds.y + action.hit_bounds.h / 2);
+        audit.smoke_tap = 2;
+    }
+    return true;
+}
+
+// Call the native callbacks for required board setup without moving a cursor or
+// synthesizing a controller route. Mutate at most one control per frame window.
+static void audit_smoke_setup(screen_audit &audit, const game_menu_view &view, const char *screen)
+{
+    void *cpu = audit.cpu;
+    if (audit.smoke_setup_cooldown) {
+        --audit.smoke_setup_cooldown;
+        return;
+    }
+    const game_menu_target *action = nullptr;
+    if (!strcmp(screen, "plant-select") && !view.chooser_slot_offer && !view.chooser_plant_details) {
+        action = menu_target(&view, 0, 1u << GAME_MENU_X);
+        if (!action) {
+            uint64_t first;
+            const auto count = map_vector_size(cpu, view.owner + CHOOSER_ROSTER, CHOOSER_CARD_SIZE, 1024, &first);
+            for (unsigned i = 0; i < count; ++i) {
+                const auto card = first + i * CHOOSER_CARD_SIZE;
+                if (menu_read_int(cpu, card + CHOOSER_CARD_STATE) != 0) continue;
+                const auto entry = map_call_entry(CHOOSER_CHOOSE_PLANT);
+                const unsigned long long args[] = {view.owner, card};
+                if (!entry || startup_guest_callback_parallel(cpu, entry, args, 2))
+                    return audit_smoke_block(audit, "Native seed selection failed");
+                audit.smoke_setup_cooldown = 12;
+                ++audit.smoke_setup_actions;
+                break;
+            }
+        }
+    } else if (!strcmp(screen, "narration")) {
+        action = menu_target(&view, 0, 1u << GAME_MENU_A);
+    } else if (!strcmp(screen, "tutorial-choice") || !strcmp(screen, "turbo-tutorial")) {
+        const auto &focus = view.focus.nodes[view.focus.selected];
+        if (focus.target.enabled) action = &focus.target;
+    }
+    if (action) {
+        if (!audit_smoke_action(audit, *action)) return audit_smoke_block(audit, "Native board setup callback failed");
+        audit.smoke_setup_cooldown = 12;
+        ++audit.smoke_setup_actions;
+    }
+    if (audit.smoke_setup_actions >= 48) audit_smoke_block(audit, "Native board setup action budget exhausted");
+}
+
+static bool audit_smoke_has_no_plant_food(void *cpu, uint64_t group)
+{
+    // The native eligibility check first handles transient conditions, then
+    // delegates to the plant framework. Only a constant-false implementation
+    // establishes that this framework has no Plant Food action.
+    uint64_t members;
+    if (map_vector_size(cpu, group + 0x88, sizeof(uint64_t), 32, &members) != 1) return false;
+    const auto plant = menu_reflected_object(cpu, members);
+    const auto framework = plant ? menu_read_pointer(cpu, plant + 0x80) : 0;
+    const auto vtable = framework ? menu_read_pointer(cpu, framework) : 0;
+    const auto entry = vtable ? menu_read_pointer(cpu, vtable + 0x140) : 0;
+    if (!startup_has_code(entry)) return false;
+    uint32_t code[2];
+    memcpy(code, startup_host_ptr(cpu, entry), sizeof code);
+    return (code[0] == 0x2a1f03e0 || code[0] == 0x52800000) && code[1] == 0xd65f03c0;
+}
+
+static bool audit_smoke_plant(screen_audit &audit, const audit_step &step, uint64_t board, int column, int row, bool &ready)
+{
+    void *cpu = audit.cpu;
+    // Native name-based placement loads the plant's resource groups before creating it.
+    const auto plant = audit_smoke_entry(cpu, 0x9ba89c, {0xd10243ff, 0xa90467fa, 0xa9055ff8, 0xa90657f6});
+    const auto manager = menu_read_pointer(cpu, kGuestModules[2].base + PLAY_PLANT_MANAGER);
+    if (!plant || !manager || !map_call_entry(PLAY_PLANT_AT_CELL))
+        return audit_level_rejected("Plant placement ABI/translation unavailable");
+    const auto group = gameplay_plant_at_cell(cpu, (unsigned)column, (unsigned)row);
+    if (!audit.smoke_plant_wait) {
+        if (group) return audit_level_rejected("Plant fixture cell is occupied");
+        const size_t length = strlen(step.entity);
+        alignas(8) unsigned char name[24] = {};
+        if (length < 23) {
+            name[0] = (unsigned char)(length * 2);
+            memcpy(name + 1, step.entity, length);
+        } else {
+            const uint64_t value[] = {((length + 16) & ~15ull) | 1, length, startup_guest_ptr(cpu, step.entity)};
+            memcpy(name, value, sizeof name);
+        }
+        const unsigned long long args[] = {manager, startup_guest_ptr(cpu, name), (unsigned)column, (unsigned)row, 1};
+        unsigned long long placed = 0;
+        if (startup_guest_callback_parallel(cpu, plant, args, 5, &placed) || !placed)
+            return audit_level_rejected("Native placement did not create the requested plant on this fixture");
+        audit.smoke_plant_wait = 1;
+        printf("audit progress: created %s cell=%d,%d; waiting for board registration\n", step.entity, column, row);
+        fflush(stdout);
+        return true;
+    }
+    if (!group) {
+        if (++audit.smoke_plant_wait < 32) return true;
+        return audit_level_rejected("Native placement never registered at the requested cell");
+    }
+    printf("audit progress: planted %s cell=%d,%d\n", step.entity, column, row);
+    if (audit_smoke_has_no_plant_food(cpu, group)) {
+        printf("audit progress: plant food not applicable %s\n", step.entity);
+    } else {
+        const auto set_food = audit_smoke_entry(cpu, 0xaa390c, {0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd});
+        // The position-based release handler calls this routine after resolving the cell's group.
+        const auto apply_food = audit_smoke_entry(cpu, 0xc35488, {0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd});
+        const unsigned long long supply[] = {board, 1}, target[] = {group};
+        unsigned long long accepted = 0;
+        const char *reason = nullptr;
+        if (!set_food || !apply_food) {
+            reason = "ABI or translation unavailable";
+        } else if (startup_guest_callback_parallel(cpu, set_food, supply, 2)) {
+            return audit_level_rejected("Native Plant Food supply callback faulted");
+        } else if ((menu_read_int(cpu, board + PLAY_BOARD_FOOD_COUNT) & 255) != 1) {
+            reason = "board rejected the one-unit setup";
+        } else if (startup_guest_callback_parallel(cpu, apply_food, target, 1, &accepted)) {
+            return audit_level_rejected("Native Plant Food activation callback faulted");
+        } else if (!(accepted & 1) || (menu_read_int(cpu, board + PLAY_BOARD_FOOD_COUNT) & 255) != 0) {
+            reason = "native activation did not consume Plant Food";
+        }
+        if (reason) printf("audit progress: plant food unverified %s reason=%s\n", step.entity, reason);
+        else printf("audit progress: fed %s\n", step.entity);
+    }
+    fflush(stdout);
+    ready = true;
+    return true;
+}
+
+static bool audit_smoke_zombie(screen_audit &audit, const audit_step &step, uint64_t board, int row)
+{
+    void *cpu = audit.cpu;
+    const auto lookup = audit_smoke_entry(cpu, 0x5e5924, {0xa9bc5ff8, 0xa90157f6, 0xa9024ff4, 0xa9037bfd});
+    const auto spawn = audit_smoke_entry(cpu, 0xaafe4c, {0xd102c3ff, 0xa90667fa, 0xa9075ff8, 0xa90857f6});
+    const auto registry = menu_read_pointer(cpu, kGuestModules[2].base + 0x256a620);
+    if (!lookup || !spawn || !registry) return audit_level_rejected("Zombie lookup or spawn ABI/translation unavailable");
+    const size_t length = strlen(step.entity);
+    alignas(8) unsigned char name[24] = {};
+    if (length < 23) {
+        name[0] = (unsigned char)(length * 2);
+        memcpy(name + 1, step.entity, length);
+    } else {
+        const uint64_t value[] = {((length + 16) & ~15ull) | 1, length, startup_guest_ptr(cpu, step.entity)};
+        memcpy(name, value, sizeof name);
+    }
+    const unsigned long long find[] = {registry + 8, startup_guest_ptr(cpu, name)};
+    unsigned long long record = 0, zombie = 0;
+    if (startup_guest_callback_result(cpu, lookup, find, 2, &record) || !record || record == registry + 0x10)
+        return audit_level_rejected("Zombie TypeName is absent from the native registry");
+    const unsigned long long args[] = {board, record + 0x38, (unsigned)row};
+    if (startup_guest_callback_parallel(cpu, spawn, args, 3, &zombie) || !zombie)
+        return audit_level_rejected("Native spawn did not create the requested zombie on this fixture");
+    printf("audit progress: spawned %s row=%d\n", step.entity, row);
+    fflush(stdout);
+    return true;
+}
+
+static void audit_content_smoke(screen_audit &audit, const audit_step &step, const game_menu_view &view,
+                                const char *screen, uint64_t board, int phase)
+{
+    void *cpu = audit.cpu;
+    if (!board || audit_board_level(cpu, board) != step.level || (audit.smoke_board && audit.smoke_board != board))
+        return audit_smoke_block(audit, "Requested board went away during the gameplay observation");
+    if (phase != PLAY_PLAYING_LEVEL || view.modal) {
+        if (audit.smoke_started) return audit_smoke_block(audit, "Active gameplay ended before the observation window elapsed");
+        if (!strcmp(screen, "level-award") || !strcmp(screen, "level-defeat"))
+            return audit_smoke_block(audit, "Level advanced to an outcome before active gameplay was observed");
+        return audit_smoke_setup(audit, view, screen);
+    }
+    const auto pause = menu_read_pointer(cpu, board + PLAY_BOARD_PAUSE_REGISTRY);
+    const unsigned long long pause_args[] = {pause};
+    if (pause && menu_query(cpu, PLAY_BOARD_ANY_PAUSED, pause_args, 1)) {
+        if (audit.smoke_started) audit_smoke_block(audit, "Native board paused during the gameplay observation");
+        return;
+    }
+    if (!audit.smoke_started) {
+        if (!startup_menu_layout_supported(cpu) || startup_current_thread(cpu) != &startup.main_thread)
+            return audit_smoke_block(audit, "Unsupported guest layout or game thread");
+        const int columns = menu_read_int(cpu, board + PLAY_BOARD_DIMENSIONS);
+        const int rows = menu_read_int(cpu, board + PLAY_BOARD_DIMENSIONS + 4);
+        if (columns < 1 || rows < 1) return audit_smoke_block(audit, "Requested board has no initialized grid");
+        const unsigned cell = (audit.smoke_slot + (columns / 3) * rows + rows / 2) % (columns * rows);
+        if (step.smoke_kind == 'p') {
+            bool ready = false;
+            audit.smoke_board = board;
+            if (!audit_smoke_plant(audit, step, board, cell / rows, cell % rows, ready)) audit.done = -1;
+            if (!ready) return;
+        }
+        if (step.smoke_kind == 'z' && !audit_smoke_zombie(audit, step, board, cell % rows)) audit.done = -1;
+        if (audit.done) return;
+        printf("audit progress: observing %s for %u seconds\n", step.to, step.smoke_seconds);
+        fflush(stdout);
+        audit.smoke_board = board;
+        audit.smoke_started = audit_clock_us();
+    }
+    ++audit.smoke_frames;
+    const auto elapsed = audit_clock_us() - audit.smoke_started;
+    if (elapsed < step.smoke_seconds * 1000000ull || audit.smoke_frames < 2) return;
+    printf("audit progress: observed %s active_ms=%llu frames=%u\n", step.to, elapsed / 1000, audit.smoke_frames);
+    printf("audit reached: %s\n", step.to);
+    fflush(stdout);
+    ++audit.smoke_slot;
+    audit.smoke_started = 0;
+    audit.smoke_frames = 0;
+    audit.smoke_plant_wait = 0;
+    if (step.smoke_kind == 'l') {
+        audit.smoke_board = 0;
+        audit.smoke_setup_actions = audit.smoke_setup_cooldown = audit.smoke_slot = 0;
+    }
+    if (++audit.next == audit.count) audit.done = 1;
+}
+
 static void audit_menu(void *context, const game_menu_view *view, uint64_t selected, int active)
 {
     (void)active;
@@ -881,6 +1149,10 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
         fflush(stdout);
     }
     const audit_step *step = &audit->steps[audit->next];
+    if (step->smoke_kind) {
+        audit_content_smoke(*audit, *step, *view, screen, board, phase);
+        return;
+    }
     if (step->policy[0]) {
         audit_exercise(*audit, *step, *view, screen, focus, board, phase);
         return;
@@ -889,7 +1161,8 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
         (!strcmp(screen, "gameplay") || !strcmp(screen, "plant-select") || !strcmp(screen, "narration") ||
          !strcmp(screen, "tutorial-choice"))) {
         const auto actual = audit_board_level(audit->cpu, board);
-        const bool previous_board = !strncmp(step->from, "initialized/", 12) && actual == step->from + 12;
+        const bool previous_board = ((!strncmp(step->from, "initialized/", 12) || !strncmp(step->from, "soaked/", 7)) &&
+                                     actual == strchr(step->from, '/') + 1);
         if (!actual.empty() && actual != step->level && !previous_board) {
             printf("audit scenario rejected: expected %s, actual %.*s\n", step->level, (int)actual.size(), actual.data());
             fflush(stdout);
@@ -990,6 +1263,18 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
     }
     audit->row_cooldown = 0;
     const audit_step *step = &audit->steps[audit->next];
+    if (step->smoke_kind) {
+        if (audit->smoke_tap) {
+            auto *event = game_input_push(queue, GAME_INPUT_TOUCH, audit->smoke_tap == 2 ? GAME_TOUCH_DOWN : GAME_TOUCH_UP);
+            if (event) {
+                event->x = event->previous_x = audit->smoke_x;
+                event->y = event->previous_y = audit->smoke_y;
+                event->time = queue->menu_pad.time;
+                --audit->smoke_tap;
+            }
+        }
+        return;
+    }
     if (step->policy[0]) {
         if (audit->policy_cooldown || !audit->policy_button) return;
         const auto button = audit->policy_button;

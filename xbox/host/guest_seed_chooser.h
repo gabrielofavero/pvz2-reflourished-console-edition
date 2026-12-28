@@ -31,6 +31,7 @@ enum {
     CHOOSER_FOCUS_BOOST, CHOOSER_FOCUS_HEART,
 };
 static_assert(CHOOSER_FOCUS_HEART < GAME_MENU_FOCUS_SLOTS);
+static constexpr unsigned CHOOSER_DETAILS_BACK_BUTTONS = (1u << GAME_MENU_B) | (1u << GAME_MENU_Y);
 
 static uint64_t chooser_roster_card(void *cpu, uint64_t chooser, uint64_t packet)
 {
@@ -101,8 +102,8 @@ static game_menu_target chooser_button(void *cpu, const game_menu_view *view, ui
     return chooser_tap(view, button, widget, native_bounds, source, dest);
 }
 
-static void chooser_capture_buttons(void *cpu, game_menu_view *view, uint64_t chooser,
-                                    game_menu_rect origin, const int32_t *source, const int32_t *dest)
+static void chooser_capture_panel_buttons(void *cpu, game_menu_view *view, uint64_t chooser,
+                                          game_menu_rect origin, const int32_t *source, const int32_t *dest)
 {
     const struct { int offset; unsigned button; } controls[] = {
         {CHOOSER_BUTTON_ROCK, GAME_MENU_X},
@@ -114,6 +115,10 @@ static void chooser_capture_buttons(void *cpu, game_menu_view *view, uint64_t ch
         if (control.offset == CHOOSER_BUTTON_ROCK) action.inline_glyph = GAME_MENU_INLINE_ROCK;
         menu_register_control(view, action, view->surface);
     }
+}
+
+static void chooser_capture_hud(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
+{
     static const struct { const char *name; unsigned button; bool compact; } hud[] = {
         {"UIZenGarden", GAME_MENU_LB, true},
         {"UIAlmanac", GAME_MENU_RB, true},
@@ -131,13 +136,17 @@ static void chooser_capture_buttons(void *cpu, game_menu_view *view, uint64_t ch
             menu_register_control(view, action, view->surface);
         }
     }
+}
 
+static game_menu_target chooser_view_toggle(void *cpu, const game_menu_view *view,
+                                            const int32_t *source, const int32_t *dest)
+{
     // The HUD toggle has its own anchored hit rectangle.
-    const uint64_t zombies = map_hud_widget(cpu, "UIViewBoardOrZombies");
+    const uint64_t toggle = map_hud_widget(cpu, "UIViewBoardOrZombies");
     game_menu_rect bounds;
-    if (zombies && map_hud_bounds(cpu, zombies, &bounds, GAME_HUD_UI_ANCHORED_BOUNDS) &&
-        gameplay_hud_hit(cpu, zombies, bounds))
-        menu_register_control(view, chooser_tap(view, GAME_MENU_VIEW, zombies, bounds, source, dest), view->surface);
+    if (!toggle || !map_hud_bounds(cpu, toggle, &bounds, GAME_HUD_UI_ANCHORED_BOUNDS) ||
+        !gameplay_hud_hit(cpu, toggle, bounds)) return {};
+    return chooser_tap(view, GAME_MENU_VIEW, toggle, bounds, source, dest);
 }
 
 static game_menu_target chooser_details_button(void *cpu, const game_menu_view *view, uint64_t chooser,
@@ -265,9 +274,25 @@ static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int
 {
     const uint64_t base = kGuestModules[2].base;
     const uint64_t chooser = map_hud_widget(cpu, "UISeedChooser");
-    if (!chooser || menu_read_pointer(cpu, chooser + 0x10) != base + CHOOSER_BASE_TABLE ||
-        !(menu_read_int(cpu, chooser + CHOOSER_VISIBLE_FLAGS) & 1) ||
-        (menu_read_int(cpu, chooser + CHOOSER_STATE) | 1) == 3) return false;
+    if (!chooser || menu_read_pointer(cpu, chooser + 0x10) != base + CHOOSER_BASE_TABLE) return false;
+
+    const bool picker_visible = (menu_read_int(cpu, chooser + CHOOSER_VISIBLE_FLAGS) & 1) &&
+        (menu_read_int(cpu, chooser + CHOOSER_STATE) | 1) != 3;
+    if (!picker_visible) {
+        // The native toggle stays actionable while the chooser panel is hidden in View Lawn.
+        auto toggle = chooser_view_toggle(cpu, view, source, dest);
+        menu_register_control(view, toggle, view->surface);
+        if (!view->target_count) return false;
+
+        view->screen = "plant-select-lawn";
+        view->owner = view->input_owner = chooser;
+        view->modal = 1;
+        toggle.button = GAME_MENU_B;
+        toggle.hide_prompt = 1;
+        menu_register_control(view, toggle, view->surface);
+        chooser_capture_hud(cpu, view, source, dest);
+        return true;
+    }
 
     view->screen = "plant-select";
     view->owner = view->input_owner = chooser;
@@ -361,7 +386,9 @@ static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int
     } else {
         chooser_capture_plant_focus(cpu, view, chooser, details_mode, origin, source, dest);
     }
-    chooser_capture_buttons(cpu, view, chooser, origin, source, dest);
+    chooser_capture_panel_buttons(cpu, view, chooser, origin, source, dest);
+    chooser_capture_hud(cpu, view, source, dest);
+    menu_register_control(view, chooser_view_toggle(cpu, view, source, dest), view->surface);
     return true;
 }
 
@@ -386,7 +413,7 @@ static int chooser_focus_bank_card(void *cpu, uint64_t chooser, uint64_t slot)
     return chooser_preview_card(cpu, chooser, slot);
 }
 
-static uint64_t chooser_grid_edge_card(void *cpu, const game_menu_view &view, bool right)
+static uint64_t chooser_grid_left_card(void *cpu, const game_menu_view &view)
 {
     if (!view.row_count) return 0;
     const auto &row = view.rows[0];
@@ -402,13 +429,12 @@ static uint64_t chooser_grid_edge_card(void *cpu, const game_menu_view &view, bo
         const uint64_t card = first + i * CHOOSER_CARD_SIZE;
         if (!menu_read_pointer(cpu, card + CHOOSER_CARD_PACKET)) continue;
         const float x = menu_read_float(cpu, card);
-        const float side = right ? -x : x;
         const float y = menu_read_float(cpu, card + 4);
         const float distance = y >= first_visible && y < last_visible ? y - first_visible :
             last_visible - first_visible + fabsf(y - first_visible);
-        if (side > edge || (side == edge && distance >= best_distance)) continue;
+        if (x > edge || (x == edge && distance >= best_distance)) continue;
         best = card;
-        edge = side;
+        edge = x;
         best_distance = distance;
     }
     return best;
@@ -433,7 +459,7 @@ static int chooser_return_to_grid(void *cpu, const game_menu_view &view, game_me
     chooser_clear_bank_focus();
     startup.chooser_pending_remove = 0;
     startup.menu_activity = 1;
-    return chooser_focus_grid_card(cpu, view, selection, chooser_grid_edge_card(cpu, view, false));
+    return chooser_focus_grid_card(cpu, view, selection, chooser_grid_left_card(cpu, view));
 }
 
 static void chooser_clear_plant_focus()
@@ -536,7 +562,7 @@ static int chooser_leave_plant_details(void *cpu, const game_menu_view &view, ga
 static int chooser_update_plant_details(void *cpu, const game_menu_view &view, game_menu_intent intent,
                                         game_menu_selection &selection)
 {
-    const bool back = (intent.pressed & (1u << GAME_MENU_B)) != 0;
+    const bool back = (intent.pressed & CHOOSER_DETAILS_BACK_BUTTONS) != 0;
     if (back || !view.focus.selected) return chooser_leave_plant_details(cpu, view, selection, back);
     if (intent.pressed & (1u << GAME_MENU_A)) {
         startup.menu_tap_owner = view.input_owner;
@@ -544,16 +570,6 @@ static int chooser_update_plant_details(void *cpu, const game_menu_view &view, g
         startup.menu_tap_button = GAME_MENU_A;
         startup.menu_activity = 1;
     } else {
-        const auto &focus = view.focus;
-        if (intent.step > 0 && focus.selected != CHOOSER_FOCUS_HEART && !focus.nodes[focus.selected].right) {
-            const uint64_t card = chooser_grid_edge_card(cpu, view, true);
-            if (card) {
-                chooser_clear_plant_focus();
-                chooser_clear_bank_focus();
-                startup.menu_activity = 1;
-                return chooser_focus_grid_card(cpu, view, selection, card);
-            }
-        }
         chooser_move_focus(view, intent);
     }
     return 1;
@@ -638,7 +654,7 @@ static int menu_update_seed_chooser(void *cpu, const game_menu_view *view, game_
     const auto &row = view->rows[0];
     const uint64_t next = chooser_step(cpu, chooser, row.widget, intent.adjust, intent.step);
     if (!view->chooser_slot_offer && next == row.widget && !intent.step && intent.adjust < 0) {
-        const uint64_t edge = chooser_grid_edge_card(cpu, *view, false);
+        const uint64_t edge = chooser_grid_left_card(cpu, *view);
         if (edge && menu_read_float(cpu, edge) == menu_read_float(cpu, row.widget)) {
             const uint64_t slot = chooser_bank_card(cpu, chooser, 0);
             if (slot) return chooser_focus_bank_card(cpu, chooser, slot);

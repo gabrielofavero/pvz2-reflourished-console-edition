@@ -985,6 +985,7 @@ static void menu_capture_confirmation(void *cpu, game_menu_view *view, const int
 #include "guest_zen_garden.h"
 #include "guest_almanac.h"
 #include "guest_store.h"
+#include "guest_danger_room.h"
 
 static bool menu_transition_active(void *cpu, uint64_t manager)
 {
@@ -1059,6 +1060,19 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
         if (!title && menu_capture_store(cpu, view, modal, source, dest)) return;
         if (!title && menu_capture_almanac(cpu, view, modal, source, dest)) return;
         if (!title && menu_capture_zen(cpu, view, app, modal, source, dest)) return;
+        if (!title) {
+            const uint64_t room = menu_has_type(cpu, modal, DANGER_ROOM_TYPE) ? modal :
+                menu_find_child(cpu, manager, DANGER_ROOM_TYPE, -1);
+            if (room) {
+                // Pause, narration and purchase dialogs can cover the card screen between waves.
+                const uint64_t results = menu_read_pointer(cpu, room + DANGER_ROOM_RESULTS);
+                const uint64_t overlay = modal == room || modal == results ? 0 : modal;
+                view->owner = view->input_owner = overlay;
+                view->modal = overlay != 0;
+                menu_capture_game_dialog(cpu, view, app, overlay, source, dest);
+                if (view->owner || menu_capture_danger_room(cpu, view, room, source, dest)) return;
+            }
+        }
         if (!title && !board && menu_capture_event_details(cpu, view, modal, source, dest)) return;
         if (!title && board) {
             menu_capture_game_dialog(cpu, view, app, modal, source, dest);
@@ -1493,7 +1507,7 @@ static int startup_update_main_menu(void *cpu)
         else if (pause)
             startup.input.pause_requested = true;
         const bool leave_plant_details = view.chooser_plant_details && touch.owner == view.input_owner &&
-                                         (intent.pressed & (1u << GAME_MENU_B));
+                                         (intent.pressed & CHOOSER_DETAILS_BACK_BUTTONS);
         if (leave_plant_details || touch.owner != view.input_owner || startup.input.count ||
             (!touch.automatic && touch.button != GAME_MENU_BUTTONS && (!pad->enabled || touch.device != pad->device)))
             touch.action = GAME_TOUCH_CANCEL;
@@ -1581,7 +1595,7 @@ static int startup_update_main_menu(void *cpu)
             chooser_clear_plant_focus();
             return chooser_return_to_grid(cpu, view, *selection);
         }
-        constexpr unsigned detail_buttons = (1u << GAME_MENU_A) | (1u << GAME_MENU_B);
+        constexpr unsigned detail_buttons = (1u << GAME_MENU_A) | CHOOSER_DETAILS_BACK_BUTTONS;
         if (view.chooser_plant_details &&
             (!view.focus.selected || intent.step || intent.adjust || (intent.pressed & detail_buttons)))
             return chooser_update_plant_details(cpu, view, intent, *selection);
@@ -1629,6 +1643,11 @@ static int startup_update_main_menu(void *cpu)
     if (view.almanac.tab) return menu_update_almanac(cpu, view, intent);
     if (view.selection_group == GAME_MENU_LIST_STORE) return menu_update_store(cpu, view, intent, selection);
     if (view.selection_group == GAME_MENU_LIST_ARCADE_LEVELS) return menu_update_arcade(cpu, view, intent, selection);
+    if (view.selection_group == GAME_MENU_LIST_DANGER_ROOM) {
+        selection->selected = game_menu_step(&view, selected, intent.adjust);
+        startup.menu_activity = selection->selected != selected;
+        return 1;
+    }
     if (game_menu_event_track(view.selection_group))
         return menu_update_event_track(cpu, view, intent, selection);
     if (view.selection_group == GAME_MENU_LIST_CHOOSER)
@@ -1712,9 +1731,13 @@ static bool menu_tap_point(void *cpu, uint64_t owner, uint64_t widget, unsigned 
         startup.level_map_selected : view.selection_group == GAME_MENU_LIST_CHOOSER ||
         view.selection_group == GAME_MENU_LIST_ARCADE_LEVELS ?
         view.preferred_row : startup.menu_selections[view.selection_group].selected;
+    const unsigned row = game_menu_row_index(&view, selected);
+    // The room selects a face-up card on touch down and then exposes its Accept button.
+    if (release && button == GAME_MENU_A && view.selection_group == GAME_MENU_LIST_DANGER_ROOM &&
+        row < view.row_count && view.rows[row].id == widget)
+        return game_menu_hit(view.rows[row].bounds, x, y);
     const game_menu_target *action = menu_target(&view, selected, 1u << button);
     if (!action || action->widget != widget) return false;
-    const unsigned row = game_menu_row_index(&view, selected);
     const bool item_action = row < view.row_count && action == &view.rows[row].action;
     const game_menu_rect bounds = item_action && view.selection_group != GAME_MENU_LIST_SETTINGS &&
                                  view.selection_group != GAME_MENU_LIST_CHOOSER ?

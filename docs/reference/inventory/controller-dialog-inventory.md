@@ -27,7 +27,7 @@ collectible notes and links to the campaign narration catalog.
 
 Sources and replay routes are in the [main menu adapter](../../../xbox/host/guest_main_menu.h),
 [title overlay renderer](../../../xbox/host/game_mouse_cursor.h),
-[main menu controller plan](../../plans/done/main-menu-controller.md) and
+[main menu controller plan](../../plans/done/2026-12-14-main-menu-controller.md) and
 [screen audit manifest](../../../scripts/screen-audit-routes.json).
 
 ## Gameplay, objectives and rewards
@@ -80,7 +80,7 @@ See the [gameplay dialog adapter](../../../xbox/host/guest_game_dialog.h),
 See the [seed chooser](../../../xbox/host/guest_seed_chooser.h),
 [gameplay dialogs](../../../xbox/host/guest_game_dialog.h),
 [Store](../../../xbox/host/guest_store.h) and [Zen Garden](../../../xbox/host/guest_zen_garden.h)
-adapters and the [UI improvement record](../../plans/done/ui-improvement-pack-1.md).
+adapters and the [UI improvement record](../../plans/done/2026-12-16-ui-improvement-pack-1.md).
 
 ## Map, activities, Almanac and Arcade
 
@@ -115,7 +115,7 @@ adapters.
 
 See the [narration adapter](../../../xbox/host/guest_game_dialog.h),
 [tutorial advice adapter](../../../xbox/host/guest_tutorial_advice.h),
-[tutorial coverage catalog](../../plans/done/controller-tutorial-coverage.md) and
+[tutorial coverage catalog](../../plans/done/2026-12-17-controller-tutorial-coverage.md) and
 [narration transition fixture](../../../tools/test-narration-transition.cpp).
 
 ## Shared fallback and coverage boundaries

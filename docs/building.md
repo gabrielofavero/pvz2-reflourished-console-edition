@@ -240,6 +240,92 @@ read while the app is running. JIT-enabled builds append to
 
 ## Detached compatibility audits
 
+### Content smoke campaign
+
+The functional campaign uses the silent desktop audit probe. After refreshing
+the probe for your cached guest, dot-source `dev.ps1` and use a disposable
+checkpoint. A matching canonical v2 inventory avoids repeating discovery.
+
+```powershell
+. .\dev.ps1
+run-audit
+```
+
+`run-audit` starts the entire content smoke campaign in the detached supervisor
+and follows it from the terminal. It displays the current case, percentage,
+pass/fail/blocked counts, and a rough ETA once the inventory is ready. It uses
+`out/tutorial-fixtures/day2` by default. Supply `-ProfileRoot` for a different
+checkpoint, `-InventoryFile` to reuse an inventory, or `-ZombieSeconds` to change
+the observation window.
+
+Press Ctrl+C to request a stop and return to PowerShell. When you run
+`run-audit` again, choose Resume to keep finished cases, or Restart for a fresh
+run with a new report. The interrupted case or batch can replay. Closing the
+terminal leaves the supervisor running, and Resume can reconnect to it.
+The terminal prints the run ID and report path.
+
+```powershell
+. .\dev.ps1
+.\scripts\build-audit-probe.ps1 -OutputName aotprobe-content-smoke.exe
+$fixture = 'out/tutorial-fixtures/day2'
+$inventory = '<inventory run path>/cases/inventory/1/inventory.json'
+
+audit-game -Suite content-smoke -PlanOnly -ProfileRoot $fixture -InventoryFile $inventory
+audit-game -Suite content-smoke -Case calibration -ProfileRoot $fixture -InventoryFile $inventory
+```
+
+For a few-hour session, pick one scope per run and reuse the same inventory
+and fixture for every part. The table gives a nine-run schedule for the
+December 27 inventory. Run each part once and advance after it finishes.
+
+| Focus | Scope arguments | Runs | Estimated time per run |
+|---|---|---:|---|
+| World levels | `-Focus worlds -Parts 3 -Part 1` through `-Part 3` | 3 | 1½–2½ hours |
+| Minigames | `-Focus minigames` | 1 | 10–30 minutes |
+| Plants and Plant Food | `-Focus plants` | 1 | 1½–2½ hours |
+| Zombies | `-Focus zombies -Parts 4 -Part 1` through `-Part 4` | 4 | 2–3 hours |
+
+The estimates assume three-second zombie windows and working batches. Native
+failures or mode setup timeouts can add individual retries.
+
+```powershell
+audit-game -Suite content-smoke -Focus worlds -Parts 3 -Part 1 `
+  -ProfileRoot $fixture -InventoryFile $inventory
+```
+
+Use `-PlanOnly` with the same scope arguments to see the case IDs, observation
+budget and planned boots for that part. Use the same `-Parts` value throughout
+a focus for a complete set of non-overlapping runs. Each part gets an independent
+report and run ID. Keep the scope arguments when rerunning a batch ID with
+`-Case`, or pass its exported rerun manifest. Omitting scope arguments runs the
+entire campaign in a single job.
+
+Omit `-InventoryFile` on an executable run to regenerate the frozen inventory
+inside that run. An unscoped `-Case calibration` selects one world load, one plant and Plant
+Food, one zombie, and one Arcade representative. Check that report before
+starting the campaign. Use `-Case <id>` with IDs from `coverage.json` to reproduce
+specific obligations in independent guest sessions. World and minigame cases
+observe ten seconds of active gameplay. The zombie window accepts 1–60 seconds.
+Plant placement earns its own result. The Plant Food result records a consumed
+activation, a confirmed lack of ability, or an unverified activation.
+The campaign batches compatible cases to amortize guest startup and retries
+unfinished obligations separately. The desktop executable is a development
+tool. The Xbox package contains no content smoke entry point.
+
+```powershell
+audit-game -Action Status -RunId '<run-id>'
+audit-game -Action Report -RunId '<run-id>'
+audit-game -Action Cancel -RunId '<run-id>'
+audit-game -Action Resume -RunId '<run-id>'
+```
+
+Return the run ID and `report.md` when the campaign finishes. `coverage.json`
+records the plant and zombie definitions, aliases, map sources, deduplicated
+minigame memberships, and evidence or present blocker for each obligation.
+See the [campaign scope and inventory](plans/in-progress/2026-12-20-automated-compatibility-audit.md#content-smoke-campaign).
+
+### Runner commands
+
 The audit runner provides a Windows PowerShell 5.1-compatible entry point and requires
 Python 3.10 or later (already required by setup). It never builds or deploys
 missing prerequisites. Dot-source from any directory; custom work roots use

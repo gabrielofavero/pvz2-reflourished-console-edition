@@ -21,10 +21,11 @@ from datetime import datetime, timezone
 
 import audit_process as process
 from scenario_catalog import generate_level_cases, load_catalog, native_level_id, profile_progress
+from content_smoke import content_plan, content_scope
 from mechanic_catalog import SOURCES as MECHANIC_SOURCES, mechanic_plan, mechanic_coverage
 from audit_triage import artifacts as triage_artifacts, attempt_events, baseline_snapshot, build_triage, stable_hash, identity_matches
 
-SWEEP_SUITES = {'all-level-load', 'all-level-play'}
+SWEEP_SUITES = {'all-level-load', 'all-level-play', 'content-smoke'}
 LOCAL_CASE_SUITES = SWEEP_SUITES | {'mechanics', 'full'}
 SCENARIO_SUITES = LOCAL_CASE_SUITES | {'scenario'}
 BROAD_SUITES = SWEEP_SUITES | {'full'}
@@ -324,6 +325,35 @@ def publish(run, status=None, manifest=None):
     won = {level for c in direct for level in latest.get(c['id'], {}).get('won_levels', [])}
     lost = {level for c in direct for level in latest.get(c['id'], {}).get('lost_levels', [])}
     transitioned = {m[11:] for c in direct for m in latest.get(c['id'], {}).get('milestones', []) if m.startswith('transition/')}
+    content_cases = [c for c in cases if c.get('content_smoke')]
+    content_counts = {k: 0 for k in counts}
+    content_categories = {}
+    plants, food_counts = {}, {}
+    settled = 0
+    for case in content_cases:
+        result = latest.get(case['id'], {})
+        outcome = result.get('outcome', 'not-run')
+        category = case['content_smoke']['category']
+        categories = content_categories.setdefault(category, {})
+        categories[outcome] = categories.get(outcome, 0) + 1
+        content_counts[outcome] += 1
+        settled += outcome in DONE or bool(result.get('case_local'))
+        if category == 'plant':
+            placement, food_state, _ = plant_observation(result.get('content_observations', ()), case['content_smoke']['target'])
+            plants[case['id']] = dict(plant_placement='verified' if placement else 'not-observed', plant_food=food_state)
+            food_counts[food_state] = food_counts.get(food_state, 0) + 1
+    smoke_plan = manifest['config'].get('ContentSmokePlan')
+    scope = smoke_plan.get('scope') if smoke_plan else None
+    if scope:
+        s['content_scope'] = dict(scope, selected=len(content_cases), outcomes=content_counts, settled=settled,
+                                  planned_boots=smoke_plan['planned_boots'],
+                                  observation_seconds=smoke_plan['selected_observation_seconds'])
+    smoke_report = dict(smoke_plan, outcomes=content_counts, by_category=content_categories,
+                        plant_placement_verified=sum(p['plant_placement'] == 'verified' for p in plants.values()),
+                        plant_food=food_counts) if smoke_plan else None
+    if content_cases:
+        played.update(m[7:] for case in content_cases if latest.get(case['id'], {}).get('outcome') == 'passed'
+                      for m in latest[case['id']].get('milestones', []) if m.startswith('soaked/'))
     verified_routes = sum(latest.get(c['id'], {}).get('outcome') == 'passed' for c in routes)
     inventory_summary = latest.get('inventory', {}).get('inventory') if is_inventory or is_sweep else None
     performance = performance_summary(attempts, manifest['config'])
@@ -342,7 +372,8 @@ def publish(run, status=None, manifest=None):
         discovered_levels=inventory_summary['coverage']['level_records'] if inventory_summary else denominator.get('level_records'),
         discovered_features=inventory_summary['coverage']['feature_candidates'] if inventory_summary else denominator.get('feature_candidates'),
         planned_routes=len(routes), verified_routes=verified_routes, outcomes=counts,
-        inventory=inventory_summary, mechanics=mechanic_report, full_plan=manifest['config'].get('FullPlan'), coverage_detail=detail,
+        inventory=inventory_summary, mechanics=mechanic_report, full_plan=manifest['config'].get('FullPlan'),
+        content_smoke=smoke_report, coverage_detail=detail,
         xbox_assessments=[r['xbox_assessment'] for r in attempts if r.get('xbox_assessment')],
         level_obligations_planned=sum(c.get('inventory_object') is not None and c.get('suite_origin') != 'mechanic' for c in cases),
         level_obligations_setup_blocked=sum(bool(c.get('setup_dependency')) and c.get('inventory_object') is not None and c.get('suite_origin') != 'mechanic' for c in cases),
@@ -356,6 +387,9 @@ def publish(run, status=None, manifest=None):
                           execution_kind=c.get('execution_kind'), fixture_kind=c.get('fixture_kind'),
                           setup_dependency=c.get('setup_dependency'), inventory_object=c.get('inventory_object'),
                           stage_expectations=c.get('stage_expectations'), policy=c.get('policy'),
+                          content_smoke=c.get('content_smoke'), batch_members=c.get('batch_members'),
+                          content_batch=c.get('content_batch'), content_observations=latest.get(c['id'], {}).get('content_observations', []),
+                          **plants.get(c['id'], {}),
                           source_route=c.get('source_route'), mechanic_claims=c.get('claims', []),
                           inventory_candidates=c.get('inventory_candidates', []), exploration_seed=c.get('exploration_seed'),
                           repetition_group=c.get('repetition_group'),
@@ -390,10 +424,14 @@ def publish(run, status=None, manifest=None):
         f"Stage: {s.get('stage', 'starting')}; input preparation bytes: {s.get('input_bytes_read')}; input: {s.get('input_path')}.",
         f"Waiting for predecessor {s['waiting_for']} to terminate before preparing runtime inputs." if s.get('waiting_for') else '',
         (f"Discovery tasks attempted {len(latest)}/{len(cases)}; runtime routes verified 0. " if is_inventory else
+         f"Content smoke: {len(played)} distinct levels observed in active gameplay. Runner outcomes including batch attempts: " if smoke_report else
          f"Scenarios attempted {len(latest)}/{len(cases)}; direct level IDs requested {len(requested)}, initialized {len(initialized)}; controller routes verified {verified_routes}/{len(routes)}; played {len(played)}, natural wins {len(won)}, losses {len(lost)}, outcome transitions {len(transitioned)}. " if is_scenario else
          f"Routes attempted {len(latest)}/{len(cases)}, verified {counts['passed']}/{len(cases)}. ") + f"Outcomes: `{json.dumps(counts)}`.",
-        f"Inventory denominator: {denominator.get('level_records', 'pending discovery')}; selected level obligations: {sum(c.get('inventory_object') is not None and c.get('suite_origin') != 'mechanic' for c in cases)}; known setup dependencies: {sum(bool(c.get('setup_dependency')) for c in cases)}." if is_broad else '',
+        f"Inventory denominator: {denominator.get('level_records', 'pending discovery')}; selected level obligations: {sum(c.get('inventory_object') is not None and c.get('suite_origin') != 'mechanic' for c in cases)}; known setup dependencies: {sum(bool(c.get('setup_dependency')) for c in cases)}." if is_broad and not smoke_report else '',
         f"Full plan: {manifest['config']['FullPlan']['selected_cases']}/{manifest['config']['FullPlan']['planned_cases']} obligations selected; {manifest['config']['FullPlan']['level_cases']} level load/play and {manifest['config']['FullPlan']['mechanic_cases']} authored/generated mechanic routes." if manifest['config'].get('FullPlan') else '',
+        f"Content smoke inventory: {smoke_report['counts']}; selected {len(content_cases)}. Obligation outcomes: {content_counts}. Planned cold boots before retries: {smoke_report['planned_boots']}. Evidence by obligation is in coverage.json." if smoke_report else '',
+        f"Focus: {scope['focus']}, part {scope['part']} of {scope['parts']}. This part contains {scope['part_obligations']} of the focus's {scope['focus_obligations']} obligations. Selected cases budget {smoke_report['selected_observation_seconds']} seconds of observation." if scope else '',
+        f"Plant placements verified: {smoke_report['plant_placement_verified']}/{len(plants)}. Plant Food outcomes: {food_counts}." if smoke_report and plants else '',
         f"Elapsed wall time since creation: {elapsed}s (includes stopped time). Disposable profiles; pacing {performance['pacing']}; gameplay speed {performance['gameplay_speed']}. " + ('Direct entry is assistance; see case obligations.' if is_scenario else ''),
         f"Active supervisor time excluding predecessor wait: {s['run_active_seconds']}s." if s.get('run_active_seconds') is not None else '',
         ('Static inventory denominators are linked below; all runtime coverage remains zero.' if is_inventory else
@@ -459,7 +497,7 @@ def finish(run, state, **updates):
 def freeze_control(run):
     control = run / 'pinned/control'
     control.mkdir(parents=True, exist_ok=True)
-    for name in ('compatibility_audit.py', 'audit_process.py', 'content_inventory.py', 'content_formats.py', 'scenario_catalog.py', 'mechanic_catalog.py', 'audit_triage.py', 'aot_audit.py'):
+    for name in ('compatibility_audit.py', 'audit_process.py', 'content_inventory.py', 'content_formats.py', 'scenario_catalog.py', 'content_smoke.py', 'mechanic_catalog.py', 'audit_triage.py', 'aot_audit.py'):
         shutil.copyfile(Path(__file__).parent / name, control / name)
 
 def freeze_queued_mechanics(run, manifest, progress=None):
@@ -626,8 +664,8 @@ def prepare(run, config):
         prior_run = predecessor_path(root / 'out/compatibility-audit', predecessor)
         if not (prior_run / 'status.json').is_file() or prior_run == run:
             raise RuntimeError('Predecessor run must exist in this workspace')
-    if config.get('PlanOnly') and config['Suite'] not in ('mechanics', 'full'):
-        raise RuntimeError('PlanOnly is supported for mechanics and full suites')
+    if config.get('PlanOnly') and config['Suite'] not in ('mechanics', 'full', 'content-smoke'):
+        raise RuntimeError('PlanOnly is supported for mechanics, full and content-smoke suites')
     if config['Backend'] == 'jit' and (config['Suite'] not in SCENARIO_SUITES | {'smoke'} or config.get('PlanOnly')):
         raise RuntimeError('JIT exploration requires an executable desktop route suite')
     if config['Seed'] != [0]:
@@ -694,6 +732,9 @@ def prepare(run, config):
             config['Case'] = list(SMOKE_CASES)
     scenario = scenario_mode(config)
     sweep = config['Suite'] in SWEEP_SUITES
+    content_smoke = config['Suite'] == 'content-smoke'
+    if content_smoke:
+        config['Focus'], config['Part'], config['Parts'] = content_scope(config.get('Focus', 'all'), config.get('Part'), config.get('Parts', 1))
     full = config['Suite'] == 'full'
     mechanics = config['Suite'] in ('mechanics', 'full')
     catalog_name = 'scripts/mechanic-audit.json' if mechanics else 'scripts/scenario-audit.json' if scenario else 'scripts/screen-audit-routes.json'
@@ -704,6 +745,8 @@ def prepare(run, config):
         if config.get('RoutesFile'):
             raise RuntimeError('Level sweeps generate cases from the inventory; RoutesFile is unsupported')
         if bootstrap:
+            if content_smoke and config.get('PlanOnly'):
+                raise RuntimeError('Content smoke -PlanOnly requires -InventoryFile from inventory discovery')
             discovery_config = dict(config, Suite='inventory', Backend='aot')
             discovery_config.pop('Case', None)
             cases, inputs = prepare(run, discovery_config)
@@ -734,7 +777,8 @@ def prepare(run, config):
         raise RuntimeError('Supply -ProfileRoot <disposable checkpoint root>; original player data is never guessed')
     if config.get('ProfileRoot'):
         config['ProfileRoot'] = str(Path(config['ProfileRoot']).absolute())
-    config['Probe'] = str(Path(config.get('Probe') or work / 'dev-xbox-probe/aotprobe.exe').absolute())
+    default_probe = 'aotprobe-content-smoke.exe' if content_smoke else 'aotprobe.exe'
+    config['Probe'] = str(Path(config.get('Probe') or work / 'dev-xbox-probe' / default_probe).absolute())
     config['GuestDir'] = str(Path(config.get('GuestDir') or work / 'dev-xbox-guest').absolute())
     config['AngleDir'] = str(Path(config.get('AngleDir') or work / 'rfl-x64-portable').absolute())
     obb_name = 'main.675.com.ea.game.pvz2_rfl.obb'
@@ -781,8 +825,12 @@ def prepare(run, config):
                     config['MechanicPlan']['selected'] = sorted(set(config['MechanicPlan']['case_ids']) & {c['id'] for c in cases})
             if sweep:
                 config['InventoryCoverage'] = inventory['coverage']
-                cases = generate_level_cases(inventory, config.get('Case'), config.get('ProfileRoot'),
-                                             exercise=config['Suite'] == 'all-level-play')
+                if content_smoke:
+                    cases, config['ContentSmokePlan'] = content_plan(inventory, config.get('ProfileRoot'), config.get('Case'),
+                        config['ZombieSeconds'], focus=config['Focus'], part=config['Part'], parts=config['Parts'])
+                else:
+                    cases = generate_level_cases(inventory, config.get('Case'), config.get('ProfileRoot'),
+                                                 exercise=config['Suite'] == 'all-level-play')
             ids = {}
             for level in inventory['levels']:
                 name = native_level_id(level)
@@ -867,10 +915,12 @@ def prepare(run, config):
         if not p.is_file():
             raise RuntimeError(f'Missing prerequisite: {p}; build explicitly or override the input')
         inputs.append(dict(path=str(p), size=p.stat().st_size, sha256=None))
-    if config.get('Pacing') == 'unpaced' or config.get('GameplaySpeed') == 'maximum':
+    if content_smoke or config.get('Pacing') == 'unpaced' or config.get('GameplaySpeed') == 'maximum':
         check = subprocess.run([config['Probe'], 'audit-capabilities'], capture_output=True, timeout=10,
                                creationflags=subprocess.CREATE_NO_WINDOW)
         capabilities = check.stdout.splitlines()
+        if content_smoke and (check.returncode or b'content-smoke-v1' not in capabilities):
+            raise RuntimeError('Build the desktop content smoke probe with scripts/build-audit-probe.ps1 -OutputName aotprobe-content-smoke.exe')
         if config.get('Pacing') == 'unpaced' and (check.returncode or b'phase6-pacing-v1' not in capabilities):
             raise RuntimeError('Unpaced execution requires a Phase 6 audit probe; rebuild explicitly')
         if config.get('GameplaySpeed') == 'maximum' and (check.returncode or b'gameplay-speed-v1' not in capabilities):
@@ -878,7 +928,8 @@ def prepare(run, config):
     if scenario and not mechanics:
         # Each generated route uses the same validated grammar; the runtime also
         # parses each actual route. Avoid thousands of launcher subprocesses.
-        validation_cases = cases if not sweep else list({c.get('policy'): c for c in cases if c.get('steps')}.values())
+        validation_cases = cases if not sweep else list({c.get('policy') or c.get('batch_group') or c.get('content_smoke', {}).get('category'): c
+                                                       for c in cases if c.get('steps')}.values())
         for c in validation_cases:
             if not c.get('steps'):
                 continue
@@ -1029,6 +1080,7 @@ def recover(run):
     return read(run / 'status.json')
 
 def record_interrupted(run, active, outcome, finding, manifest=None):
+    manifest = manifest or read(run / 'run.json')
     attempt_dir = run / active['evidence']
     obs = observed(attempt_dir / 'probe.stdout.log')
     progression = attempt_dir / 'profile-progress.json'
@@ -1040,8 +1092,9 @@ def record_interrupted(run, active, outcome, finding, manifest=None):
            finding=finding, milestones=obs['reached'], requested_levels=obs['requested_levels'], profile_evidence=profile_evidence,
            played_levels=obs['played_levels'], won_levels=obs['won_levels'], lost_levels=obs['lost_levels'], pending=obs['pending'],
            native_board_ids=obs['native_board_ids'], observed_stages=obs['stages'], host_events=obs['host_events'],
+           content_observations=obs['progress'] if manifest['config']['Suite'] == 'content-smoke' else [],
            last_meaningful=(obs['progress'] or obs['native'] or [None])[-1],
-           evidence=active['evidence'], finished_utc=utc(), native_findings=attempt_events(run, manifest or read(run / 'run.json'), active, report_identity(run)),
+           evidence=active['evidence'], finished_utc=utc(), native_findings=attempt_events(run, manifest, active, report_identity(run)),
            **attempt_measurements(attempt_dir)))
 
 
@@ -1060,6 +1113,52 @@ def record_worker_result(run, active, manifest=None):
     append(run, 'case-result', result=dict(result, case_id=active['case_id'], attempt=active['attempt'],
            evidence=active['evidence'], finished_utc=utc()))
     return result['outcome']
+
+
+def plant_observation(lines, entity):
+    placed = next((line for line in lines if line.startswith(f'audit progress: planted {entity} cell=')), None)
+    for status, prefix in (('verified', f'audit progress: fed {entity}'),
+                           ('not-applicable', f'audit progress: plant food not applicable {entity}'),
+                           ('unverified', f'audit progress: plant food unverified {entity} reason=')):
+        food = next((line for line in lines if line == prefix or
+                     (status == 'unverified' and line.startswith(prefix))), None)
+        if food:
+            return placed, status, food
+    return placed, 'not-observed', None
+
+
+def record_content_batch_member(run, case, batch):
+    target = case['stages'][-1]['assert']
+    if target not in batch['milestones']:
+        return False
+    lines = batch.get('content_observations', [])
+    pattern = re.compile(rf'audit progress: observed {re.escape(target)} active_ms=(\d+) frames=(\d+)')
+    observation = next((match for line in lines if (match := pattern.fullmatch(line))), None)
+    smoke = case['content_smoke']
+    if not observation or int(observation[1]) < smoke['seconds'] * 1000 or int(observation[2]) < 2:
+        return False
+    entity, category = smoke['target'], smoke['category']
+    actions = []
+    plant_status, finding = {}, None
+    if category == 'plant':
+        placement, food_status, food = plant_observation(lines, entity)
+        if not placement or not food:
+            return False
+        actions.extend((placement, food))
+        plant_status = dict(plant_placement='verified', plant_food=food_status)
+        if food_status == 'unverified':
+            finding = food.removeprefix('audit progress: ')
+    elif category == 'zombie':
+        spawned = next((line for line in lines if line.startswith(f'audit progress: spawned {entity} row=')), None)
+        if not spawned:
+            return False
+        actions.append(spawned)
+    level = case['levels'][0]
+    append(run, 'case-result', result=dict(case_id=case['id'], attempt=1, outcome='blocked' if finding else 'passed',
+        finding=finding, case_local=bool(finding), **plant_status,
+        milestones=['initialized/' + level, target], requested_levels=[level], native_board_ids=[level],
+        evidence=batch['evidence'], content_observations=[*actions, observation[0]], finished_utc=utc(), shared_attempt=batch['case_id']))
+    return True
 
 
 def attempt_measurements(directory):
@@ -1171,9 +1270,11 @@ def expand_rerun_request(request):
         raise RuntimeError('Rerun case selection must be within the exported group sample')
     keys = ('Backend', 'Surface', 'Pacing', 'GameplaySpeed', 'Seed', 'Workers', 'CaseTimeoutSeconds', 'StageTimeoutSeconds',
             'DiscoveryTimeoutSeconds', 'GameplayIdleTimeoutSeconds', 'TotalTimeoutSeconds', 'ArtifactBudgetMB',
-            'CaseMemoryBudgetMB', 'ExplorationSeed', 'GeneratedCases', 'ExplorationCases', 'RoutesFile', 'ProfileRoot',
+            'CaseMemoryBudgetMB', 'ExplorationSeed', 'GeneratedCases', 'ExplorationCases', 'ZombieSeconds', 'RoutesFile', 'ProfileRoot',
             'Obb', 'StartupCdnArchive', 'Probe', 'GuestDir', 'AngleDir', 'JitDir', 'AotIdentity', 'InventoryFile', 'InventoryDependencies',
             'XboxPackage', 'ConsoleIp', 'XboxObservations')
+    if rerun['suite'] == 'content-smoke':
+        keys += ('Focus', 'Part', 'Parts')
     configuration = {key: manifest['config'][key] for key in keys if key in manifest['config']}
     if request.get('GuestDir') and not request.get('AotIdentity') and Path(request['GuestDir']).absolute() != Path(configuration.get('GuestDir') or '.').absolute():
         configuration.pop('AotIdentity', None)
@@ -1270,8 +1371,9 @@ def manage(config):
         manifest = read(run / 'run.json')
         if not manifest['cases']:
             raise RuntimeError('Preflight never froze a case list; fix prerequisites and start a new run')
-        if any(not i['sha256'] for i in manifest['inputs']):
-            raise RuntimeError('Preparation did not finish freezing input hashes; start a new run')
+        if any(not i['sha256'] for i in manifest['inputs']) and (
+                manifest.get('inputs_frozen_utc') or any(e['kind'] == 'case-start' for e in events(run))):
+            raise RuntimeError('Frozen input hashes are incomplete; start a new run')
         # Heavy hash verification belongs to the detached supervisor, before any
         # new worker can execute; same-size edits are rejected there.
         verify(manifest, hash_inputs=False)
@@ -1502,6 +1604,15 @@ def worker(run, case_id, attempt, gate):
         blocked = next((line for line in obs['native'] if line.startswith('audit scenario blocked:')), None)
         policy_block = next((line for line in obs['native'] if line.startswith('audit policy blocked:')), None)
         blocked = blocked or policy_block
+        plant_status = {}
+        if c.get('content_smoke', {}).get('category') == 'plant':
+            placement, food_status, _ = plant_observation(obs['progress'], c['content_smoke']['target'])
+            plant_status = dict(plant_placement='verified' if placement else 'not-observed', plant_food=food_status)
+        food_unverified = None if c.get('batch_members') else next((line for line in obs['progress']
+                           if line.startswith('audit progress: plant food unverified ')), None)
+        if food_unverified:
+            blocked = blocked or food_unverified.removeprefix('audit progress: ')
+            passed = False
         if cfg.get('Pacing') == 'unpaced' and obs.get('pacing') != 'unpaced':
             blocked = 'Probe did not acknowledge requested unpaced execution'
             passed = False
@@ -1522,9 +1633,10 @@ def worker(run, case_id, attempt, gate):
         atomic(evidence / 'worker.json', dict(outcome='passed' if passed else 'blocked' if blocked and not fault else 'failed',
             finding=fault or blocked or rejected or profile_finding or (None if passed else f'Probe exit {code}; expected destinations {expected}, observed {obs["reached"]}'),
             milestones=obs['reached'], requested_levels=obs['requested_levels'], probe_exit_code=code, profile_evidence=profile_evidence,
-            case_local=bool(policy_block or (blocked and obs['requested_levels'])), pending=obs['pending'],
+            case_local=bool(policy_block or (blocked and obs['requested_levels'])), pending=obs['pending'], **plant_status,
             played_levels=obs['played_levels'], won_levels=obs['won_levels'], lost_levels=obs['lost_levels'],
             native_board_ids=obs['native_board_ids'], observed_stages=obs['stages'], host_events=obs['host_events'],
+            content_observations=obs['progress'] if c.get('content_smoke') or c.get('batch_members') else [],
             last_meaningful=(obs['progress'] or obs['native'] or [None])[-1]))
         return 0
     except Exception as e:
@@ -1816,6 +1928,7 @@ def supervise(run):
             if cfg['Suite'] not in ('self-test', 'inventory', 'xbox'):
                 gpu = process.GpuSampler()
             prior = results(run)
+            content_batches = {r['case_id']: r for r in prior if r['case_id'].startswith('content-batch-')}
             snapshot(run, stage='cases', input_path=None, input_bytes_read=None)
             completed = {r['case_id'] for r in prior if r['outcome'] in DONE or
                          (cfg['Suite'] in LOCAL_CASE_SUITES and r.get('case_local'))}
@@ -1828,6 +1941,8 @@ def supervise(run):
                     terminal, exit_code = 'cancelled', 4
                     break
                 if c['id'] in completed:
+                    continue
+                if c.get('content_batch') in content_batches and record_content_batch_member(run, c, content_batches[c['content_batch']]):
                     continue
                 if time.monotonic() - started >= cfg['TotalTimeoutSeconds']:
                     terminal, exit_code = 'blocked', 3
@@ -1960,6 +2075,8 @@ def supervise(run):
                 clean(run / 'scratch' / c['id'], run)
                 append(run, 'cleanup', case_id=c['id'], scratch_removed=True)
                 snapshot(run, active_cases=[])
+                if c.get('batch_members'):
+                    content_batches[c['id']] = results(run)[-1]
                 publish(run, manifest=manifest)
                 if discovery_case(c) and cfg['Suite'] in SWEEP_SUITES and outcome in DONE:
                     expand_sweep(run, manifest, pins)
@@ -2033,46 +2150,57 @@ def tree_size(path):
                 total += info.st_size
     return total
 
+def configuration(request):
+    request = expand_rerun_request(request)
+    if request.get('Suite') != 'content-smoke' and {'Focus', 'Part', 'Parts'} & request.keys():
+        raise ValueError('-Focus, -Part and -Parts apply only to -Suite content-smoke')
+    cfg = dict(DEFAULTS)
+    if request.get('Suite', 'smoke') == 'smoke' and not request.get('RoutesFile') and (not request.get('Case') or any(c in SMOKE_CASES for c in ([request['Case']] if isinstance(request['Case'], str) else request['Case']))):
+        cfg.update(CaseTimeoutSeconds=600, StageTimeoutSeconds=240, TotalTimeoutSeconds=2400, ArtifactBudgetMB=4096)
+    if request.get('Suite') == 'mechanics':
+        cfg.update(CaseTimeoutSeconds=900, StageTimeoutSeconds=240, TotalTimeoutSeconds=604800, ArtifactBudgetMB=8192)
+    if request.get('Suite') in BROAD_SUITES:
+        cfg.update(CaseTimeoutSeconds=900 if request['Suite'] == 'all-level-play' else 300,
+                   StageTimeoutSeconds=240, TotalTimeoutSeconds=604800, ArtifactBudgetMB=16384)
+    if request.get('Suite') == 'content-smoke':
+        cfg.update(Surface='640x360', ZombieSeconds=3, CaseTimeoutSeconds=240, StageTimeoutSeconds=65)
+    if request.get('Suite') == 'xbox':
+        cfg.update(CaseTimeoutSeconds=180, StageTimeoutSeconds=120, TotalTimeoutSeconds=1800)
+    cfg.update(request)
+    if isinstance(cfg.get('Case'), str):
+        cfg['Case'] = [cfg['Case']]
+    if isinstance(cfg.get('Seed'), int):
+        cfg['Seed'] = [cfg['Seed']]
+    return cfg
+
+
+def start_request(config):
+    if not config.get('SkipIfBusy'):
+        return start(config)
+    parent = Path(config['Root']) / 'out/compatibility-audit'
+    parent.mkdir(parents=True, exist_ok=True)
+    with process.Lock(parent / 'scheduled-start.lock', wait_seconds=3):
+        active = []
+        for path in parent.iterdir():
+            if not (path / 'status.json').is_file():
+                continue
+            state = read(path / 'status.json')
+            if state['state'] not in TERMINAL and (process.alive(state.get('supervisor')) or
+                    process.alive(read(path / 'receipt.json').get('process'))):
+                active.append(path.name)
+        if active:
+            return dict(state='skipped-busy', active_runs=active, verdict='incomplete'), 0
+        return start(config)
+
+
 def main():
     if sys.argv[1:2] == ['--supervisor']:
         return supervise(Path(sys.argv[2]))
     if sys.argv[1:2] == ['--worker']:
         return worker(Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), Path(sys.argv[5]))
     try:
-        request = expand_rerun_request(json.load(sys.stdin))
-        cfg = dict(DEFAULTS)
-        if request.get('Suite', 'smoke') == 'smoke' and not request.get('RoutesFile') and (not request.get('Case') or any(c in SMOKE_CASES for c in ([request['Case']] if isinstance(request['Case'], str) else request['Case']))):
-            cfg.update(CaseTimeoutSeconds=600, StageTimeoutSeconds=240, TotalTimeoutSeconds=2400, ArtifactBudgetMB=4096)
-        if request.get('Suite') == 'mechanics':
-            cfg.update(CaseTimeoutSeconds=900, StageTimeoutSeconds=240, TotalTimeoutSeconds=604800, ArtifactBudgetMB=8192)
-        if request.get('Suite') in BROAD_SUITES:
-            cfg.update(CaseTimeoutSeconds=900 if request['Suite'] == 'all-level-play' else 300,
-                       StageTimeoutSeconds=240, TotalTimeoutSeconds=604800, ArtifactBudgetMB=16384)
-        if request.get('Suite') == 'xbox':
-            cfg.update(CaseTimeoutSeconds=180, StageTimeoutSeconds=120, TotalTimeoutSeconds=1800)
-        cfg.update(request)
-        if isinstance(cfg.get('Case'), str):
-            cfg['Case'] = [cfg['Case']]
-        if isinstance(cfg.get('Seed'), int):
-            cfg['Seed'] = [cfg['Seed']]
-        if cfg.get('Action', 'Start') == 'Start' and cfg.get('SkipIfBusy'):
-            parent = Path(cfg['Root']) / 'out/compatibility-audit'
-            parent.mkdir(parents=True, exist_ok=True)
-            with process.Lock(parent / 'scheduled-start.lock', wait_seconds=3):
-                active = []
-                for path in parent.iterdir():
-                    if not (path / 'status.json').is_file():
-                        continue
-                    state = read(path / 'status.json')
-                    if state['state'] not in TERMINAL and (process.alive(state.get('supervisor')) or
-                            process.alive(read(path / 'receipt.json').get('process'))):
-                        active.append(path.name)
-                if active:
-                    result, code = dict(state='skipped-busy', active_runs=active, verdict='incomplete'), 0
-                else:
-                    result, code = start(cfg)
-        else:
-            result, code = start(cfg) if cfg.get('Action', 'Start') == 'Start' else manage(cfg)
+        cfg = configuration(json.load(sys.stdin))
+        result, code = start_request(cfg) if cfg.get('Action', 'Start') == 'Start' else manage(cfg)
         print(json.dumps(result, ensure_ascii=True))
         return code
     except Exception as e:

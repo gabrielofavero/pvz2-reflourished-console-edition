@@ -7,6 +7,7 @@ from content_formats import Rton
 IDENTIFIER = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*\Z')
 LEVEL = re.compile(r'[a-z0-9_-]{1,64}\Z')
 LEVEL_PATH = re.compile(r'(?=.{1,83}\Z)[a-z0-9_-]+(?:/[a-z0-9_-]+)*\Z')
+ENTITY = re.compile(r'[a-zA-Z0-9_-]{1,75}\Z')
 FIXTURE_KINDS = {'checkpoint', 'fresh', 'first-play', 'replay', 'unlocked', 'constrained'}
 
 
@@ -64,12 +65,32 @@ def compile_steps(stages):
             previous = steps[-1].split(':') if steps else None
             warm_source = previous and source == previous[2] and (
                 (source.startswith('transition/') and previous[1].startswith('exercise=')) or
+                (source.startswith('soaked/') and previous[1].startswith('observe=l/') and source[7:] != level) or
                 (source.startswith('initialized/') and '?' not in source and
                  previous[1].startswith('load=') and previous[1] != 'load=' + str(level)))
             if not isinstance(level, str) or not LEVEL_PATH.fullmatch(level) or (source not in ('title', 'world-map') and not warm_source) or dest not in (
                     'initialized/' + level, 'initialized/' + level + '?ui=tutorial-choice/play-through'):
                 raise ValueError('Level loading requires a title/world-map or preceding verified level milestone and the exact initialized level ID')
             command = 'load=' + level
+        elif action['type'] == 'observe':
+            value = token(action['value'])
+            match = re.fullmatch(r'([lpz])/([1-9]|[1-5][0-9]|60)(?:/([a-zA-Z0-9_-]{1,75}))?', value)
+            level = source.removeprefix('initialized/')
+            if not match or not steps or stage.get('repeat', 1) != 1:
+                raise ValueError('Invalid content observation')
+            kind, _, entity = match.groups()
+            previous = steps[-1].split(':')[1]
+            from_load = source.startswith('initialized/') and previous == 'load=' + level
+            from_entity = kind in ('p', 'z') and previous.startswith('observe=' + kind + '/')
+            if not (from_load or from_entity):
+                raise ValueError('Content observation requires a preceding native load or matching entity observation')
+            if kind == 'l':
+                valid = entity is None and dest == 'soaked/' + level
+            else:
+                valid = entity is not None and dest == ('plant/' if kind == 'p' else 'zombie/') + entity
+            if not valid:
+                raise ValueError('Content observation requires an exact level or entity assertion')
+            command = 'observe=' + value
         elif action['type'] == 'exercise':
             policy = action['value']
             if (policy not in ('ordinary', 'conveyor', 'special') or not steps or
@@ -79,8 +100,8 @@ def compile_steps(stages):
             command = 'exercise=' + policy
         elif action['type'] == 'controller':
             command = token(action['value'])
-            if command.startswith(('load=', 'exercise=')) or dest.startswith('initialized/'):
-                raise ValueError('Native level loading requires an explicit load-level action')
+            if command.startswith(('load=', 'exercise=', 'observe=')) or dest.startswith('initialized/'):
+                raise ValueError('Native operations require an explicit scenario action')
         else:
             raise ValueError(f'Unsupported scenario action {action["type"]}')
         repeat = stage.get('repeat', 1)
