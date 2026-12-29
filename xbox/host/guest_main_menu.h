@@ -1045,6 +1045,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
         }
         const uint64_t board = menu_read_pointer(cpu, app + MENU_APP_BOARD);
         if (menu_capture_foreground_narration(cpu, view, app, modal, source, dest)) return;
+        if (menu_capture_feature_unlock(cpu, view, modal, source, dest)) return;
         // Activities can open over an award while the award remains the native modal.
         uint64_t quests = 0;
         if (menu_has_type(cpu, modal, MENU_QUEST_DIALOG_TYPE)) quests = modal;

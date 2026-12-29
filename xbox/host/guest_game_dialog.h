@@ -28,6 +28,7 @@ enum {
     DIALOG_NARRATION_BODY_DRAW = 0x16b41f4,
     DIALOG_TRANSLATE = 0x14a2f54, DIALOG_DELETE_STRING_DATA = 0x531570,
     DIALOG_HOT_CONFIRM_TYPE = 0x237a280, DIALOG_HOT_TUTORIAL_TYPE = 0x2428280,
+    DIALOG_FEATURE_UNLOCK_TYPE = 0x248be40, DIALOG_FEATURE_UNLOCK_INSTANCE = 0xe8,
     DIALOG_AWARD_TYPE = 0x24d0c90, DIALOG_DEFEAT_TYPE = 0x248d010,
     DIALOG_AWARD_PANEL = 0xd0, DIALOG_AWARD_CONTINUE_ID = 1000, DIALOG_AWARD_QUEST_LOG_ID = 1004,
     DIALOG_AWARD_EXIT_TO_MAP_ID = 1002, DIALOG_AWARD_ZEN_GARDEN_ID = 1003,
@@ -232,6 +233,34 @@ static void menu_count_dialog_buttons(void *cpu, uint64_t widget, uint64_t manag
 }
 
 static void menu_fit_dialog_button(void *cpu, uint64_t button, float available_width);
+
+static bool menu_capture_feature_unlock(void *cpu, game_menu_view *view, uint64_t modal,
+                                        const int32_t *source, const int32_t *dest)
+{
+    const bool adaptor_is_modal = menu_has_type(cpu, modal, DIALOG_FEATURE_UNLOCK_TYPE);
+    const uint64_t adaptor = adaptor_is_modal ? modal :
+        menu_find_child(cpu, view->manager, DIALOG_FEATURE_UNLOCK_TYPE, -1);
+    if (!adaptor) return false;
+    const uint64_t instance = menu_read_pointer(cpu, adaptor + DIALOG_FEATURE_UNLOCK_INSTANCE);
+    const uint64_t root = menu_hot_root_widget(cpu, instance);
+    game_menu_rect bounds;
+    // The HotUI root can own the native modal while the adaptor owns Continue.
+    if (!adaptor_is_modal && ((modal && modal != root) ||
+                             !menu_widget_rect(cpu, root, view->manager, &bounds))) return false;
+
+    view->screen = "feature-unlock";
+    view->owner = view->input_owner = adaptor;
+    view->modal = 1;
+    const uint64_t button = menu_hot_widget(cpu, instance, "ContinueButton");
+    if (!menu_has_type(cpu, button, MENU_HOT_BUTTON_TYPE)) return true;
+    if (!menu_widget_rect(cpu, button, view->manager, &bounds, 1)) return true;
+    menu_fit_dialog_button(cpu, button, (float)source[2]);
+    auto action = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
+    action.inline_glyph = GAME_MENU_INLINE_BUTTON;
+    action.hide_prompt = 1;
+    menu_register_control(view, action, view->surface);
+    return true;
+}
 
 static game_menu_target menu_game_dialog_button(void *cpu, const game_menu_view *view, uint64_t modal,
                                                 const int32_t *source, const int32_t *dest)

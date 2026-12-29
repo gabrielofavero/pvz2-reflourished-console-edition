@@ -10,6 +10,7 @@ enum {
     GAME_HUD_POSITION = 0x58, GAME_HUD_BOTTOM_INSET = 12,
     GAME_HUD_SHOVEL_TYPE = 0x24ccf70, GAME_HUD_POWER_HOLDER_TYPE = 0x2421250,
     GAME_HUD_TURBO_TYPE = 0x24b2dc0,
+    GAME_HUD_START_TYPE = 0x2395470, GAME_HUD_START_FACE = 0x1a8,
     GAME_HUD_FOOD_TYPE = 0x24c21b0, GAME_HUD_FOOD_BUY_ENABLED = 0x1a5,
     GAME_HUD_FOOD_OFFER_OPEN = 0x1b1, GAME_HUD_FOOD_OFFER_IMAGE = 0x2590ee0,
     GAME_HUD_FOOD_BUY_BOUNDS = 0x1311ba4, GAME_HUD_FOOD_HIT_TEST = 0x13126ec,
@@ -160,7 +161,9 @@ static void gameplay_capture_powers(void *cpu, game_menu_view *view, const int32
     board.power_mask = (1u << size) - 1;
     board.power_index = selected < size ? selected : 0;
     const auto &action = actions[board.power_index];
-    if (!menu_flag(cpu, action.widget, GAME_HUD_POWER_DISABLED))
+    // During Last Stand preparation the visible start button owns X.
+    if (!gameplay_hud_shortcut(*view, 1u << GAME_MENU_X) &&
+        !menu_flag(cpu, action.widget, GAME_HUD_POWER_DISABLED))
         menu_register_control(view, action, view->surface);
     if (size < 2) return;
     auto previous = actions[0];
@@ -178,7 +181,7 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
 {
     static const struct { const char *name; unsigned button; } controls[] = {
         {"UIPauseButton", GAME_MENU_MENU}, {"UIFastForwardButton", GAME_MENU_VIEW},
-        {"UIShovel", GAME_MENU_B}, {"UILastStandStartButton", GAME_MENU_RS},
+        {"UIShovel", GAME_MENU_B}, {"UIStartGameButton", GAME_MENU_X},
     };
     for (const auto &control : controls) {
         if (view->gameplay.camel_matching && control.button != GAME_MENU_MENU && control.button != GAME_MENU_VIEW)
@@ -190,6 +193,15 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
         if (control.button == GAME_MENU_VIEW &&
             (!menu_has_type(cpu, widget, GAME_HUD_TURBO_TYPE) || !gameplay_hud_visible(cpu, widget))) continue;
         auto target = gameplay_hud_target(widget, control.button, menu_surface_bounds(bounds, source, dest));
+        if (control.button == GAME_MENU_X) {
+            if (!menu_has_type(cpu, widget, GAME_HUD_START_TYPE)) continue;
+            // The HUD wrapper receives the tap, and its button draws the label.
+            const uint64_t face = menu_read_pointer(cpu, widget + GAME_HUD_START_FACE);
+            if (!face || menu_flag(cpu, face, MENU_WIDGET_DISABLED)) continue;
+            target.inline_widget = face;
+            target.inline_glyph = GAME_MENU_INLINE_ROCK;
+            target.hide_prompt = 1;
+        }
         if (control.button == GAME_MENU_B) target.anchor = GAME_MENU_SHOVEL_PROMPT;
         if (control.button == GAME_MENU_MENU || control.button == GAME_MENU_VIEW)
             target.anchor = GAME_MENU_BOARD_CORNER;
