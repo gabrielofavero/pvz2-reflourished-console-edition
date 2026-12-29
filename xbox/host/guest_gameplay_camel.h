@@ -6,7 +6,22 @@ enum {
     CAMEL_BOARD_LISTENERS = 0x3e8, CAMEL_LISTENER_STRIDE = 0x78, CAMEL_LISTENER_OBJECT = 0x18,
     CAMEL_TOUCH_TYPE = 0x23e7978, CAMEL_REFERENCE = 0x08, CAMEL_GROUND_Y = 0x1c, CAMEL_HEIGHT = 0x20,
     CAMEL_ACCEPTS_TOUCH = 0x44c, CAMEL_TOUCH_BOUNDS = 0xc4d9ac, CAMEL_TOUCH_DOWN = 0xb1c7f0,
+    CAMEL_MODULE_PHASE = 0x78, CAMEL_PHASE_PLAY = 9,
 };
+
+static void gameplay_camel_mouse_hint(void *cpu, uint64_t board)
+{
+    if (!startup.input.menu_pad.device) return;
+    if (!gameplay_native.camel_mouse_hint_shown) {
+        if (menu_read_int(cpu, gameplay_native.camel_module + CAMEL_MODULE_PHASE) != CAMEL_PHASE_PLAY)
+            return;
+        const auto advice = menu_read_pointer(cpu, board + PLAY_BOARD_ADVICE);
+        if (!advice || gameplay_advice_countdown_visible(cpu, advice))
+            return;
+        gameplay_native.camel_mouse_hint_shown = gameplay_force_advice(cpu, camel_mouse_hint.native_text);
+    }
+    if (gameplay_native.camel_mouse_hint_shown) gameplay_update_forced_advice(cpu, board);
+}
 
 struct gameplay_camel_target {
     uint64_t id, object;

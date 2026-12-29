@@ -558,7 +558,7 @@ typedef struct {
         uint64_t owner, widget, device;
         unsigned button, action;
         int x, y;
-        bool automatic;
+        bool automatic, mouse_mode;
     } menu_touch;
     uint64_t menu_highlight_widget;
     uint64_t menu_hidden_title_quest;
@@ -567,12 +567,16 @@ typedef struct {
     void *menu_native_quest_shortcut_draw;
     void *menu_native_list_draw[2];
     void *menu_native_button_draw, *menu_native_button_icon, *menu_native_button_text;
+    void *menu_native_button_background;
     void *menu_native_world_draw, *menu_native_narration_font;
     void *menu_native_narration_body;
-    void *menu_native_text_draw, *menu_native_tutorial_translate;
+    void *menu_native_text_draw, *menu_native_tutorial_translate, *gameplay_native_advice_draw;
+    uint64_t gameplay_forced_advice, gameplay_forced_advice_source;
     uint64_t menu_world_drawing, menu_inline_button, menu_inline_button_drawing;
     game_menu_target menu_inline_target;
-    game_menu_inline_glyph menu_inline_drawn;
+    game_menu_inline_glyph menu_inline_drawn, menu_inline_extra[GAME_MENU_INLINE_GLYPHS - 1];
+    game_menu_target menu_profile_pencil;
+    game_menu_inline_glyph menu_profile_pencil_drawn;
     game_menu_target map_popup_inline_target;
     game_menu_inline_glyph map_popup_inline_drawn;
     game_narration_glyphs narration_glyphs;
@@ -3317,7 +3321,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup_set_button_focus_drawing(true);
     startup_set_map_inline_drawing(true);
     startup_set_narration_inline_drawing(true);
-    startup_set_tutorial_advice_drawing(true);
+    startup_set_tutorial_advice_drawing(cpu, true);
     startup_set_tutorial_localization(true);
     startup_set_gameplay_hooks(true);
     gameplay_reset_board();
@@ -3473,6 +3477,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             const uint8_t previous_draw_flag = draw_flag ? *draw_flag : 0;
             if (draw_flag) *draw_flag = 0;
             game_menu_view view = {0};
+            startup.gameplay_forced_advice_source = 0;
             if (video && video->menu_present && (startup.input.menu_pad.device || startup.input.menu_mouse.active))
                 startup_capture_main_menu(cpu, &view, menu_capture_pass::before_draw);
             const uint64_t draw_selected = startup_menu_frame_selection(view);
@@ -3507,6 +3512,12 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
                 view = {};
                 if (startup.input.menu_pad.device || startup.input.menu_mouse.active || startup.menu_announcements || startup.map_events_owner)
                     startup_capture_main_menu(cpu, &view, menu_capture_pass::after_draw);
+                if (startup.input.menu_pad.mouse_mode) {
+                    view.corner_focus = false;
+                    view.focus.corners = {};
+                    view.zen.show_cursor = false;
+                    view.gameplay.show_cursor = false;
+                }
                 const uint64_t selected = startup_menu_frame_selection(view);
                 startup_present_inline_text(view, selected);
                 video->menu_present(video->context, &view, selected, startup.menu_activity);
@@ -3554,7 +3565,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup_set_map_inline_drawing(false);
     startup_set_narration_inline_drawing(false);
     startup_set_tutorial_localization(false);
-    startup_set_tutorial_advice_drawing(false);
+    startup_set_tutorial_advice_drawing(cpu, false);
     startup_set_menu_drawing(false);
     startup_set_map_picker_drawing(false);
 #ifdef PVZ2_GUEST_AUDIO

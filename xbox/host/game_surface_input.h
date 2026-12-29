@@ -454,7 +454,7 @@ void update_pad_mouse(GameSurface &state, const xbox_pad &pad, unsigned mask, do
                     std::clamp(position.Y - pad.ly * distance, 0.0f, 1.0f)};
         if (state.pad_mouse_down) push_pointer_touch(state, GAME_TOUCH_MOVE, position);
     }
-    constexpr unsigned click = (1u << GAME_MENU_A) | (1u << GAME_MENU_RT);
+    constexpr unsigned click = GAME_MENU_MOUSE_CLICK_BUTTONS;
     if (state.pad_mouse_down && !(mask & click)) {
         if (push_pointer_touch(state, GAME_TOUCH_UP, position))
             state.pad_mouse_down = state.pointer_down = false;
@@ -531,10 +531,10 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
                                        !state.pad_mouse && (!window_ready || reset || queue->pause_requested);
     // Mouse and controller gestures share the guest's single touch stream.
     const bool pad_enabled = state.menu_pad_device && owns_pointer && !reset && !queue->pause_requested &&
-                             !state.pad_mouse && !state.pointer_down && !state.guest_pointer_down;
+                             !state.pointer_down && !state.guest_pointer_down;
     if (state.stick_chord_latched && !state.physical_mouse)
         mask &= ~((1u << GAME_MENU_LS) | (1u << GAME_MENU_RS));
-    queue->menu_pad = {state.menu_pad_device, mask, pad.ly, now, pad_enabled, pad.lx, pad.ry};
+    queue->menu_pad = {state.menu_pad_device, mask, pad.ly, now, pad_enabled, pad.lx, pad.ry, state.pad_mouse};
     m.pad_connected = state.menu_pad_device != 0;
     m.pad_buttons = pad.buttons;
     m.pad_buttons_seen |= pad.buttons;

@@ -28,10 +28,12 @@ int main()
     for (const auto &instruction : controller_tutorial_instructions) {
         require_tutorial(keys.insert(instruction.key).second, "duplicate tutorial key");
         const std::u32string_view copy = instruction.text;
-        const auto token = copy.find(U"{button}");
-        require_tutorial(instruction.button != GAME_MENU_BUTTONS ?
-            token != copy.npos && copy.find(U"{button}", token + 8) == copy.npos : token == copy.npos,
-            "exactly one token for inline buttons, none for text-only instructions");
+        constexpr std::u32string_view token = U"{button}";
+        size_t tokens = 0;
+        for (auto at = copy.find(token); at != copy.npos; at = copy.find(token, at + token.size()))
+            ++tokens;
+        require_tutorial(tokens == controller_tutorial_button_count(instruction) && tokens <= GAME_MENU_INLINE_GLYPHS,
+                         "each inline button has a token");
         x[0] = (uintptr_t)instruction.key.data();
         cpu_u64(cpu, SNX_CPU_PC, 0);
         menu_translate_tutorial(cpu, 0);
@@ -127,6 +129,25 @@ int main()
     const auto *narrative = controller_tutorial_instruction(U"[NARRATIVE_ESCAPEROOT_LOD_1]");
     require_tutorial(narrative && std::u32string_view(narrative->text).find(U"{NPC_ENTER:winnie}{SAY:winnie}") == 0,
                      "narration control tags preserved");
+    const auto *sunflower = controller_tutorial_advice(U"Plant at least 3 Sunflowers!");
+    require_tutorial(sunflower && controller_tutorial_button_count(*sunflower) == 3 &&
+                     controller_tutorial_button(*sunflower, 0) == GAME_MENU_LB &&
+                     controller_tutorial_button(*sunflower, 1) == GAME_MENU_RB &&
+                     controller_tutorial_button(*sunflower, 2) == GAME_MENU_A,
+                     "resolved Sunflower advice uses the seed shortcuts and plant button");
+    const auto *turbo = controller_tutorial_advice(U"Tap the Turbo button to activate it.");
+    require_tutorial(turbo && turbo->button == GAME_MENU_VIEW &&
+                     controller_tutorial_plain_text(*turbo) == U"Press View to turn Fast Forward on",
+                     "Fast Forward advice uses View with a readable fallback");
+    const auto *missiletoe = controller_tutorial_instruction(U"[NARRATIVE_MISSILETOE_LOD_1]");
+    require_tutorial(missiletoe && controller_tutorial_button_count(*missiletoe) == 2 &&
+                     menu_narration_body_instruction(controller_tutorial_narration_body(
+                         controller_tutorial_plain_text(*missiletoe))) == missiletoe &&
+                     menu_narration_body_instruction(controller_tutorial_narration_body(missiletoe->native_text)) ==
+                         missiletoe,
+                     "Missile Toe accepts both native and adapted narration copy");
+    require_tutorial(!menu_narration_body_instruction(U"Press A to read unrelated story text."),
+                     "only mapped narration bodies replace their native text");
     HeapDestroy(startup.heap);
     startup.heap = nullptr;
     printf("PASS: %zu controller text keys, resolved shovel advice, guest UTF-32 ownership, glyph fallbacks, narrative tags and unrelated text\n", keys.size());

@@ -24,7 +24,7 @@ struct game_gameplay_controller : game_grid_cursor {
     unsigned seed, power;
     int preview_column, preview_row;
     double hold_start, collect_at, shovel_start, food_start;
-    bool holding_mower, preview_ready, holding_food;
+    bool holding_mower, preview_ready, holding_food, mouse_mode;
     float hold_progress, shovel_progress, food_progress;
 };
 
@@ -82,7 +82,8 @@ static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &
         state.board = board.board;
         state.aim_x = state.aim_y = 0.5f;
     }
-    if (pointer_active) state.pointer_active = true;
+    state.mouse_mode = pad.mouse_mode;
+    if (pointer_active || pad.mouse_mode) state.pointer_active = true;
     if (!pad.enabled || pointer_active) {
         gameplay_suspend(state);
         return input;
@@ -90,7 +91,7 @@ static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &
 
     const int first = !board.aiming_plant && board.mower_enabled && (board.mower_lanes || state.column < 0) ? -1 : 0;
     const int previous_column = state.column, previous_row = state.row;
-    const bool moved = game_grid_move(state, pad, first, board.columns, board.rows);
+    const bool moved = !pad.mouse_mode && game_grid_move(state, pad, first, board.columns, board.rows);
     constexpr double food_tap_seconds = 0.25, food_hold_seconds = 1.0;
     const bool food_down = (pad.buttons & (1u << GAME_MENU_Y)) != 0;
     if (state.holding_food) {
@@ -122,16 +123,17 @@ static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &
         state.shovel_device != pad.device)
         gameplay_cancel_shovel(state);
 
+    state.power = board.power_index;
+    if (pressed & (1u << GAME_MENU_RT)) state.power = gameplay_cycle(board.power_mask, GAME_PLAY_POWERS, state.power, 1);
+    if (pressed & (1u << GAME_MENU_LT)) state.power = gameplay_cycle(board.power_mask, GAME_PLAY_POWERS, state.power, -1);
+    if (pad.mouse_mode) return input;
+
     if (board.conveyor || board.seed_count) state.seed = gameplay_seed_index(state, board);
     if (board.seed_count) {
         if (pressed & (1u << GAME_MENU_RB)) state.seed = (state.seed + 1) % board.seed_count;
         if (pressed & (1u << GAME_MENU_LB)) state.seed = (state.seed + board.seed_count - 1) % board.seed_count;
     }
     state.conveyor_seed = board.conveyor && board.seed_count ? board.seed_ids[state.seed] : 0;
-    state.power = board.power_index;
-    if (pressed & (1u << GAME_MENU_RT)) state.power = gameplay_cycle(board.power_mask, GAME_PLAY_POWERS, state.power, 1);
-    if (pressed & (1u << GAME_MENU_LT)) state.power = gameplay_cycle(board.power_mask, GAME_PLAY_POWERS, state.power, -1);
-
     const bool can_launch = state.column < 0 && (board.mower_lanes & (1u << state.row));
     const bool down = (pad.buttons & (1u << GAME_MENU_A)) != 0;
     const bool press = (pressed & (1u << GAME_MENU_A)) != 0;

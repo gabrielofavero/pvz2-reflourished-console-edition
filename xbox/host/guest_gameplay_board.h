@@ -50,13 +50,13 @@ typedef struct {
 } gameplay_seed_slot;
 
 static struct {
-    uint64_t board, cursor, packet, bank;
+    uint64_t board, cursor, packet, bank, camel_module;
     gameplay_grid grid;
     uint64_t seeds[GAME_PLAY_SEEDS];
     uint64_t slot_handles[GAME_PLAY_SEEDS], slot_packets[GAME_PLAY_SEEDS];
     game_menu_rect bounds[GAME_PLAY_SEEDS];
     int32_t preview_position[2], preview_draw_position[2], pickup_bounds[4];
-    bool preview;
+    bool preview, camel_mouse_hint_shown;
     unsigned seed_count, seed_ready;
 } gameplay_native;
 
@@ -207,13 +207,13 @@ static std::string_view gameplay_board_level(void *cpu, uint64_t board)
 
 static bool gameplay_hud_visible(void *cpu, uint64_t widget);
 
-static bool gameplay_is_camel_matching(void *cpu, uint64_t board)
+static uint64_t gameplay_camel_module(void *cpu, uint64_t board)
 {
     const auto manager = menu_read_pointer(cpu, board + PLAY_BOARD_MODULE_MANAGER);
     const auto type = menu_read_pointer(cpu, kGuestModules[2].base + PLAY_CAMEL_MODULE_CLASS);
     const unsigned long long args[] = {manager, type};
-    return manager && type && menu_has_type(cpu, menu_query(cpu, PLAY_FIND_LEVEL_MODULE, args, 2),
-                                            PLAY_CAMEL_MODULE_TYPE);
+    const auto module = manager && type ? menu_query(cpu, PLAY_FIND_LEVEL_MODULE, args, 2) : 0;
+    return menu_has_type(cpu, module, PLAY_CAMEL_MODULE_TYPE) ? module : 0;
 }
 
 static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t board,
@@ -227,7 +227,8 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
     }
     const int phase = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
     if (phase != PLAY_CAMPAIGN_INTRO && phase != PLAY_PLAYING_LEVEL) return false;
-    const bool camel_matching = gameplay_is_camel_matching(cpu, board);
+    gameplay_native.camel_module = gameplay_camel_module(cpu, board);
+    const bool camel_matching = gameplay_native.camel_module != 0;
     if (phase == PLAY_CAMPAIGN_INTRO && !camel_matching) {
         const auto level = gameplay_board_level(cpu, board);
         const char *ready_widget;

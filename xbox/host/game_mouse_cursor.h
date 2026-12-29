@@ -75,7 +75,7 @@ class GameSurfaceOverlay {
     enum { sprite, fill, dot, clipped_sprite, focus_sprite, mower_progress, shovel_progress };
     Image mouse_{}, corner_{}, lawn_arrow_{}, buttons_[GAME_MENU_BUTTONS]{};
     Image footer_[3]{}, events_label_{}, events_stick_{}, loading_{}, unavailable_{}, rail_label_{};
-    Image almanac_scroll_label_{}, right_stick_press_{};
+    Image almanac_scroll_label_{}, right_stick_press_{}, dpad_left_{}, dpad_right_{};
     AnnouncementDownload announcement_download_;
     std::vector<Banner> banners_;
     unsigned banner_ = 0;
@@ -338,10 +338,13 @@ class GameSurfaceOverlay {
 
     void draw_glyph_ink(unsigned button, game_menu_rect bounds, game_menu_rect clip, int width, int height) const
     {
-        if ((button >= GAME_MENU_BUTTONS && button != GAME_MENU_RS_TILT) ||
-            bounds.w <= 0 || bounds.h <= 0 || clip.w <= 0 || clip.h <= 0) return;
-        const auto &art = button == GAME_MENU_RS ? right_stick_press_ :
-                          buttons_[button == GAME_MENU_RS_TILT ? GAME_MENU_RS : button];
+        if (bounds.w <= 0 || bounds.h <= 0 || clip.w <= 0 || clip.h <= 0) return;
+        const auto art = button == GAME_MENU_LS ? events_stick_ :
+                         button == GAME_MENU_RS ? right_stick_press_ :
+                         button == GAME_MENU_RS_TILT ? buttons_[GAME_MENU_RS] :
+                         button == GAME_MENU_DPAD_LEFT_GLYPH ? dpad_left_ :
+                         button == GAME_MENU_DPAD_RIGHT_GLYPH ? dpad_right_ :
+                         button < GAME_MENU_BUTTONS ? buttons_[button] : Image{};
         if (!art.texture || art.width <= 4 || art.height <= 4) return;
         // Restore the two pixels of PNG padding on each edge around the visible ink.
         const float sx = bounds.w / (art.width - 4), sy = bounds.h / (art.height - 4);
@@ -412,7 +415,7 @@ class GameSurfaceOverlay {
     void draw_gameplay(const game_menu_view &view, double time, int width, int height) const
     {
         const auto &board = view.gameplay;
-        if (!board.show_cursor) return;
+        if (!board.show_cursor && !board.food_holding && !board.shovel_holding) return;
         if (board.camel_matching) {
             game_menu_row focus{};
             focus.bounds = board.cell;
@@ -452,11 +455,13 @@ class GameSurfaceOverlay {
             glUniform1i(mode_, sprite);
         }
 
-        game_menu_row focus{};
-        focus.bounds = board.seed_focus;
-        draw_corner_focus(view, focus, view.surface, width, height);
-        focus.bounds = board.cell;
-        draw_corner_focus(view, focus, view.surface, width, height, corner_focus_wave(focus.bounds, time));
+        if (board.show_cursor) {
+            game_menu_row focus{};
+            focus.bounds = board.seed_focus;
+            draw_corner_focus(view, focus, view.surface, width, height);
+            focus.bounds = board.cell;
+            draw_corner_focus(view, focus, view.surface, width, height, corner_focus_wave(focus.bounds, time));
+        }
         if (board.shovel_holding) {
             const auto &cell = board.cell;
             const float d = std::min(cell.w, cell.h) * 0.54f;
@@ -470,7 +475,7 @@ class GameSurfaceOverlay {
             draw_glyph_ink(GAME_MENU_B, {x + (d - glyph) * 0.5f, y + (d - glyph) * 0.5f, glyph, glyph},
                            view.surface, width, height);
             glUniform1i(mode_, sprite);
-        } else {
+        } else if (board.show_cursor) {
             draw_lawn_arrow(board, width, height);
         }
 
@@ -603,6 +608,8 @@ public:
         rail_label_ = load(L"Assets\\RailcartMove.png");
         events_stick_ = load(L"Assets\\Buttons\\19 Left Stick Press.png");
         right_stick_press_ = load(L"Assets\\Buttons\\20 Right Stick Press.png");
+        dpad_left_ = load(L"Assets\\Buttons\\06 D-pad Left.png");
+        dpad_right_ = load(L"Assets\\Buttons\\07 D-pad Right.png");
         events_label_ = load(L"Assets\\MapEvents.png");
         almanac_scroll_label_ = load(L"Assets\\AlmanacScrollDetails.png");
         loading_ = load(L"Assets\\AnnouncementsLoading.png");
@@ -616,10 +623,23 @@ public:
     {
         unsigned available = 0;
         if (!ready_) return available;
+        if (dpad_left_.texture && dpad_left_.width == 169 && dpad_left_.height == 174)
+            available |= 1u << GAME_MENU_DPAD_LEFT_GLYPH;
+        if (dpad_right_.texture && dpad_right_.width == 169 && dpad_right_.height == 174)
+            available |= 1u << GAME_MENU_DPAD_RIGHT_GLYPH;
+        if (events_stick_.texture && events_stick_.width == 149 && events_stick_.height == 161)
+            available |= 1u << GAME_MENU_LS;
         if (right_stick_press_.texture && right_stick_press_.width == 149 && right_stick_press_.height == 161)
             available |= 1u << GAME_MENU_RS;
         if (buttons_[GAME_MENU_RS].texture && buttons_[GAME_MENU_RS].width == 163 && buttons_[GAME_MENU_RS].height == 171)
             available |= 1u << GAME_MENU_RS_TILT;
+        constexpr unsigned widths[] = {150, 150, 105, 105, 151, 152};
+        constexpr unsigned heights[] = {102, 102, 112, 112, 160, 160};
+        for (unsigned button = GAME_MENU_LB; button <= GAME_MENU_RT; ++button) {
+            const auto &art = buttons_[button];
+            const unsigned index = button - GAME_MENU_LB;
+            if (art.texture && art.width == widths[index] && art.height == heights[index]) available |= 1u << button;
+        }
         for (const unsigned button : {GAME_MENU_A, GAME_MENU_B, GAME_MENU_X, GAME_MENU_Y})
             if (buttons_[button].texture && buttons_[button].width == 143 && buttons_[button].height == 151)
                 available |= 1u << button;
@@ -666,8 +686,10 @@ public:
               double time, int width, int height) const
     {
         if (!ready_ || (!cursor && !view.target_count && !selected && !view.announcements && !view.map &&
-                        !view.inline_label.kind && !view.map_popup_label.kind && !view.narration_glyphs.actor &&
-                        !view.gameplay.show_cursor && !view.zen.show_cursor && !view.chooser_header_hint.enabled)) return;
+                        !view.inline_label.kind && !view.profile_pencil_label.kind &&
+                        !view.map_popup_label.kind && !view.narration_glyphs.actor &&
+                        !view.gameplay.show_cursor && !view.gameplay.food_holding && !view.gameplay.shovel_holding &&
+                        !view.zen.show_cursor && !view.chooser_header_hint.enabled)) return;
         int previous_framebuffer, previous_viewport[4], previous_program, previous_vertices;
         int previous_active_texture, previous_texture, factors[4], equations[2];
         unsigned char mask[4];
@@ -734,6 +756,11 @@ public:
         const auto &inline_label = view.inline_label;
         if (inline_label.kind)
             draw_glyph_ink(inline_label.button, inline_label.bounds, inline_label.clip, width, height);
+        const auto &pencil = view.profile_pencil_label;
+        if (pencil.kind)
+            draw_glyph_ink(pencil.button, pencil.bounds, pencil.clip, width, height);
+        for (const auto &glyph : view.inline_label_extra)
+            if (glyph.kind) draw_glyph_ink(glyph.button, glyph.bounds, glyph.clip, width, height);
         const auto &map_popup_label = view.map_popup_label;
         if (map_popup_label.kind)
             draw_glyph_ink(map_popup_label.button, map_popup_label.bounds, map_popup_label.clip, width, height);

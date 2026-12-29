@@ -2,6 +2,9 @@
 #ifndef PVZ2_GUEST_INLINE_TEXT_H
 #define PVZ2_GUEST_INLINE_TEXT_H
 
+#include <algorithm>
+#include <initializer_list>
+
 enum {
     INLINE_WORLD_DETAILS_SVC = 4101, INLINE_NARRATION_SVC = 4102, INLINE_ROCK_SVC = 4103,
     INLINE_ADD_PLAYER_SVC = 4104, INLINE_ADD_PLAYER_RETURN = 0x5f6ae8,
@@ -51,17 +54,25 @@ static const game_menu_target *menu_inline_target(const game_menu_view &view, ui
 static void startup_capture_inline_text(void *cpu, const game_menu_view &view, uint64_t selected)
 {
     startup.menu_inline_drawn = {};
+    memset(startup.menu_inline_extra, 0, sizeof startup.menu_inline_extra);
     startup.menu_inline_target = {};
     startup.menu_inline_button = 0;
+    startup.menu_profile_pencil = {};
+    startup.menu_profile_pencil_drawn = {};
     startup.map_popup_inline_target = {};
     startup.map_popup_inline_drawn = {};
-    if (!startup.menu_layout_supported || !startup.video || !startup.video->inline_glyphs ||
-        !game_controller_prompts(startup.input) || startup.keyboard || !view.manager) return;
-    const auto *target = menu_inline_target(view, selected);
     const auto &popup = view.inline_notice;
+    const bool forced_advice = popup.widget && popup.widget == startup.gameplay_forced_advice;
+    if (!startup.menu_layout_supported || !startup.video || !startup.video->inline_glyphs ||
+        (!forced_advice && !game_controller_prompts(startup.input)) || startup.keyboard || !view.manager) return;
+    const auto *target = menu_inline_target(view, selected);
+    const unsigned row = game_menu_row_index(&view, selected);
+    const auto *profile = view.selection_group == GAME_MENU_LIST_PROFILES && row < view.row_count &&
+                          !startup.input.menu_mouse.active && (startup.video->inline_glyphs & (1u << GAME_MENU_X))
+        ? &view.rows[row] : nullptr;
     const bool map_popup = popup.inline_glyph == GAME_MENU_INLINE_MAP_ALMANAC &&
                            (startup.video->inline_glyphs & (1u << GAME_MENU_A));
-    if (!target && !map_popup) return;
+    if (!target && !map_popup && !profile) return;
     const uint64_t base = kGuestModules[2].base;
     if (!startup_has_code(base + INLINE_TEXT_MEASURE)) return;
     const bool can_draw_layout = startup_has_code(base + INLINE_LAYOUT_DRAW) &&
@@ -73,6 +84,10 @@ static void startup_capture_inline_text(void *cpu, const game_menu_view &view, u
     if (source[2] <= 0 || source[3] <= 0 || dest[2] <= 0 || dest[3] <= 0) return;
     const float sx = (float)dest[2] / source[2], sy = (float)dest[3] / source[3];
     startup.menu_inline_transform = {dest[0] - source[0] * sx, dest[1] - source[1] * sy, sx, sy};
+    if (profile && profile->action.enabled) {
+        startup.menu_profile_pencil = profile->action;
+        startup.menu_profile_pencil.hit_bounds = game_menu_clip(view.viewport, profile->bounds);
+    }
     if (map_popup && can_draw_layout && startup_has_code(base + INLINE_LAYOUT_RECT)) {
         startup.map_popup_inline_target = popup;
         startup.map_popup_inline_target.bounds = game_menu_clip(view.surface, popup.bounds);
@@ -84,7 +99,6 @@ static void startup_capture_inline_text(void *cpu, const game_menu_view &view, u
         !(startup.video->inline_glyphs & (1u << target->button)))) return;
     if (target->inline_glyph != GAME_MENU_INLINE_BUTTON && !can_draw_layout) return;
     startup.menu_inline_clip = game_menu_clip(view.surface, target->bounds);
-    const unsigned row = game_menu_row_index(&view, selected);
     if (row < view.row_count && target == &view.rows[row].action)
         startup.menu_inline_clip = game_menu_clip(startup.menu_inline_clip, view.viewport);
     else if (target->hit_bounds.w > 0 && target->hit_bounds.h > 0)
@@ -130,11 +144,27 @@ static void startup_capture_narration_inline_text(void *cpu, uint64_t actor)
 
 static void startup_present_inline_text(game_menu_view &view, uint64_t selected)
 {
+    if (view.selection_group == GAME_MENU_LIST_PROFILES) {
+        const unsigned row = game_menu_row_index(&view, selected);
+        const auto &pencil = startup.menu_profile_pencil;
+        if (pencil.widget && row < view.row_count && view.rows[row].action.widget == pencil.widget) {
+            view.profile_pencil_label = startup.menu_profile_pencil_drawn;
+            if (!view.profile_pencil_label.kind) {
+                // The native pencil remains clickable when its background cannot be extended.
+                const auto &bounds = pencil.bounds;
+                const float h = bounds.h * 0.44f, w = h * INLINE_ART_WIDTH / INLINE_ART_HEIGHT;
+                const game_menu_rect glyph = {bounds.x - w - bounds.h * 0.08f,
+                                              bounds.y + (bounds.h - h) * 0.5f, w, h};
+                if (game_menu_contains(pencil.hit_bounds, glyph))
+                    view.profile_pencil_label = {pencil.widget, GAME_MENU_X, GAME_MENU_INLINE_PROFILE_PENCIL,
+                                                 glyph, pencil.hit_bounds};
+            }
+        }
+    }
     const auto &popup = startup.map_popup_inline_drawn;
     if (popup.kind && view.inline_notice.inline_glyph == popup.kind && view.inline_notice.widget == popup.widget)
         view.map_popup_label = popup;
-    if (view.inline_notice.inline_widget == startup.narration_glyphs.actor)
-        view.narration_glyphs = startup.narration_glyphs;
+    view.narration_glyphs = startup.narration_glyphs;
     const auto &drawn = startup.menu_inline_drawn;
     if (!drawn.kind) return;
     // Native_drawFrame can advance narration or change the bubble's bounds.
@@ -145,8 +175,10 @@ static void startup_present_inline_text(game_menu_view &view, uint64_t selected)
         return;
     }
     const auto *target = menu_inline_target(view, selected);
-    if (target && target->widget == drawn.widget && target->button == drawn.button && target->inline_glyph == drawn.kind)
+    if (target && target->widget == drawn.widget && target->button == drawn.button && target->inline_glyph == drawn.kind) {
         view.inline_label = drawn;
+        memcpy(view.inline_label_extra, startup.menu_inline_extra, sizeof view.inline_label_extra);
+    }
 }
 
 static bool menu_inline_matches(void *cpu, unsigned kind, uint64_t widget)
@@ -438,114 +470,205 @@ static uint64_t menu_inline_make_run(void *cpu, uint64_t font, uint64_t color, s
 }
 
 struct menu_inline_line {
-    uint64_t left, right;
-    game_menu_inline_glyph art;
+    uint64_t runs[GAME_MENU_INLINE_GLYPHS + 1];
+    game_menu_inline_glyph art[GAME_MENU_INLINE_GLYPHS];
 
     bool draw(void *cpu, uint64_t graphics) const
     {
-        return art.kind && (!left || menu_inline_draw_layout(cpu, left, graphics)) &&
-               (!right || menu_inline_draw_layout(cpu, right, graphics));
+        if (!art[0].kind) return false;
+        for (const auto run : runs)
+            if (run && !menu_inline_draw_layout(cpu, run, graphics)) return false;
+        return true;
     }
 
     void release(void *cpu) const
     {
-        menu_inline_free_layout(cpu, left);
-        menu_inline_free_layout(cpu, right);
+        for (const auto run : runs) menu_inline_free_layout(cpu, run);
     }
 };
 
-static menu_inline_line menu_inline_prepare_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
-                                                 game_menu_rect line, float baseline, const char32_t *text,
-                                                 bool center_in_rect, unsigned button)
+static float menu_inline_glyph_width(unsigned button, float height)
 {
-    if (!(line.w > 0)) return {};
+    if (button == GAME_MENU_RS || button == GAME_MENU_LS) return height * 145 / 157;
+    if (button == GAME_MENU_RS_TILT) return height * 159 / 167;
+    if (button == GAME_MENU_DPAD_LEFT_GLYPH || button == GAME_MENU_DPAD_RIGHT_GLYPH)
+        return height * 165 / 170;
+    if (button == GAME_MENU_LB || button == GAME_MENU_RB) return height * 146 / 98;
+    if (button == GAME_MENU_VIEW || button == GAME_MENU_MENU) return height * 101 / 108;
+    if (button == GAME_MENU_LT) return height * 147 / 156;
+    if (button == GAME_MENU_RT) return height * 148 / 156;
+    return height * INLINE_ART_WIDTH / INLINE_ART_HEIGHT;
+}
+
+static menu_inline_line menu_inline_prepare_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
+                                                 game_menu_rect line, float baseline, std::u32string_view text,
+                                                 bool center_in_rect, const unsigned *buttons, size_t count)
+{
+    if (!(line.w > 0) || !count || count > GAME_MENU_INLINE_GLYPHS) return {};
+
     constexpr std::u32string_view token = U"{button}";
-    const std::u32string_view instruction = text;
-    const size_t at = instruction.find(token);
-    if (at == std::u32string_view::npos || instruction.find(token, at + token.size()) != std::u32string_view::npos)
-        return {};
-    auto before = instruction.substr(0, at), after = instruction.substr(at + token.size());
-    while (!before.empty() && before.back() == U' ') before.remove_suffix(1);
-    while (!after.empty() && after.front() == U' ') after.remove_prefix(1);
-    const auto *rect = center_in_rect ? &line : nullptr;
-    const uint64_t left = menu_inline_make_run(cpu, font, color, before, baseline, rect);
-    const uint64_t right = menu_inline_make_run(cpu, font, color, after, baseline, rect);
-    const auto a = menu_inline_measure_layout(cpu, left), b = menu_inline_measure_layout(cpu, right);
-    menu_inline_line prepared{left, right, {}};
-    if ((before.empty() || a.address) && (after.empty() || b.address) && (a.address || b.address)) {
-        const float upper = a.address && b.address ? fminf(a.ink.y, b.ink.y) : a.address ? a.ink.y : b.ink.y;
-        const float lower = a.address && b.address ? fmaxf(a.ink.y + a.ink.h, b.ink.y + b.ink.h) :
-                            a.address ? a.ink.y + a.ink.h : b.ink.y + b.ink.h;
-        const float glyph_h = lower - upper;
-        float glyph_w = glyph_h * INLINE_ART_WIDTH / INLINE_ART_HEIGHT;
-        if (button == GAME_MENU_RS) glyph_w = glyph_h * 145 / 157;
-        if (button == GAME_MENU_RS_TILT) glyph_w = glyph_h * 159 / 167;
-        const float measured_space = menu_inline_space(cpu, font);
-        // Some native fonts do not report a space advance for an inline image.
-        const float space = measured_space > 0 ? measured_space : glyph_h * 0.25f;
-        const float start_width = a.address ? a.ink.w + space : 0;
-        const float full_width = start_width + glyph_w + (b.address ? space + b.ink.w : 0);
-        const float scale = fminf(1, line.w / full_width);
-        const float start = line.x + (line.w - full_width * scale) * 0.5f;
-        const auto art = menu_inline_art(cpu, graphics, {start + start_width * scale,
-            baseline + (upper - baseline) * scale, glyph_w * scale, glyph_h * scale});
-        if (art.kind && scale >= 0.75f) {
-            if (a.address) menu_inline_move_layout(a, scale, start - a.ink.x * scale, baseline);
-            if (b.address) menu_inline_move_layout(b, scale,
-                start + (start_width + glyph_w + space - b.ink.x) * scale, baseline);
-            prepared.art = art;
-            prepared.art.button = button;
-        }
+    std::u32string_view spans[GAME_MENU_INLINE_GLYPHS + 1];
+    for (size_t i = 0; i < count; ++i) {
+        const auto at = text.find(token);
+        if (at == std::u32string_view::npos) return {};
+        spans[i] = text.substr(0, at);
+        text.remove_prefix(at + token.size());
     }
+    if (text.find(token) != std::u32string_view::npos) return {};
+    spans[count] = text;
+
+    menu_inline_line prepared{};
+    menu_inline_layout runs[GAME_MENU_INLINE_GLYPHS + 1] = {};
+    float upper = INFINITY, lower = -INFINITY, width = 0;
+    unsigned elements = (unsigned)count;
+    const auto *rect = center_in_rect ? &line : nullptr;
+    for (size_t i = 0; i <= count; ++i) {
+        auto span = spans[i];
+        if (i) while (!span.empty() && span.front() == U' ') span.remove_prefix(1);
+        if (i < count) while (!span.empty() && span.back() == U' ') span.remove_suffix(1);
+        if (span.empty()) continue;
+        prepared.runs[i] = menu_inline_make_run(cpu, font, color, span, baseline, rect);
+        runs[i] = menu_inline_measure_layout(cpu, prepared.runs[i]);
+        const auto &run = runs[i];
+        if (!run.address) return prepared;
+        upper = fminf(upper, run.ink.y);
+        lower = fmaxf(lower, run.ink.y + run.ink.h);
+        width += run.ink.w;
+        ++elements;
+    }
+    const float glyph_h = lower - upper;
+    if (!(glyph_h > 0)) return prepared;
+    const float measured_space = menu_inline_space(cpu, font);
+    const float space = measured_space > 0 ? measured_space : glyph_h * 0.25f;
+    width += space * (elements - 1);
+    for (size_t i = 0; i < count; ++i) width += menu_inline_glyph_width(buttons[i], glyph_h);
+
+    const float scale = fminf(1, line.w / width);
+    if (scale < 0.75f) return prepared;
+    float x = line.x + (line.w - width * scale) * 0.5f;
+    game_menu_inline_glyph art[GAME_MENU_INLINE_GLYPHS] = {};
+    for (size_t i = 0; i <= count; ++i) {
+        const auto &run = runs[i];
+        if (run.address) {
+            menu_inline_move_layout(run, scale, x - run.ink.x * scale, baseline);
+            x += (run.ink.w + space) * scale;
+        }
+        if (i == count) break;
+        const unsigned button = buttons[i];
+        const float glyph_w = menu_inline_glyph_width(button, glyph_h);
+        art[i] = menu_inline_art(cpu, graphics,
+            {x, baseline + (upper - baseline) * scale, glyph_w * scale, glyph_h * scale});
+        if (!art[i].kind) return prepared;
+        art[i].button = button;
+        x += (glyph_w + space) * scale;
+    }
+    memcpy(prepared.art, art, sizeof art);
     return prepared;
 }
 
-static bool menu_inline_draw_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
-                                  game_menu_rect line, float baseline, const char32_t *text,
-                                  bool center_in_rect)
+static bool menu_inline_publish_line(void *cpu, uint64_t graphics, const menu_inline_line &prepared)
 {
-    const auto prepared = menu_inline_prepare_line(cpu, font, graphics, color, line, baseline, text,
-                                                   center_in_rect, startup.menu_inline_target.button);
     const bool drawn = prepared.draw(cpu, graphics);
-    if (drawn) startup.menu_inline_drawn = prepared.art;
+    if (drawn) {
+        startup.menu_inline_drawn = prepared.art[0];
+        memcpy(startup.menu_inline_extra, prepared.art + 1, sizeof startup.menu_inline_extra);
+    }
     prepared.release(cpu);
     return drawn;
 }
 
-static bool menu_inline_escape_root(void *cpu)
+static bool menu_inline_draw_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
+                                  game_menu_rect line, float baseline, const char32_t *text,
+                                  bool center_in_rect, std::initializer_list<unsigned> buttons)
 {
+    return menu_inline_publish_line(cpu, graphics, menu_inline_prepare_line(cpu, font, graphics, color,
+        line, baseline, text, center_in_rect, buttons.begin(), buttons.size()));
+}
+
+static bool menu_inline_instruction_buttons(const gameplay_advice_instruction &instruction,
+                                            unsigned (&buttons)[GAME_MENU_INLINE_GLYPHS], size_t count)
+{
+    if (!startup.video || !count || count > _countof(buttons)) return false;
+    for (size_t i = 0; i < count; ++i) {
+        buttons[i] = controller_tutorial_button(instruction, i);
+        if (!(startup.video->inline_glyphs & (1u << buttons[i]))) return false;
+    }
+    return true;
+}
+
+static const gameplay_advice_instruction *menu_narration_body_instruction(std::u32string_view message)
+{
+    static constexpr gameplay_advice_instruction escape_root = {
+        {}, U"Press {button} on Escape Root.\nPress {button} on another plant to swap.\nPress {button} to cancel.",
+        GAME_MENU_RS, {}, true, {GAME_MENU_A, GAME_MENU_B},
+    };
+    if (message == escape_root_lesson) return &escape_root;
+    for (const auto &instruction : controller_tutorial_instructions) {
+        if (instruction.key.substr(0, 11) != U"[NARRATIVE_" || instruction.button == GAME_MENU_BUTTONS) continue;
+        if (!instruction.native_text.empty() &&
+            message == controller_tutorial_narration_body(instruction.native_text)) return &instruction;
+        auto plain = controller_tutorial_plain_text(instruction);
+        if (message == controller_tutorial_narration_body(plain)) return &instruction;
+        for (auto &character : plain)
+            if (character == U'\n') character = U' ';
+        if (message == controller_tutorial_narration_body(plain)) return &instruction;
+    }
+    return nullptr;
+}
+
+static bool menu_inline_narration_body(void *cpu)
+{
+    if (!game_controller_prompts(startup.input) || startup.keyboard) return false;
     const auto *x = cpu_x(cpu);
     const uint64_t actor = x[20];
-    if (x[3] != actor + DIALOG_ACTOR_TEXT || menu_narration_guest_text(cpu, x[3]) != escape_root_lesson)
-        return false;
-    constexpr unsigned required = (1u << GAME_MENU_RS) | (1u << GAME_MENU_A) | (1u << GAME_MENU_B);
-    if (!startup.video || (startup.video->inline_glyphs & required) != required) return false;
+    if (!actor || x[3] != actor + DIALOG_ACTOR_TEXT) return false;
+    const auto *instruction = menu_narration_body_instruction(menu_narration_guest_text(cpu, x[3]));
+    if (!instruction) return false;
+    unsigned buttons[GAME_MENU_INLINE_GLYPHS];
+    const size_t count = controller_tutorial_button_count(*instruction);
+    if (!menu_inline_instruction_buttons(*instruction, buttons, count)) return false;
     startup_capture_narration_inline_text(cpu, actor);
     if (!menu_inline_matches(cpu, GAME_MENU_INLINE_NARRATION, actor)) return false;
 
-    // R02 supplies a centered text rectangle for the body, separate from the advance hint.
+    // Compose inside the same rectangle as the native speech, apart from its advance prompt.
     int32_t rect[4];
     memcpy(rect, startup_host_ptr(cpu, x[2]), sizeof rect);
     if (rect[2] <= 0 || rect[3] <= 0) return false;
-    static constexpr struct { unsigned button; const char32_t *text; } lines[] = {
-        {GAME_MENU_RS, U"Press {button} on Escape Root."},
-        {GAME_MENU_A, U"Press {button} on another plant to swap."},
-        {GAME_MENU_B, U"Press {button} to cancel."},
-    };
-    menu_inline_line prepared[_countof(lines)] = {};
-    const float height = rect[3] / (float)_countof(lines);
+    constexpr std::u32string_view token = U"{button}";
+    auto text = controller_tutorial_narration_body(instruction->text);
+    const size_t lines = 1 + std::count(text.begin(), text.end(), U'\n');
+    menu_inline_line prepared[GAME_MENU_INLINE_GLYPHS] = {};
+    if (lines > _countof(prepared)) return false;
+    const float height = rect[3] / (float)lines;
+    size_t first = 0;
     bool ready = true;
-    for (unsigned i = 0; i < _countof(lines); ++i) {
-        const game_menu_rect row = {(float)rect[0], rect[1] + i * height, (float)rect[2], height};
+    for (size_t i = 0; i < lines && ready; ++i) {
+        const auto end = text.find(U'\n');
+        const auto line = text.substr(0, end);
+        size_t line_buttons = 0;
+        for (size_t pos = line.find(token); pos != line.npos; pos = line.find(token, pos + token.size()))
+            ++line_buttons;
+        if (!line_buttons || first + line_buttons > count) {
+            ready = false;
+            break;
+        }
+        const game_menu_rect row = {(float)rect[0], rect[1] + (float)i * height, (float)rect[2], height};
         prepared[i] = menu_inline_prepare_line(cpu, x[0], x[1], x[6], row, row.y + height * 0.5f,
-                                               lines[i].text, true, lines[i].button);
-        ready &= prepared[i].art.kind != 0;
+                                               line, true, buttons + first, line_buttons);
+        ready = prepared[i].art[0].kind != 0;
+        first += line_buttons;
+        if (end != text.npos) text.remove_prefix(end + 1);
     }
-    // Fall back to readable native text as a whole if any of the three rows cannot fit.
+    ready = ready && first == count;
     if (ready) {
+        startup.narration_glyphs = {};
         startup.narration_glyphs.actor = actor;
-        for (unsigned i = 0; i < _countof(lines); ++i)
-            if (prepared[i].draw(cpu, x[1])) startup.narration_glyphs.lines[i] = prepared[i].art;
+        size_t glyph_index = 0;
+        for (size_t i = 0; i < lines; ++i) {
+            if (!prepared[i].draw(cpu, x[1])) continue;
+            for (const auto &glyph : prepared[i].art)
+                if (glyph.kind) startup.narration_glyphs.lines[glyph_index++] = glyph;
+        }
     }
     for (const auto &row : prepared) row.release(cpu);
     return ready;
@@ -554,7 +677,7 @@ static bool menu_inline_escape_root(void *cpu)
 static void menu_draw_narration_body(void *cpu, unsigned long long pc)
 {
     const uint64_t continuation = kGuestModules[3].base + DIALOG_RFL_NARRATION_BODY_RETURN;
-    if (cpu_x(cpu)[30] == continuation && menu_inline_escape_root(cpu)) {
+    if (cpu_x(cpu)[30] == continuation && menu_inline_narration_body(cpu)) {
         cpu_u64(cpu, SNX_CPU_PC, continuation);
         return;
     }
@@ -564,15 +687,21 @@ static void menu_draw_narration_body(void *cpu, unsigned long long pc)
 static bool menu_inline_font_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
                                   uint64_t style, game_menu_rect line, float baseline, const char32_t *text)
 {
-    return !style && menu_inline_draw_line(cpu, font, graphics, color, line, baseline, text, false);
+    return !style && menu_inline_draw_line(cpu, font, graphics, color, line, baseline, text, false,
+                                            {startup.menu_inline_target.button});
 }
 
 static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
                                     game_menu_rect line, const gameplay_advice_instruction &instruction)
 {
     const float baseline = line.y + line.h * 0.5f;
-    if (instruction.button != GAME_MENU_BUTTONS)
-        return menu_inline_draw_line(cpu, font, graphics, color, line, baseline, instruction.text, true);
+    const size_t count = controller_tutorial_button_count(instruction);
+    if (count) {
+        unsigned buttons[GAME_MENU_INLINE_GLYPHS];
+        if (!menu_inline_instruction_buttons(instruction, buttons, count)) return false;
+        return menu_inline_publish_line(cpu, graphics, menu_inline_prepare_line(cpu, font, graphics, color,
+            line, baseline, instruction.text, true, buttons, count));
+    }
 
     const uint64_t layout = menu_inline_make_run(cpu, font, color, instruction.text, baseline, &line);
     const auto run = menu_inline_measure_layout(cpu, layout);
@@ -618,11 +747,36 @@ static void menu_draw_tutorial_advice(void *cpu, unsigned long long pc)
     ((void (*)(void *, unsigned long long))startup.menu_native_text_draw)(cpu, pc);
 }
 
-static void startup_set_tutorial_advice_drawing(bool install)
+static void menu_draw_board_advice(void *cpu, unsigned long long pc)
+{
+    const auto *x = cpu_x(cpu);
+    if (startup.gameplay_forced_advice_source && x[0] == startup.gameplay_forced_advice_source &&
+        x[30] == kGuestModules[2].base + PLAY_BOARD_ADVICE_DRAW_RETURN &&
+        startup_current_thread(cpu) == &startup.main_thread) {
+        const unsigned long long args[] = {startup.gameplay_forced_advice, x[1]};
+        // The board retains its lesson while the hint temporarily owns the bottom banner.
+        if (!gameplay_advice_countdown_visible(cpu, x[0]) &&
+            gameplay_call_advice(cpu, PLAY_ADVICE_DRAW, args, 2)) {
+            cpu_u64(cpu, SNX_CPU_PC, x[30]);
+            return;
+        }
+    }
+    ((void (*)(void *, unsigned long long))startup.gameplay_native_advice_draw)(cpu, pc);
+}
+
+static void startup_set_tutorial_advice_drawing(void *cpu, bool install)
 {
     if (!startup.menu_layout_supported) return;
     menu_set_guest_hook(kGuestModules[2].base + INLINE_TEXT_DRAW, (void *)menu_draw_tutorial_advice,
                         &startup.menu_native_text_draw, install);
+    menu_set_guest_hook(kGuestModules[2].base + PLAY_ADVICE_DRAW, (void *)menu_draw_board_advice,
+                        &startup.gameplay_native_advice_draw, install);
+    if (!install && startup.gameplay_forced_advice) {
+        const unsigned long long args[] = {startup.gameplay_forced_advice};
+        if (gameplay_call_advice(cpu, PLAY_ADVICE_DESTROY, args, 1))
+            HeapFree(startup.heap, 0, startup_host_ptr(cpu, args[0]));
+        startup.gameplay_forced_advice = startup.gameplay_forced_advice_source = 0;
+    }
 }
 
 // Replace at localization time as well as drawing time. Native banners, dialogue,
@@ -673,7 +827,7 @@ static bool menu_inline_add_player(void *cpu)
     if (!isfinite(line.x) || !isfinite(line.y) || !isfinite(line.w) || !isfinite(line.h) || line.h <= 0)
         return false;
     return menu_inline_draw_line(cpu, x[0], x[1], x[5], line, line.y + line.h * 0.5f,
-                                 U"<press {button} to add player>", true);
+                                 U"<press {button} to add player>", true, {startup.menu_inline_target.button});
 }
 
 static void menu_draw_boost_focus(void *cpu);

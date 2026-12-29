@@ -45,7 +45,7 @@ typedef struct {
 
 static inline bool game_controller_prompts(const game_input_queue &queue)
 {
-    return queue.menu_pad.enabled || queue.retain_controller_prompts;
+    return !queue.menu_pad.mouse_mode && (queue.menu_pad.enabled || queue.retain_controller_prompts);
 }
 
 typedef void (*game_input_poll)(void *, game_input_queue *, int *keyboard);
