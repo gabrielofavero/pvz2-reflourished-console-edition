@@ -704,7 +704,7 @@ void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
                               int (*present)(void *, unsigned, unsigned, const game_frame_timing *),
                               void (*progress)(void *, const char *, unsigned long long),
                               game_input_poll input, int (*web_link)(void *, const char *, int),
-                              game_menu_present menu_present, unsigned inline_glyphs)
+                              game_menu_present menu_present, unsigned inline_glyphs, game_inline_draw draw_inline)
 {
     HMODULE dll = LoadPackagedLibrary(L"pvz2_native.dll", 0);
     if (!dll) dll = LoadLibraryW(L"pvz2_native.dll");
@@ -883,7 +883,7 @@ void xbox_guest_image_probe(xbox_metrics *m, HMODULE gles, void *context,
             wcsrchr(packaged_storage_root, L'\\') : nullptr;
         if (separator) *separator = L'\0';
         const guest_startup_video video = {gles, context, present, progress, xbox_memory_numbers,
-                                           input, web_link, menu_present, xbox_now_us, inline_glyphs};
+                                           input, web_link, menu_present, xbox_now_us, inline_glyphs, draw_inline};
 #ifdef PVZ2_GUEST_JIT
         const bool jit = guest_jit_open(arena, SNX_GUEST_IMAGE_BASE, blob_size, disp, lo, hi, xbox_local_folder());
         xbox_log("JIT: %s", jit ? "fallback enabled" : "initialization failed");

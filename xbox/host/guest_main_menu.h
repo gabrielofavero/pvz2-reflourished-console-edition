@@ -1318,6 +1318,8 @@ static void startup_set_menu_drawing(bool install)
 {
     const uint64_t base = kGuestModules[2].base;
     if (!startup.menu_layout_supported) return;
+    menu_set_guest_hook(base + ZEN_BANK_SCALED_IMAGE_DRAW, (void *)zen_draw_sprout_bank_image,
+                        &startup.zen_native_scaled_image, install);
     menu_set_guest_hook(base + MENU_QUEST_SHORTCUT_DRAW, (void *)menu_draw_quest_shortcut,
                         &startup.menu_native_quest_shortcut_draw, install);
     menu_set_guest_hook(base + MENU_SETTINGS_LIST_DRAW, (void *)menu_draw_list_backing,

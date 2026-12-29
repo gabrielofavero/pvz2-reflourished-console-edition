@@ -281,6 +281,12 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     const bool mouse_active = startup.input.menu_mouse.active;
     if (pad.enabled && !pointer_active && startup.input.keyboard_shortcuts)
         return gameplay_keyboard_action(cpu, view, pad, startup.input.keyboard_shortcuts);
+    if (pad.enabled && !pointer_active && board.power_active &&
+        (intent.pressed & ~pad.key_pressed & gameplay_power_cancel_buttons)) {
+        gameplay_cancel_touch(pad.time);
+        startup.menu_activity = 1;
+        return gameplay_cancel_power(cpu, board.board);
+    }
     if (pad.key_pressed & (1u << GAME_MENU_B)) {
         // Escape closes a held native tool or pauses the lawn. Controller B
         // retains its shovel and tool-cancel actions.

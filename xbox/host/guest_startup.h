@@ -187,6 +187,7 @@ typedef struct {
     game_menu_present menu_present;
     unsigned long long (*clock_us)(void);
     unsigned inline_glyphs;
+    game_inline_draw draw_inline;
 } guest_startup_video;
 
 typedef struct startup_exit_callback {
@@ -563,7 +564,9 @@ typedef struct {
         bool down, cancel, release;
     } coop_touch[2];
     game_grid_cursor zen_cursor, zen_shop_cursor;
-    uint64_t zen_scene, zen_shop;
+    uint64_t zen_scene, zen_shop, zen_sprout_bank_draw;
+    bool zen_sprout_bank_replaced;
+    void *zen_native_scaled_image;
     uint64_t almanac_power_page, almanac_power_card;
     uint64_t store_tab_owner, store_tab_requested;
     uint64_t map_events_owner, map_event_selected;
@@ -3516,6 +3519,8 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             if (draw_flag) *draw_flag = 0;
             game_menu_view view = {0};
             startup.gameplay_forced_advice_source = 0;
+            startup.zen_sprout_bank_draw = 0;
+            startup.zen_sprout_bank_replaced = false;
             if (video && video->menu_present && (startup.input.menu_pad.device || startup.input.menu_mouse.active ||
                                                  game_controller_prompts(startup.input)))
                 startup_capture_main_menu(cpu, &view, menu_capture_pass::before_draw);
@@ -3564,7 +3569,10 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
                     view.gameplay.show_cursor = false;
                 }
                 const uint64_t selected = startup_menu_frame_selection(view);
-                startup_present_inline_text(view, selected);
+                const bool pause_visible = view.modal && (view.focus.group == GAME_MENU_FOCUS_PAUSE ||
+                    std::string_view(view.screen ? view.screen : "") == "pause-confirmation" ||
+                    menu_find_child(cpu, view.manager, DIALOG_PAUSE_TYPE, -1));
+                startup_present_inline_text(view, selected, pause_visible);
                 video->menu_present(video->context, &view, selected, startup.menu_activity);
             }
             const unsigned target_fps = startup.target_fps;

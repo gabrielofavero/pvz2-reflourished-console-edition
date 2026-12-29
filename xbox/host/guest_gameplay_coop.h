@@ -285,6 +285,13 @@ static bool gameplay_coop_commit(void *cpu, const game_menu_view &view, const ga
         menu_read_pointer(cpu, app + MENU_APP_BOARD) != board.board || gameplay_board_paused(cpu, board.board))
         return true;
 
+    if (board.power_active && (action.pressed & gameplay_power_cancel_buttons)) {
+        if (coop.power_owner && coop.power_owner != pad.device) return true;
+        done.barrier = true;
+        gameplay_coop_cancel_contact(action.player, pad.time);
+        return gameplay_cancel_power(cpu, board.board);
+    }
+
     if (action.input.buy_food && board.food_widget) {
         const auto entry = map_call_entry(GAME_HUD_FOOD_BUY);
         const unsigned long long args[] = {board.food_widget};

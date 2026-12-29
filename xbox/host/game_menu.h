@@ -19,12 +19,12 @@ enum { GAME_MENU_ALMANAC_NONE, GAME_MENU_ALMANAC_PLANTS, GAME_MENU_ALMANAC_ZOMBI
 enum { GAME_MENU_OVERLAP, GAME_MENU_CENTER, GAME_MENU_TAB_LEFT, GAME_MENU_TAB_RIGHT,
        GAME_MENU_CIRCULAR_INSET, GAME_MENU_HEADER, GAME_MENU_DIALOG_CLOSE,
        GAME_MENU_DIALOG_TAB_LEFT, GAME_MENU_DIALOG_TAB_RIGHT, GAME_MENU_REPLACE_INFO, GAME_MENU_SHOVEL_PROMPT,
-       GAME_MENU_STORE_PROMPT, GAME_MENU_BOARD_CORNER };
+       GAME_MENU_STORE_PROMPT, GAME_MENU_BOARD_CORNER, GAME_MENU_REPLACE_ICON };
 enum { GAME_MENU_INFO_WIDGETS = GAME_MENU_ROWS + 1 };
 // Artwork indices outside the digital button range.
 enum {
     GAME_MENU_RS_TILT = 16, GAME_MENU_DPAD_LEFT_GLYPH, GAME_MENU_DPAD_RIGHT_GLYPH,
-    GAME_MENU_INLINE_GLYPHS = 4,
+    GAME_MENU_INLINE_GLYPHS = 6,
 };
 enum { GAME_MENU_INLINE_NONE, GAME_MENU_INLINE_BUTTON, GAME_MENU_INLINE_WORLD_DETAILS,
        GAME_MENU_INLINE_NARRATION, GAME_MENU_INLINE_ROCK, GAME_MENU_INLINE_ADD_PLAYER, GAME_MENU_INLINE_TUTORIAL_ADVICE,
@@ -102,6 +102,7 @@ struct game_menu_inline_glyph {
     uint64_t widget;
     unsigned button, kind;
     game_menu_rect bounds, clip;
+    bool drawn_in_scene = false;
 };
 
 struct game_narration_glyphs {
@@ -220,6 +221,7 @@ typedef struct {
     float right_scroll;
 } game_menu_intent;
 
+typedef bool (*game_inline_draw)(void *, const game_menu_inline_glyph *, unsigned count);
 typedef void (*game_menu_present)(void *, const game_menu_view *, uint64_t selected, int controller_active);
 
 static inline game_menu_rect game_menu_clip(game_menu_rect a, game_menu_rect b)

@@ -18,8 +18,10 @@ static constexpr gameplay_advice_instruction tutorial1_plant_seed = {
     U"Drag a seed packet to the grass!", true,
 };
 static constexpr gameplay_advice_instruction tutorial1_drag_seed = {
-    U"[ADVICE_PLANTED_PEASHOOTER]", U"Nicely done! Toggle mouse mode with {button} + {button} to drag seed packets.",
-    GAME_MENU_LS, U"Nicely done! You can also plant by tapping\r\nthe seed packet and then the lawn.", true, {GAME_MENU_RS},
+    U"[ADVICE_PLANTED_PEASHOOTER]", U"Nicely done! you can also press {button} + {button} to toggle mouse mode,\n"
+    U"{button} or {button} to click and {button} {button} to change the sensibility",
+    GAME_MENU_LS, U"Nicely done! You can also plant by tapping\r\nthe seed packet and then the lawn.", true,
+    {GAME_MENU_RS, GAME_MENU_A, GAME_MENU_RT, GAME_MENU_DPAD_LEFT_GLYPH, GAME_MENU_DPAD_RIGHT_GLYPH},
 };
 
 static const gameplay_advice_instruction *gameplay_tutorial1_planting_instruction(std::u32string_view text)

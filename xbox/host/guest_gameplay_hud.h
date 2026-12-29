@@ -17,13 +17,28 @@ enum {
     GAME_HUD_FOOD_BUY = 0x13123cc,
     GAME_HUD_ATLAS_IMAGE = 0x5d7904, GAME_HUD_IMAGE_WIDTH = 0x48, GAME_HUD_IMAGE_HEIGHT = 0x4c,
     GAME_HUD_POWER_TYPE = 0x249dfa0, GAME_HUD_POWER_DISABLED = 0x1c8,
-    GAME_HUD_BOARD_POWER_MODULE = 0xaa1348, GAME_HUD_BOARD_CURSOR = 0x408,
+    GAME_HUD_BOARD_POWER_MODULE = 0xaa1348, GAME_HUD_POWER_CANCEL = 0x8e35f8, GAME_HUD_BOARD_CURSOR = 0x408,
     GAME_HUD_SELECTED_POWER = 0x28, GAME_HUD_POWER_TOSS_TYPE = 0x24cf5b0,
     GAME_HUD_POWER_SNOWBALL_TYPE = 0x239ef58,
     GAME_HUD_SHOVEL_CURSOR = PLAY_CURSOR_SHOVEL, GAME_HUD_FOOD_CURSOR = 0x241d3a0,
     GAME_HUD_BANANA_CURSOR = 0x23aa320, GAME_HUD_MISSILETOE_CURSOR = 0x2437470,
     GAME_HUD_LAUNCHER_CURSOR = 0x24c6430, GAME_HUD_ESCAPE_ROOT_CURSOR = 0x243f9a0,
 };
+
+static constexpr unsigned gameplay_power_cancel_buttons = (1u << GAME_MENU_X) | (1u << GAME_MENU_B);
+
+static uint64_t gameplay_power_manager(void *cpu, uint64_t board)
+{
+    const unsigned long long args[] = {board};
+    return board ? menu_query(cpu, GAME_HUD_BOARD_POWER_MODULE, args, 1) : 0;
+}
+
+static bool gameplay_cancel_power(void *cpu, uint64_t board)
+{
+    const unsigned long long args[] = {gameplay_power_manager(cpu, board)};
+    const auto cancel = map_call_entry(GAME_HUD_POWER_CANCEL);
+    return !args[0] || !cancel || !startup_guest_callback_parallel(cpu, cancel, args, 1);
+}
 
 static void gameplay_store_hud_position(void *cpu)
 {
@@ -235,19 +250,15 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
     view->gameplay.tool_active = view->gameplay.aiming_plant || menu_has_type(cpu, cursor, GAME_HUD_SHOVEL_CURSOR) ||
                                  menu_has_type(cpu, cursor, GAME_HUD_FOOD_CURSOR) ||
                                  menu_has_type(cpu, cursor, PLAY_CURSOR_PLANT);
-    if (board) {
-        const unsigned long long board_args[] = {board};
-        const uint64_t module = menu_query(cpu, GAME_HUD_BOARD_POWER_MODULE, board_args, 1);
-        if (module) {
-            // The module copies the selected power to its in-use slot only
-            // after the first hit. Resolve the selection before that hit.
-            const uint64_t power = menu_reflected_object(cpu, module + GAME_HUD_SELECTED_POWER);
-            view->gameplay.power_active = power != 0;
-            if (menu_has_type(cpu, power, GAME_HUD_POWER_TOSS_TYPE))
-                view->gameplay.power_toss = power;
-            if (menu_has_type(cpu, power, GAME_HUD_POWER_SNOWBALL_TYPE))
-                view->gameplay.power_snowball = power;
-        }
+    if (const auto module = gameplay_power_manager(cpu, board)) {
+        // The module copies the selected power to its in-use slot only
+        // after the first hit. Resolve the selection before that hit.
+        const uint64_t power = menu_reflected_object(cpu, module + GAME_HUD_SELECTED_POWER);
+        view->gameplay.power_active = power != 0;
+        if (menu_has_type(cpu, power, GAME_HUD_POWER_TOSS_TYPE))
+            view->gameplay.power_toss = power;
+        if (menu_has_type(cpu, power, GAME_HUD_POWER_SNOWBALL_TYPE))
+            view->gameplay.power_snowball = power;
     }
 }
 

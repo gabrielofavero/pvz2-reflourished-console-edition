@@ -246,6 +246,11 @@ class GameSurfaceOverlay {
         }
     }
 
+    static float bumper_prompt_height(game_menu_rect surface)
+    {
+        return surface.h * 0.029f;
+    }
+
     void prompt(const game_menu_view &view, const game_menu_target &target, int width, int height) const
     {
         if (view.keyboard_prompts || !target.enabled || target.hide_prompt || target.button >= GAME_MENU_BUTTONS) return;
@@ -256,6 +261,10 @@ class GameSurfaceOverlay {
         if (!image.texture) return;
         const auto &bounds = target.anchor_bounds.h > 0 ? target.anchor_bounds : target.bounds;
         if (bounds.w <= 0 || bounds.h <= 0) return;
+        if (target.anchor == GAME_MENU_REPLACE_ICON) {
+            draw_glyph_ink(target.button, bounds, target.hit_bounds, width, height);
+            return;
+        }
         if (target.anchor == GAME_MENU_REPLACE_INFO) {
             const float h = std::min(bounds.w, bounds.h) * 0.94f;
             const float w = h * (image.width - 4) / (image.height - 4);
@@ -293,10 +302,11 @@ class GameSurfaceOverlay {
             glyph_height = 31 * view.scale;
         else if (game_menu_event_track(view.selection_group))
             glyph_height = 30 * view.scale;
-        // The wide bumpers take up more space than the round glyphs at the same height.
-        if (header && (target.button == GAME_MENU_LB || target.button == GAME_MENU_RB))
-            glyph_height *= 0.78f;
-        const float size = glyph_height / (image.height - 4);
+        // Corner bumpers share the gameplay legend size and keep the wider PNG proportions.
+        const bool corner_bumper = (header || target.anchor == GAME_MENU_OVERLAP) &&
+            (target.button == GAME_MENU_LB || target.button == GAME_MENU_RB);
+        const float size = corner_bumper ? bumper_prompt_height(view.surface) / image.height :
+                                           glyph_height / (image.height - 4);
         const float w = image.width * size, h = image.height * size;
         /* Sit the prompt slightly inside the control's upper-left corner. */
         float x = bounds.x - w * 0.35f;
@@ -555,8 +565,9 @@ class GameSurfaceOverlay {
             const float x = surface.x + glyph * 0.58f;
             const float y = surface.y + surface.h - glyph * 1.32f;
             if (board.seed_count) {
-                label(buttons_[GAME_MENU_LB], x, y, glyph, width, height);
-                label(buttons_[GAME_MENU_RB], x + glyph * 1.72f, y, glyph, width, height);
+                const float bumper_height = bumper_prompt_height(surface);
+                label(buttons_[GAME_MENU_LB], x, y, bumper_height, width, height);
+                label(buttons_[GAME_MENU_RB], x + glyph * 1.72f, y, bumper_height, width, height);
                 label(footer_[0], x + glyph * 3.5f, y + glyph * 0.13f, glyph * 0.74f, width, height);
             }
             if (board.rail_hint && rail_label_.texture && buttons_[GAME_MENU_RS].texture) {
@@ -780,6 +791,17 @@ public:
         return view.announcement_select && announcement_selectable() ? banners_[banner_].action : std::wstring{};
     }
 
+    bool draw_inline_in_scene(const game_menu_inline_glyph *glyphs, unsigned count, int width, int height) const
+    {
+        if (!ready_ || !count) return false;
+        return draw_pass(width, height, true, [&] {
+            for (unsigned i = 0; i < count; ++i) {
+                const auto &glyph = glyphs[i];
+                draw_glyph_ink(glyph.button, glyph.bounds, glyph.clip, width, height);
+            }
+        });
+    }
+
     void draw(const game_menu_view &view, uint64_t selected, bool cursor, int x, int y,
               double time, int width, int height) const
     {
@@ -789,10 +811,18 @@ public:
                         !view.gameplay.show_cursor && !view.gameplay.food_holding && !view.gameplay.shovel_holding &&
                         !view.zen.show_cursor && !view.chooser_header_hint.enabled &&
                         !(view.keyboard_prompts && view.gameplay.board))) return;
+        draw_pass(width, height, false, [&] { draw_menu(view, selected, cursor, x, y, time, width, height); });
+    }
+
+private:
+    template<typename Draw>
+    bool draw_pass(int width, int height, bool scene, Draw draw_content) const
+    {
         int previous_framebuffer, previous_viewport[4], previous_program, previous_vertices;
         int previous_active_texture, previous_texture, factors[4], equations[2];
         unsigned char mask[4];
         glGetIntegerv(framebuffer_binding, &previous_framebuffer);
+        if (scene && previous_framebuffer != 0) return false;
         glGetIntegerv(viewport, previous_viewport);
         glGetIntegerv(current_program, &previous_program);
         glGetIntegerv(vertex_array_binding, &previous_vertices);
@@ -825,6 +855,26 @@ public:
         glBindVertexArrayOES(vertices_);
         glUniform1i(mode_, sprite);
         glUniform4f(tint_, 1, 1, 1, 1);
+        draw_content();
+
+        glBindVertexArrayOES(previous_vertices);
+        glBindTexture(texture_2d, previous_texture);
+        glActiveTexture(previous_active_texture);
+        glUseProgram(previous_program);
+        glBlendEquationSeparate(equations[0], equations[1]);
+        glBlendFuncSeparate(factors[0], factors[1], factors[2], factors[3]);
+        if (!was_blending) glDisable(blend);
+        for (unsigned i = 0; i < _countof(disabled); ++i)
+            if (was_enabled[i]) glEnable(disabled[i]);
+        glColorMask(mask[0], mask[1], mask[2], mask[3]);
+        glViewport(previous_viewport[0], previous_viewport[1], previous_viewport[2], previous_viewport[3]);
+        glBindFramebuffer(framebuffer, previous_framebuffer);
+        return true;
+    }
+
+    void draw_menu(const game_menu_view &view, uint64_t selected, bool cursor, int x, int y,
+                   double time, int width, int height) const
+    {
         if (view.announcements) draw_announcements(view.surface, view.keyboard_prompts, width, height);
         if (view.map_events.open) draw_map_events(view, width, height);
         else if (view.map && !view.keyboard_prompts) draw_map_legend(view, width, height);
@@ -855,18 +905,18 @@ public:
         }
         for (unsigned i = 0; i < view.target_count; ++i) prompt(view, view.targets[i], width, height);
         const auto &inline_label = view.inline_label;
-        if (inline_label.kind)
+        if (inline_label.kind && !inline_label.drawn_in_scene)
             draw_glyph_ink(inline_label.button, inline_label.bounds, inline_label.clip, width, height);
         const auto &pencil = view.profile_pencil_label;
         if (pencil.kind)
             draw_glyph_ink(pencil.button, pencil.bounds, pencil.clip, width, height);
         for (const auto &glyph : view.inline_label_extra)
-            if (glyph.kind) draw_glyph_ink(glyph.button, glyph.bounds, glyph.clip, width, height);
+            if (glyph.kind && !glyph.drawn_in_scene) draw_glyph_ink(glyph.button, glyph.bounds, glyph.clip, width, height);
         const auto &map_popup_label = view.map_popup_label;
         if (map_popup_label.kind)
             draw_glyph_ink(map_popup_label.button, map_popup_label.bounds, map_popup_label.clip, width, height);
         for (const auto &glyph : view.narration_glyphs.lines)
-            if (glyph.kind) draw_glyph_ink(glyph.button, glyph.bounds, glyph.clip, width, height);
+            if (glyph.kind && !glyph.drawn_in_scene) draw_glyph_ink(glyph.button, glyph.bounds, glyph.clip, width, height);
         const auto &header_hint = view.chooser_header_hint;
         if (header_hint.enabled && !view.keyboard_prompts)
             draw_glyph_ink(header_hint.button, header_hint.bounds, header_hint.hit_bounds, width, height);
@@ -876,19 +926,6 @@ public:
             glBindTexture(texture_2d, mouse_.texture);
             quad({x - size * (5.0f / 128), y - size * (6.0f / 128), size, size}, width, height);
         }
-
-        glBindVertexArrayOES(previous_vertices);
-        glBindTexture(texture_2d, previous_texture);
-        glActiveTexture(previous_active_texture);
-        glUseProgram(previous_program);
-        glBlendEquationSeparate(equations[0], equations[1]);
-        glBlendFuncSeparate(factors[0], factors[1], factors[2], factors[3]);
-        if (!was_blending) glDisable(blend);
-        for (unsigned i = 0; i < _countof(disabled); ++i)
-            if (was_enabled[i]) glEnable(disabled[i]);
-        glColorMask(mask[0], mask[1], mask[2], mask[3]);
-        glViewport(previous_viewport[0], previous_viewport[1], previous_viewport[2], previous_viewport[3]);
-        glBindFramebuffer(framebuffer, previous_framebuffer);
     }
 };
 
