@@ -338,6 +338,7 @@ def floating_setup_preserves_integer_state(word):
     return (word & 0xffe0fc00 in (0x1e203800, 0x1e201800) or  # fsub/fdiv Sd, Sn, Sm
             word & 0xfffffc00 == 0x5e21d800 or  # scvtf Sd, Sn
             word & 0xffffffe0 == 0x1e2703e0 or  # fmov Sd, wzr
+            word & 0xffe01fe0 == 0x1e201000 or  # fmov Sd, #imm
             word & 0x3fc00000 in (0x2d000000, 0x2d400000) or  # FP pair load/store, no writeback
             word & 0x3f000000 == 0x3d000000)  # FP load/store, unsigned offset
 
@@ -506,8 +507,7 @@ def hoisted_word_table(instructions, load_index, table_register, index_register)
         elif (word & 0xfc000000 == 0x94000000 or  # bl
               word & 0xffc0001f == 0x7100001f or  # cmp Wn, #imm
               word & 0xffc00000 == 0xf9000000 or  # str Xn, unsigned offset
-              word & 0x3f800000 == 0x3d800000 or  # ldr/str Qn, unsigned offset
-              word & 0x3f800000 == 0x2d000000):   # FP pair, no writeback
+              floating_setup_preserves_integer_state(word)):
             continue
         elif word & 31 == table_register or (
                 word & 0x9f000000 != 0x90000000 and  # adrp

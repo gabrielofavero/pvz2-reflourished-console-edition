@@ -303,6 +303,32 @@ bool move(Code &code, uint32_t w)
     return true;
 }
 
+bool conditional_select(Code &code, uint32_t w)
+{
+    if ((w & 0x3fe00800) != 0x1a800000) return false; // CSEL, CSINC, CSINV, CSNEG
+    const bool wide = w >> 31;
+    const bool invert = (w & (1u << 30)) != 0;
+    const bool increment = (w & (1u << 10)) != 0;
+
+    code.condition((w >> 12) & 15);
+    code.emit({0x41, 0x89, 0xc0}); // mov r8d, eax
+    code.load((w >> 16) & 31);
+    // Apply the operation only to the operand selected when the condition is false.
+    if (invert || increment) {
+        if (wide) code.emit({0x48});
+        if (invert) code.emit({0xf7, uint8_t(increment ? 0xd8 : 0xd0)}); // neg / not
+        else code.emit({0xff, 0xc0}); // inc
+    } else if (!wide) {
+        code.emit({0x89, 0xc0}); // Zero-extend the W register result.
+    }
+    code.load((w >> 5) & 31, true);
+    code.emit({0x45, 0x85, 0xc0}); // test r8d, r8d
+    if (wide) code.emit({0x48});
+    code.emit({0x0f, 0x45, 0xc2}); // cmovnz EAX/RAX, EDX/RDX
+    code.store(w & 31);
+    return true;
+}
+
 bool memory(Code &code, uint32_t w)
 {
     const unsigned rt = w & 31, rn = (w >> 5) & 31;
@@ -475,7 +501,8 @@ bool compile(Block &block, uint64_t pc, jit_failure &failure)
             const int64_t delta = sign_extend(((w >> 5) & 0x7ffff) * 4 + ((w >> 29) & 3), 21);
             code.constant(w >> 31 ? (pc & ~4095ull) + delta * 4096 : pc + delta);
             code.store(w & 31);
-        } else if (w != 0xd503201f && !arithmetic(code, w) && !move(code, w) && !memory(code, w)) {
+        } else if (w != 0xd503201f && !arithmetic(code, w) && !move(code, w) &&
+                   !conditional_select(code, w) && !memory(code, w)) {
             failure = {pc, "unsupported instruction", w, 0};
             return false;
         }
