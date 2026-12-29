@@ -3583,6 +3583,9 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
                     startup.map_events_owner || game_controller_prompts(startup.input))
                     startup_capture_main_menu(cpu, &view, menu_capture_pass::after_draw);
                 view.keyboard_prompts = startup.input.keyboard_prompts;
+                if (startup.keyboard == GAME_KEYBOARD_HIDDEN)
+                    view.reconnect_player = startup.input.coop.primary_missing ? 1u :
+                                            startup.input.coop.secondary_missing ? 2u : 0u;
                 if (startup.routed_menu_pad.mouse_mode) {
                     view.corner_focus = false;
                     view.focus.corners = {};

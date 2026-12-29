@@ -112,9 +112,10 @@ static void coop_update_scene(void *cpu, const game_menu_view &view, double now)
 static int coop_pause_barrier(void *cpu, const game_menu_view &view, const game_menu_pad &p1, bool focus_loss)
 {
     auto &coop = startup.coop;
-    if (!startup.input.coop.secondary && !coop.pause_pending) return false;
+    const bool controller_missing = game_coop_missing(startup.input.coop) != 0;
+    if (!startup.input.coop.secondary && !coop.pause_board && !controller_missing) return false;
     const bool eligible = (view.gameplay.board && !view.gameplay.level_won && !view.modal) ||
-        (coop_chooser_screen(view) && !view.chooser_slot_offer && !view.chooser_plant_details);
+        (coop_chooser_screen(view) && (controller_missing || (!view.chooser_slot_offer && !view.chooser_plant_details)));
     if (!eligible) return false;
     const auto pause = menu_target(&view, 0, game_coop_menu_button);
     if (!pause) return false;
@@ -125,9 +126,11 @@ static int coop_pause_barrier(void *cpu, const game_menu_view &view, const game_
         const bool p1_edge = (!coop.resume_wait[0] && primary && (primary->pressed & game_coop_menu_button)) ||
             (p1.key_pressed & (game_coop_menu_button | (1u << GAME_MENU_B)));
         const bool p2_edge = !coop.resume_wait[1] && secondary && (secondary->pressed & game_coop_menu_button);
-        if (!focus_loss && !p1_edge && !p2_edge) return false;
-        coop.pause_owner = focus_loss || p1_edge ? startup.input.coop.primary : secondary->pad.device;
-        gameplay_coop_trace("pause", !focus_loss && !p1_edge, coop.pause_owner, p1.time);
+        const bool automatic = focus_loss || controller_missing;
+        if (!automatic && !p1_edge && !p2_edge) return false;
+        const bool p2_pause = !automatic && !p1_edge && p2_edge;
+        coop.pause_owner = p2_pause ? secondary->pad.device : startup.input.coop.primary;
+        gameplay_coop_trace("pause", p2_pause, coop.pause_owner, p1.time);
         coop.pause_board = coop.board;
         coop.pause_pending = true;
         coop.routed_wait = true;
@@ -169,6 +172,7 @@ static game_menu_pad coop_route_menu(const game_menu_view &view, game_menu_pad p
     } else if (draft && coop.turn) {
         device = p2;
     }
+    if (input.coop.secondary_missing && view.modal && !coop_chooser_screen(view)) device = p1.device;
     game_menu_pad routed = p1;
     if (device && device == p2) {
         const auto *sample = game_coop_secondary(input.coop, input.controllers);
@@ -200,11 +204,14 @@ static bool coop_filter_menu_pointer(const game_menu_view &view)
         coop.pause_owner == queue.coop.secondary && view.modal && !coop_chooser_screen(view);
     const bool p2_modal = queue.coop.secondary && coop.modal_seen && view.modal &&
         coop.modal_owner == queue.coop.secondary;
-    if (!p2_pause && !p2_modal && !(queue.coop.secondary && coop_chooser_screen(view))) return false;
+    const bool reconnect_pause = coop_pause_screen(view) && game_coop_missing(queue.coop);
+    if (!reconnect_pause && !p2_pause && !p2_modal && !(queue.coop.secondary && coop_chooser_screen(view)))
+        return false;
     bool dropout = false;
     for (unsigned i = 0; i < queue.count; ++i) {
         const auto &event = queue.events[i];
-        if (!p2_pause || event.type != GAME_INPUT_TOUCH || event.touch_id >= 2) continue;
+        if ((!p2_pause && !reconnect_pause) || queue.coop.primary_missing ||
+            event.type != GAME_INPUT_TOUCH || event.touch_id >= 2) continue;
         const bool over = view.coop_dropout.enabled && game_menu_hit(view.coop_dropout.hit_bounds, event.x, event.y);
         if (event.action == GAME_TOUCH_DOWN) coop.dropout_down = over;
         if (event.action == GAME_TOUCH_UP || event.action == GAME_TOUCH_CANCEL) {
@@ -213,7 +220,8 @@ static bool coop_filter_menu_pointer(const game_menu_view &view)
         }
     }
     queue.count = (unsigned)(std::remove_if(queue.events, queue.events + queue.count, [](const game_input_event &event) {
-        return event.type == GAME_INPUT_TOUCH ? event.touch_id < 2 : event.type != GAME_INPUT_TEXT;
+        return event.type == GAME_INPUT_TOUCH ? event.touch_id < 2 && event.action != GAME_TOUCH_CANCEL :
+                                               event.type != GAME_INPUT_TEXT;
     }) - queue.events);
     queue.pointer_busy = false;
     return dropout;

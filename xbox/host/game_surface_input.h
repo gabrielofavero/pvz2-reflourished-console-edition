@@ -9,10 +9,12 @@
 #include <iterator>
 #include <windows.ui.core.h>
 #include <winrt/Windows.Devices.Input.h>
+#include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.System.Profile.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Input.h>
+#include <winrt/Windows.UI.Notifications.h>
 
 namespace {
 
@@ -90,6 +92,26 @@ struct GameSurface {
 bool accepts_pointer_input(const GameSurface &state)
 {
     return state.window_active && !state.input_reset && !state.metrics->game_keyboard && !state.keyboard.visible();
+}
+
+void show_controller_loss_toast(unsigned losses)
+{
+    using winrt::Windows::Data::Xml::Dom::XmlDocument;
+    using namespace winrt::Windows::UI::Notifications;
+    const wchar_t *title = losses == (game_coop_primary_lost | game_coop_secondary_lost)
+        ? L"Controllers disconnected" : losses & game_coop_primary_lost
+        ? L"Player 1 controller disconnected" : L"Player 2 controller disconnected";
+    try {
+        const auto notifier = ToastNotificationManager::CreateToastNotifier();
+        if (notifier.Setting() != NotificationSetting::Enabled) return;
+        const XmlDocument message;
+        message.LoadXml(std::wstring(L"<toast><visual><binding template='ToastGeneric'><text>") + title +
+                        L"</text><text>Reconnect a controller to continue.</text></binding></visual>"
+                        L"<audio silent='true'/></toast>");
+        notifier.Show(ToastNotification(message));
+    } catch (const winrt::hresult_error &error) {
+        xbox_log("game controller notification: 0x%08x", static_cast<unsigned>(error.code().value));
+    }
 }
 
 void set_system_cursor_hidden(GameSurface &state, bool hidden)
@@ -572,7 +594,13 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
         reading.stamp = sample.stamp;
         state.controllers.add(reading, owns_pointer && !reset && !queue->pause_requested);
     }
+    const unsigned previous_missing = game_coop_missing(queue->coop);
     const auto *primary = game_input_route_controllers(*queue, state.controllers.finish());
+    const unsigned losses = game_coop_missing(queue->coop) & ~previous_missing;
+    if (losses) {
+        reset = true;
+        if (state.xbox) show_controller_loss_toast(losses);
+    }
     const uint64_t menu_pad_device = primary ? primary->pad.device : 0;
     const bool pad_ready = primary && primary->armed && !queue->coop.primary_wait;
     xbox_pad pad = {};

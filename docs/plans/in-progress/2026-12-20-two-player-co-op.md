@@ -13,9 +13,9 @@ Add drop-in, drop-out local co-op for two controllers on the same screen. Both p
 | P2 joins after P1 has already picked plants | Preserve the existing choices and P1's current turn. P1's next successful pick hands control to P2; alternate thereafter. |
 | Active gameplay | Both players move and act independently. P1 has green cursors; P2 has red cursors. Each selects a packet, plants, shovels, uses Plant Food, and uses the existing gameplay actions at their own target. |
 | Shared seed packet | Both players may select the same packet. Actual planting still obeys its shared native cost, cooldown, stock, and placement rules. |
-| Session continuity | Once P2 joins, retain membership through retry, win/loss, level transitions, maps, and the next level. Ordinary menus still belong to P1. Remove P2 only on dropout, confirmed controller disconnection, or session termination. |
+| Session continuity | Once P2 joins, retain membership through retry, win/loss, level transitions, maps, and the next level. Ordinary menus still belong to P1. Remove P2 only on Drop Out or session termination. |
 | P2 pauses | Pause the shared board and show the pause menu with **Drop Out** replacing the exit-to-main-menu/save-exit action. Dropping out returns control to P1 without leaving the level. |
-| P2 disconnects | Automatically drop P2 out, cancel only P2's pending actions, and return to solo play. Reconnection requires another Start/Menu press on an eligible screen. |
+| P2 disconnects | Pause and keep P2's place. Show the Xbox reconnect notification and an in-game prompt. A fresh Menu press on a replacement or reconnected controller restores P2. P1 can choose Drop Out while waiting. |
 
 Here, “Start”/“play” means the controller's Menu/Start button, mapped today to `XBOX_PAD_MENU` / `GAME_MENU_MENU`. It does not mean A, View, or the title-screen Play button. The join press is consumed: joining never also pauses, chooses a plant, or starts the level.
 
@@ -84,7 +84,7 @@ Route by the captured live screen:
 4. Route ordinary menus and progression dialogs to P1, the plant chooser to its active turn, a co-op pause to its recorded owner, and gameplay to both joined players.
 5. Treat the first eligible pause edge as a shared barrier before either player's gameplay actions that frame. If both pause together, P1 wins the tie. Clear held actions on pause/resume so opening or closing pause cannot complete a shovel hold or plant unexpectedly.
 
-Suspend/focus loss disables actions for both players and cancels active contacts without interpreting lack of focus as a disconnect. Re-enumerate on resume; keep P2 if still connected, drop out if actually removed. For P1 disconnection, pause safely and retain P1 ownership for the existing recovery flow; P2 must not inherit ordinary menu control. Rebinding after a reconnect must be explicit and discard stale input.
+Suspend and focus loss disable actions for both players and cancel active contacts. A confirmed removal pauses the lawn or seed chooser and reserves the disconnected player's role. A fresh Menu press on an unassigned pad rebinds the missing role, with P1 first if both are missing. Gameplay stays paused until resumed. While only P2 is missing, P1 can choose Drop Out in Pause to remove P2 and resume solo.
 
 ## Implementation phases
 
@@ -176,7 +176,7 @@ Exit criterion: screenshots at 1080p and 4K show separate green/red lawn and pac
 - [ ] P1-owned pause keeps the existing actions. P2-owned pause changes the native exit label and activation to **Drop Out**; intercept the underlying action so neither controller input nor a pointer click can invoke the old save-exit/exit-menu callback. Resume, settings, and other available pause actions keep their existing meanings.
 - [ ] The opener owns pause navigation; the other player's input cannot activate its actions. Restore the original label, dispatch, focus, and prompts on close so later P1 pauses are unchanged. Preserve the pause owner through child confirmations such as Restart.
 - [ ] Dropout clears P2's role, queued intents, native contact/preview, holds, modal ownership, cursor view, and remembered chooser focus. It preserves P1 state, chosen plants, the board, shared resources, and save progress.
-- [ ] Selecting Drop Out closes a P2-owned pause and resumes P1's previous screen. If P2 disconnects while its pause/child dialog is open, remove P2 and transfer safe dialog control to P1 without automatically accepting a confirmation. A P1-owned pause remains open when P2 disconnects.
+- [ ] Selecting Drop Out closes Pause and resumes P1's previous screen. If P2 disconnects while its pause or child dialog is open, keep P2's place and hand dialog control to P1 without accepting a confirmation. A P1-owned pause remains open when P2 disconnects.
 - [ ] Distinguish confirmed device removal from a transient reading/enumeration failure. Use removal notifications or successful roster refreshes to confirm absence; the current poller's refresh interval is 250 ms. On the first confirmed absence, drop P2 immediately and record the detection time.
 - [ ] Keep the P2 role through next-level creation, retry, returning to maps/title, and suspend/resume while its controller remains connected. Reset each new board's cursor state, start both together, and reset each new chooser to P1's turn. Do not persist co-op membership in player saves or auto-join after a process restart.
 

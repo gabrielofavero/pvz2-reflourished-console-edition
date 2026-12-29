@@ -3,8 +3,8 @@
     "id": "coop-session",
     "profile": "day2",
     "screen": "Title, Settings and Player's House Day 2",
-    "controller": "Verify ordinary menu ownership, independent movement and packet selection, confirmed removal and a fresh post-reconnect join.",
-    "steps": "title:menu:settings,settings:ignore=pads=2/-/menu:settings,settings:b:title,title:a:gameplay/tutorial2?joined=0&seed=0,gameplay/tutorial2?joined=0&seed=0:pads=2/-/menu+a:gameplay/tutorial2?joined=1&p2-cursor=1,gameplay/tutorial2?joined=1&p2-cursor=1:pads=1/right/down+rb:gameplay/tutorial2?column=1&row=0&p2-column=0&p2-row=1&p2-seed=1,gameplay/tutorial2?column=1&row=0&p2-column=0&p2-row=1&p2-seed=1:pads=1/-/off:gameplay/tutorial2?joined=0&p2-cursor=0,gameplay/tutorial2?joined=0&p2-cursor=0:ignore=pads=8/-/menu:gameplay/tutorial2?joined=0&p2-cursor=0,gameplay/tutorial2?joined=0&p2-cursor=0:pads=1/-/menu:gameplay/tutorial2?joined=1&p2-column=1&p2-row=0"
+    "controller": "Verify ordinary menu ownership, independent movement and packet selection, automatic pause and a fresh Menu press to recover P2 without losing their place.",
+    "steps": "title:menu:settings,settings:ignore=pads=2/-/menu:settings,settings:b:title,title:a:gameplay/tutorial2?joined=0&seed=0,gameplay/tutorial2?joined=0&seed=0:pads=2/-/menu+a:gameplay/tutorial2?joined=1&p2-cursor=1,gameplay/tutorial2?joined=1&p2-cursor=1:pads=1/right/down+rb:gameplay/tutorial2?column=1&row=0&p2-column=0&p2-row=1&p2-seed=1,gameplay/tutorial2?column=1&row=0&p2-column=0&p2-row=1&p2-seed=1:pads=1/-/off:pause/drop-out?joined=1&pause-owner=1,pause/drop-out?joined=1&pause-owner=1:ignore=pads=8/b/off:pause/drop-out?joined=1&pause-owner=1,pause/drop-out?joined=1&pause-owner=1:pads=1/-/-:pause/drop-out?joined=1&pause-owner=1,pause/drop-out?joined=1&pause-owner=1:pads=1/-/menu:pause/resume?joined=1&pause-owner=1,pause/resume?joined=1&pause-owner=1:pads=1/b/-:gameplay/tutorial2?joined=1&p2-column=0&p2-row=1&p2-seed=1"
   },
   {
     "id": "coop-pause",
@@ -17,15 +17,15 @@
     "id": "coop-pause-disconnect",
     "profile": "day2",
     "screen": "Player's House Day 2 and Pause",
-    "controller": "Remove P2 while it owns Pause, then resume with P1.",
-    "steps": "title:a:gameplay/tutorial2?joined=0,gameplay/tutorial2?joined=0:pads=1/-/menu:gameplay/tutorial2?joined=1,gameplay/tutorial2?joined=1:pads=1/-/menu:pause/resume?pause-owner=2,pause/resume?pause-owner=2:pads=1/-/off:pause/resume?joined=0&pause-owner=1,pause/resume?joined=0&pause-owner=1:pads=1/b/off:gameplay/tutorial2?joined=0&pause-owner=0"
+    "controller": "Remove P2 while it owns Pause, then explicitly drop out P2 with P1.",
+    "steps": "title:a:gameplay/tutorial2?joined=0,gameplay/tutorial2?joined=0:pads=1/-/menu:gameplay/tutorial2?joined=1,gameplay/tutorial2?joined=1:pads=1/-/menu:pause/resume?pause-owner=2,pause/resume?pause-owner=2:pads=1/-/off:pause/drop-out?joined=1&pause-owner=2,pause/drop-out?joined=1&pause-owner=2:pads=1/a/off:gameplay/tutorial2?joined=0&pause-owner=0"
   },
   {
     "id": "coop-draft",
     "profile": "coop-chooser",
     "screen": "Plant chooser with four selectable slots beyond P1's first choice",
     "controller": "Start with an empty bank and at least five adjacent selectable plants. Join late, then alternate accepted picks despite simultaneous A presses.",
-    "steps": "title:a:plant-select?joined=0&bank=0,plant-select?joined=0&bank=0:a:plant-select?joined=0&bank=1,plant-select?joined=0&bank=1:pads=1/-/menu:plant-select?joined=1&turn=1&bank=1,plant-select?joined=1&turn=1&bank=1:ignore=pads=1/right/a:plant-select?joined=1&turn=1&bank=1,plant-select?joined=1&turn=1&bank=1:pads=1/a/a:plant-select?turn=2&bank=2,plant-select?turn=2&bank=2:ignore=pads=1/a/right:plant-select?turn=2&bank=2,plant-select?turn=2&bank=2:ignore=pads=1/-/right:plant-select?turn=2&bank=2,plant-select?turn=2&bank=2:pads=1/a/a:plant-select?turn=1&bank=3,plant-select?turn=1&bank=3:pads=1/-/off:plant-select?joined=0&turn=1&bank=3"
+    "steps": "title:a:plant-select?joined=0&bank=0,plant-select?joined=0&bank=0:a:plant-select?joined=0&bank=1,plant-select?joined=0&bank=1:pads=1/-/menu:plant-select?joined=1&turn=1&bank=1,plant-select?joined=1&turn=1&bank=1:ignore=pads=1/right/a:plant-select?joined=1&turn=1&bank=1,plant-select?joined=1&turn=1&bank=1:pads=1/a/a:plant-select?turn=2&bank=2,plant-select?turn=2&bank=2:ignore=pads=1/a/right:plant-select?turn=2&bank=2,plant-select?turn=2&bank=2:ignore=pads=1/-/right:plant-select?turn=2&bank=2,plant-select?turn=2&bank=2:pads=1/a/a:plant-select?turn=1&bank=3,plant-select?turn=1&bank=3:pads=1/-/off:pause/drop-out?joined=1&pause-owner=1,pause/drop-out?joined=1&pause-owner=1:pads=1/a/off:plant-select?joined=0&turn=1&bank=3"
   },
   {
     "id": "coop-shared-plant",

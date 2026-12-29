@@ -310,6 +310,8 @@ static void menu_capture_pause(void *cpu, game_menu_view *view, uint64_t modal,
         const auto button = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, id);
         return button ? button : menu_find_child(cpu, buttons, MENU_HOT_BUTTON_TYPE, id);
     };
+    const bool reconnecting = game_coop_missing(startup.input.coop) != 0;
+    if (reconnecting && !startup.input.coop.primary_missing) focus.default_slot = EXIT;
     for (const auto &action : actions) {
         uint64_t button = find_button(action.id);
         // Endless Zones use this action for both Save and Exit and Retire.
@@ -318,11 +320,12 @@ static void menu_capture_pause(void *cpu, game_menu_view *view, uint64_t modal,
         if (exit_to_menu) button = find_button(DIALOG_PAUSE_EXIT_MENU_ID);
         auto target = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
         const bool dropout = action.slot == EXIT && startup.input.coop.secondary &&
-            startup.coop.pause_owner == startup.input.coop.secondary;
+            (startup.input.coop.secondary_missing || startup.coop.pause_owner == startup.input.coop.secondary);
+        if (reconnecting && (!dropout || startup.input.coop.primary_missing)) target.enabled = false;
         if (dropout) view->coop_dropout = target;
         const char *name = dropout ? "drop-out" : exit_to_menu ? "exit-menu" : action.name;
         menu_focus_node(view, action.slot, target, MUSIC, 0, action.left, action.right, false, 0, name);
-        if (action.slot == RESUME) {
+        if (action.slot == RESUME && !reconnecting) {
             target.hide_prompt = 1;
             target.button = GAME_MENU_MENU;
             menu_register_control(view, target, view->surface);
@@ -332,6 +335,7 @@ static void menu_capture_pause(void *cpu, game_menu_view *view, uint64_t modal,
     }
 
     const auto slider_target = [&](unsigned offset) -> game_menu_target {
+        if (reconnecting) return {};
         const auto slider = menu_read_pointer(cpu, modal + offset);
         if (!menu_has_type(cpu, slider, DIALOG_PAUSE_SLIDER_TYPE) ||
             menu_read_pointer(cpu, slider + MENU_WIDGET_PARENT) != modal || !menu_slider_setter(cpu, slider)) return {};

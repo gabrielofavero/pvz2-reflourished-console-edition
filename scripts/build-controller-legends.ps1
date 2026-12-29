@@ -1,4 +1,4 @@
-# Rasterize the host overlay's footer legends. SPDX-License-Identifier: GPL-2.0-only
+# Rasterize the host overlay's controller labels. SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
@@ -20,11 +20,21 @@ try {
         MapEvents = 'Events'
         RailcartMove = 'Move cart'
     }
+    $joinPrompt = [ordered]@{
+        ChooserJoinPlayer = 'Player 2'
+        ChooserJoinPress = 'Press'
+        ChooserJoinToJoin = 'to join'
+    }
+    $reconnectPrompt = [ordered]@{
+        ReconnectPlayer1 = 'Player 1, reconnect and press'
+        ReconnectPlayer2 = 'Player 2, reconnect and press'
+    }
     $fontPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'assets\fonts\FNT_MonsterFonts-HouseofTerror.ttf'
     $fonts = [System.Drawing.Text.PrivateFontCollection]::new()
     $format = [System.Drawing.StringFormat]::GenericTypographic
     $outline = [System.Drawing.Pen]::new([System.Drawing.Color]::Black, 14)
     $reference = [System.Drawing.Drawing2D.GraphicsPath]::new()
+    $joinReference = [System.Drawing.Drawing2D.GraphicsPath]::new()
     try {
         $fonts.AddFontFile($fontPath)
         $family = $fonts.Families[0]
@@ -36,13 +46,20 @@ try {
 
         # Give every label the same baseline and vertical scale, with room for the outline.
         $reference.AddString('Select Back News Events', $family, $regular, $emSize, $origin, $format)
-        $line = $reference.GetBounds()
-        $height = [int][Math]::Ceiling($line.Height + 2 * $padding)
-        foreach ($item in $legends.GetEnumerator()) {
+        $footerLine = $reference.GetBounds()
+        foreach ($wording in $joinPrompt.Values) {
+            $joinReference.AddString($wording, $family, $regular, $emSize, $origin, $format)
+        }
+        $joinLine = $joinReference.GetBounds()
+        foreach ($item in ($legends + $joinPrompt + $reconnectPrompt).GetEnumerator()) {
             $path = [System.Drawing.Drawing2D.GraphicsPath]::new()
             try {
                 $path.AddString($item.Value, $family, $regular, $emSize, $origin, $format)
                 $bounds = $path.GetBounds()
+                $line = if ($joinPrompt.Contains($item.Key)) { $joinLine }
+                    elseif ($reconnectPrompt.Contains($item.Key)) { $bounds }
+                    else { $footerLine }
+                $height = [int][Math]::Ceiling($line.Height + 2 * $padding)
                 $width = [int][Math]::Ceiling($bounds.Width + 2 * $padding)
                 $tile = [System.Drawing.Bitmap]::new($width, $height)
                 try {
@@ -58,6 +75,7 @@ try {
             } finally { $path.Dispose() }
         }
     } finally {
+        $joinReference.Dispose()
         $reference.Dispose()
         $outline.Dispose()
         $format.Dispose()

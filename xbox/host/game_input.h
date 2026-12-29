@@ -44,7 +44,7 @@ typedef struct {
     game_menu_pad menu_pad;
     game_controller_roster controllers; // Borrowed from the input provider until its next poll.
     game_coop_session coop;
-    unsigned keyboard_shortcuts;
+    unsigned keyboard_shortcuts, controller_losses, controller_recoveries;
     bool retain_controller_prompts, keyboard_prompts, pointer_busy, pause_requested, primary_activated;
 } game_input_queue;
 
@@ -52,10 +52,14 @@ static inline const game_controller_sample *game_input_route_controllers(
     game_input_queue &queue, game_controller_roster roster)
 {
     queue.controllers = roster;
-    const bool lost_primary = game_coop_update_connections(queue.coop, roster);
-    queue.pause_requested |= lost_primary;
+    const unsigned losses = game_coop_update_connections(queue.coop, roster);
+    queue.controller_losses |= losses;
+    queue.pause_requested |= losses != 0;
     const bool had_primary = queue.coop.primary != 0;
+    const unsigned missing = game_coop_missing(queue.coop);
     const auto *primary = game_coop_primary(queue.coop, roster, !queue.pause_requested);
+    if (!queue.pause_requested) game_coop_reconnect_secondary(queue.coop, roster);
+    queue.controller_recoveries |= missing & ~game_coop_missing(queue.coop);
     queue.primary_activated = !had_primary && queue.coop.primary;
     return primary;
 }

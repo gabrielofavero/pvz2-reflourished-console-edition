@@ -1365,7 +1365,8 @@ static void audit_coop_probe(screen_audit &audit, const audit_step &step, const 
         audit.smoke_board = board;
         return;
     }
-    if (board != audit.smoke_board || (step.coop_probe == 'm' && strcmp(screen, "gameplay")))
+    if (board != audit.smoke_board ||
+        (step.coop_probe == 'm' && audit.coop_frame < 5 && strcmp(screen, "gameplay")))
         return audit_smoke_block(audit, "Board changed during co-op probe");
     if (step.coop_probe == 'm') {
         const auto &session = startup.input.coop;
@@ -1374,7 +1375,7 @@ static void audit_coop_probe(screen_audit &audit, const audit_step &step, const 
         if ((frame >= 2 && session.primary != 1) ||
             (frame == 3 && (session.secondary != 2 || secondary)) ||
             (frame == 4 && (!secondary || secondary->pad.device != 2 || secondary->pressed)) ||
-            (frame == 5 && session.secondary))
+            (frame == 5 && (session.secondary != 2 || !session.secondary_missing || secondary)))
             return audit_smoke_block(audit, "Two-device replay join, release, or disconnect did not match");
         if (frame == 5) audit.done = 1;
     } else {

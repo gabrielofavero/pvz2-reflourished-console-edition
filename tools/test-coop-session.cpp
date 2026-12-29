@@ -44,7 +44,7 @@ constexpr bool join_requires_new_edge()
 constexpr bool focus_and_disconnect_are_independent()
 {
     constexpr unsigned menu = game_coop_menu_button;
-    game_coop_session session{10, 20, false, false, false};
+    game_coop_session session{10, 20};
     game_controller_sample pads[] = {sample(10, 0, nullptr), sample(20, 0, nullptr)};
     const game_controller_roster roster{pads, 2};
     pads[1] = sample(20, menu, &pads[1], false);
@@ -68,9 +68,24 @@ constexpr bool focus_and_disconnect_are_independent()
         return false;
     pads[0] = sample(11, 0, &pads[0]);
     game_coop_primary(session, roster, true);
-    if (game_coop_update_connections(session, {pads, 1}) || session.primary_wait || session.secondary) return false;
+    const game_controller_roster primary_only{pads, 1};
+    if (game_coop_update_connections(session, primary_only) != game_coop_secondary_lost ||
+        game_coop_update_connections(session, primary_only) || session.primary_wait || session.secondary != 20 ||
+        !session.secondary_missing || game_coop_secondary(session, primary_only)) return false;
     pads[1] = sample(21, menu, nullptr);
-    return !game_coop_join(session, roster, true);
+    game_coop_reconnect_secondary(session, roster);
+    if (session.secondary != 20 || !session.secondary_missing) return false;
+    pads[1] = sample(21, 0, &pads[1]);
+    pads[1] = sample(21, menu, &pads[1]);
+    game_coop_reconnect_secondary(session, roster);
+    if (session.secondary != 21 || session.secondary_missing || game_coop_secondary(session, roster)) return false;
+    pads[1] = sample(21, 0, &pads[1]);
+    game_coop_join(session, roster, false);
+    if (!game_coop_secondary(session, roster)) return false;
+
+    if (game_coop_update_connections(session, primary_only) != game_coop_secondary_lost ||
+        game_coop_dropout(session) != 21 || session.secondary || session.secondary_missing) return false;
+    return game_coop_update_connections(session, primary_only) == 0;
 }
 
 static_assert(join_requires_new_edge());

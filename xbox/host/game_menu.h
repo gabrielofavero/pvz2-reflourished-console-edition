@@ -169,10 +169,11 @@ typedef struct {
     bool collect_info_art, keyboard_prompts;
     game_menu_rect viewport, scrollbar;
     game_menu_target chooser_header_hint;
-    game_menu_rect chooser_grid_corners;
+    game_menu_rect chooser_grid_corners, chooser_join_anchor;
     uint64_t chooser_bank_slot;
     bool chooser_slot_offer, chooser_plant_details, chooser_costume;
     bool coop_red_focus;
+    unsigned reconnect_player;
     game_menu_target coop_dropout;
     float scroll, scroll_min, scroll_max;
     int modal, settings, settings_subpage, free_scroll, scroll_with_dpad;

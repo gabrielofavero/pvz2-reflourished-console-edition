@@ -93,9 +93,10 @@ static game_menu_target chooser_tap(const game_menu_view *view, unsigned button,
 
 static game_menu_target chooser_button(void *cpu, const game_menu_view *view, uint64_t widget,
                                        unsigned button, game_menu_rect origin, const int32_t *source,
-                                       const int32_t *dest)
+                                       const int32_t *dest, bool allow_disabled = false)
 {
-    if (!widget || !menu_flag(cpu, widget, MENU_WIDGET_VISIBLE) || menu_flag(cpu, widget, MENU_WIDGET_DISABLED))
+    if (!widget || !menu_flag(cpu, widget, MENU_WIDGET_VISIBLE) ||
+        (!allow_disabled && menu_flag(cpu, widget, MENU_WIDGET_DISABLED)))
         return {};
     const uint64_t rect = widget + MENU_WIDGET_BOUNDS;
     const game_menu_rect native_bounds = {
@@ -106,7 +107,8 @@ static game_menu_target chooser_button(void *cpu, const game_menu_view *view, ui
 }
 
 static void chooser_capture_panel_buttons(void *cpu, game_menu_view *view, uint64_t chooser,
-                                          game_menu_rect origin, const int32_t *source, const int32_t *dest)
+                                          game_menu_rect origin, const int32_t *source, const int32_t *dest,
+                                          bool capture_join_prompt)
 {
     const struct { int offset; unsigned button; } controls[] = {
         {CHOOSER_BUTTON_ROCK, GAME_MENU_X},
@@ -115,7 +117,14 @@ static void chooser_capture_panel_buttons(void *cpu, game_menu_view *view, uint6
     for (const auto &control : controls) {
         const uint64_t widget = menu_read_pointer(cpu, chooser + control.offset);
         auto action = chooser_button(cpu, view, widget, control.button, origin, source, dest);
-        if (control.offset == CHOOSER_BUTTON_ROCK) action.inline_glyph = GAME_MENU_INLINE_ROCK;
+        if (control.offset == CHOOSER_BUTTON_ROCK) {
+            action.inline_glyph = GAME_MENU_INLINE_ROCK;
+            if (capture_join_prompt) {
+                // The join prompt also needs the anchor when Let's Rock is disabled.
+                view->chooser_join_anchor = action.enabled ? action.bounds :
+                    chooser_button(cpu, view, widget, control.button, origin, source, dest, true).bounds;
+            }
+        }
         menu_register_control(view, action, view->surface);
     }
 }
@@ -484,7 +493,9 @@ static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int
         chooser_capture_plant_focus(cpu, view, chooser, details_mode, origin, source, dest);
     }
     if (view->chooser_costume) return true;
-    chooser_capture_panel_buttons(cpu, view, chooser, origin, source, dest);
+    const bool capture_join_prompt = capture_art && !startup.input.coop.secondary &&
+                                     !view->chooser_slot_offer && !view->chooser_plant_details;
+    chooser_capture_panel_buttons(cpu, view, chooser, origin, source, dest, capture_join_prompt);
     chooser_capture_hud(cpu, view, source, dest);
     menu_register_control(view, chooser_view_toggle(cpu, view, source, dest), view->surface);
     return true;

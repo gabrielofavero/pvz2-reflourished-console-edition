@@ -76,6 +76,8 @@ class GameSurfaceOverlay {
     Image mouse_{}, corner_{}, lawn_arrow_{}, corner_p2_{}, lawn_arrow_p2_{}, buttons_[GAME_MENU_BUTTONS]{};
     Image footer_[3]{}, events_label_{}, events_stick_{}, loading_{}, unavailable_{}, rail_label_{};
     Image almanac_scroll_label_{}, right_stick_press_{}, dpad_left_{}, dpad_right_{};
+    Image chooser_join_player_{}, chooser_join_press_{}, chooser_join_to_join_{};
+    Image reconnect_labels_[2]{};
     Image keyboard_labels_[GAME_KEY_COLLECT]{};
     AnnouncementDownload announcement_download_;
     std::vector<Banner> banners_;
@@ -415,6 +417,73 @@ class GameSurfaceOverlay {
         label(almanac_scroll_label_, x + glyph * 1.14f, y + glyph * 0.14f, glyph * 0.72f, width, height);
     }
 
+    void draw_chooser_join_prompt(const game_menu_view &view, int width, int height) const
+    {
+        const auto &anchor = view.chooser_join_anchor;
+        const auto &menu = buttons_[GAME_MENU_MENU];
+        if (anchor.w <= 0 || anchor.h <= 0 || !menu.texture ||
+            !chooser_join_player_.texture || !chooser_join_press_.texture || !chooser_join_to_join_.texture)
+            return;
+
+        // Match the width and spacing of the reference lettering, keeping the Menu art proportional.
+        const float line_height = anchor.h * 0.30f;
+        const auto text_width = [line_height](const Image &image) {
+            return line_height * 1.62f * image.width / image.height;
+        };
+        const float center = anchor.x + anchor.w * 0.5f;
+        const float instruction_y = anchor.y - anchor.h * 0.24f - line_height;
+        const float title_y = instruction_y - line_height * 1.18f;
+        const float glyph_height = line_height * 0.96f;
+        const float glyph_width = glyph_height * menu.width / menu.height;
+        const float gap = line_height * 0.56f;
+        const float press_width = text_width(chooser_join_press_);
+        const float end_width = text_width(chooser_join_to_join_);
+        const float instruction_width = press_width + end_width + glyph_width + 2 * gap;
+        const float start = center - instruction_width * 0.5f;
+        const game_menu_rect title = {center - text_width(chooser_join_player_) * 0.5f, title_y,
+                                      text_width(chooser_join_player_), line_height};
+        if (!game_menu_contains(view.surface, title) ||
+            !game_menu_contains(view.surface, {start, instruction_y, instruction_width, line_height}))
+            return;
+
+        const auto draw_text = [&](const Image &image, game_menu_rect bounds) {
+            glBindTexture(texture_2d, image.texture);
+            quad(bounds, width, height);
+        };
+        glUniform1i(mode_, sprite);
+        glUniform4f(tint_, 1, 1, 1, 1);
+        draw_text(chooser_join_player_, title);
+        draw_text(chooser_join_press_, {start, instruction_y, press_width, line_height});
+        const float glyph_x = start + press_width + gap;
+        label(menu, glyph_x, instruction_y + (line_height - glyph_height) * 0.5f,
+              glyph_height, width, height);
+        draw_text(chooser_join_to_join_, {glyph_x + glyph_width + gap, instruction_y, end_width, line_height});
+    }
+
+    void draw_controller_reconnect(const game_menu_view &view, int width, int height) const
+    {
+        if (!view.reconnect_player || view.surface.w <= 0 || view.surface.h <= 0) return;
+        const auto &text = reconnect_labels_[view.reconnect_player - 1];
+        const auto &menu = buttons_[GAME_MENU_MENU];
+        if (!text.texture || !menu.texture) return;
+        const float h = view.surface.h * 0.033f;
+        const float text_width = h * text.width / text.height;
+        const float icon_width = h * menu.width / menu.height;
+        const float gap = h * 0.25f;
+        const float line_width = text_width + gap + icon_width;
+        const float x = view.surface.x + (view.surface.w - line_width) * 0.5f;
+        const float y = view.surface.y + view.surface.h * 0.04f;
+        const game_menu_rect panel = {x - h * 0.5f, y - h * 0.25f, line_width + h, h * 1.5f};
+        if (!game_menu_contains(view.surface, panel)) return;
+        glUniform1i(mode_, fill);
+        glUniform4f(tint_, 0, 0, 0, 0.82f);
+        quad(panel, width, height);
+        glUniform1i(mode_, sprite);
+        glUniform4f(tint_, 1, 1, 1, 1);
+        label(text, x, y, h, width, height);
+        label(menu, x + text_width + gap, y, h, width, height);
+    }
+
     void draw_lawn_arrow(const game_gameplay_view &board, const game_gameplay_cursor_view &cursor,
                          int width, int height, unsigned colors = 0) const
     {
@@ -711,6 +780,11 @@ public:
         footer_[1] = load(L"Assets\\AnnouncementsBack.png");
         footer_[2] = load(L"Assets\\AnnouncementsNews.png");
         rail_label_ = load(L"Assets\\RailcartMove.png");
+        chooser_join_player_ = load(L"Assets\\ChooserJoinPlayer.png");
+        chooser_join_press_ = load(L"Assets\\ChooserJoinPress.png");
+        chooser_join_to_join_ = load(L"Assets\\ChooserJoinToJoin.png");
+        reconnect_labels_[0] = load(L"Assets\\ReconnectPlayer1.png");
+        reconnect_labels_[1] = load(L"Assets\\ReconnectPlayer2.png");
         events_stick_ = load(L"Assets\\Buttons\\19 Left Stick Press.png");
         right_stick_press_ = load(L"Assets\\Buttons\\20 Right Stick Press.png");
         dpad_left_ = load(L"Assets\\Buttons\\06 D-pad Left.png");
@@ -809,8 +883,8 @@ public:
                         !view.inline_label.kind && !view.profile_pencil_label.kind &&
                         !view.map_popup_label.kind && !view.narration_glyphs.actor &&
                         !view.gameplay.show_cursor && !view.gameplay.food_holding && !view.gameplay.shovel_holding &&
-                        !view.zen.show_cursor && !view.chooser_header_hint.enabled &&
-                        !(view.keyboard_prompts && view.gameplay.board))) return;
+                        !view.zen.show_cursor && !view.chooser_header_hint.enabled && !view.chooser_join_anchor.w &&
+                        !view.reconnect_player && !(view.keyboard_prompts && view.gameplay.board))) return;
         draw_pass(width, height, false, [&] { draw_menu(view, selected, cursor, x, y, time, width, height); });
     }
 
@@ -922,6 +996,8 @@ private:
         const auto &header_hint = view.chooser_header_hint;
         if (header_hint.enabled && !view.keyboard_prompts)
             draw_glyph_ink(header_hint.button, header_hint.bounds, header_hint.hit_bounds, width, height);
+        draw_chooser_join_prompt(view, width, height);
+        draw_controller_reconnect(view, width, height);
         if (cursor) {
             const float size = 40.0f * height / 1080.0f;
             // The visible tip of the supplied 128x128 artwork is at (5, 6).

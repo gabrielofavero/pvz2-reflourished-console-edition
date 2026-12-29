@@ -71,26 +71,45 @@ public:
 
 struct game_coop_session {
     uint64_t primary, secondary;
-    bool primary_missing, primary_wait, secondary_wait;
+    bool primary_missing, primary_wait, secondary_wait, secondary_missing;
 };
 
 constexpr unsigned game_coop_menu_button = 1u << GAME_MENU_MENU;
+constexpr unsigned game_coop_primary_lost = 1u, game_coop_secondary_lost = 2u;
+
+constexpr unsigned game_coop_missing(const game_coop_session &session)
+{
+    return (session.primary_missing ? game_coop_primary_lost : 0) |
+           (session.secondary_missing ? game_coop_secondary_lost : 0);
+}
 
 constexpr uint64_t game_coop_dropout(game_coop_session &session)
 {
     const auto device = session.secondary;
     session.secondary = 0;
     session.secondary_wait = false;
+    session.secondary_missing = false;
     return device;
 }
 
-constexpr bool game_coop_update_connections(game_coop_session &session, game_controller_roster roster)
+constexpr unsigned game_coop_update_connections(game_coop_session &session, game_controller_roster roster)
 {
-    if (session.secondary && !roster.find(session.secondary)) game_coop_dropout(session);
-    const bool missing = session.primary && !roster.find(session.primary);
-    const bool first_loss = missing && !session.primary_missing;
-    session.primary_missing = missing;
-    return first_loss;
+    const unsigned before = game_coop_missing(session);
+    session.primary_missing = session.primary && (session.primary_missing || !roster.find(session.primary));
+    session.secondary_missing = session.secondary && (session.secondary_missing || !roster.find(session.secondary));
+    return game_coop_missing(session) & ~before;
+}
+
+constexpr void game_coop_reconnect_secondary(game_coop_session &session, game_controller_roster roster)
+{
+    if (!session.secondary_missing || session.primary_missing || session.primary_wait) return;
+    const auto *pad = roster.first([&](const auto &candidate) {
+        return candidate.pad.device != session.primary && (candidate.pressed & game_coop_menu_button);
+    });
+    if (!pad) return;
+    session.secondary = pad->pad.device;
+    session.secondary_missing = false;
+    session.secondary_wait = true;
 }
 
 // The idle pad supplies solo prompts until the first active controller takes P1.
@@ -103,7 +122,7 @@ constexpr const game_controller_sample *game_coop_primary(
         if (active) session.primary = active->pad.device;
         return active ? active : roster.first([](const auto &pad) { return pad.readable; });
     }
-    const auto *pad = roster.find(session.primary);
+    const auto *pad = session.primary_missing ? nullptr : roster.find(session.primary);
     if (!pad && recovering) {
         pad = roster.first([&](const auto &candidate) {
             return candidate.pad.device != session.secondary && (candidate.pressed & game_coop_menu_button);
@@ -140,7 +159,7 @@ constexpr const game_controller_sample *game_coop_secondary(
     const game_coop_session &session, game_controller_roster roster)
 {
     const auto *pad = roster.find(session.secondary);
-    return pad && pad->armed && !session.secondary_wait ? pad : nullptr;
+    return pad && pad->armed && !session.secondary_missing && !session.secondary_wait ? pad : nullptr;
 }
 
 #endif

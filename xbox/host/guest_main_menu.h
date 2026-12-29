@@ -1534,6 +1534,11 @@ static int startup_update_main_menu(void *cpu)
     startup.menu_tap_automatic = false;
     const bool pause_requested = startup.input.pause_requested;
     startup.input.pause_requested = false;
+    const unsigned controller_losses = startup.input.controller_losses;
+    const unsigned controller_recoveries = startup.input.controller_recoveries;
+    startup.input.controller_losses = startup.input.controller_recoveries = 0;
+    if (controller_losses || controller_recoveries)
+        startup.menu_focus[GAME_MENU_FOCUS_PAUSE] = {};
     startup.menu_activity = 0;
     startup.menu_announcement_step = startup.menu_announcement_select = 0;
     game_menu_pad frame_pad = startup.input.menu_pad;
@@ -1558,9 +1563,26 @@ static int startup_update_main_menu(void *cpu)
     game_menu_view view;
     startup_capture_main_menu(cpu, &view);
     coop_update_scene(cpu, view, frame_pad.time);
-    if (startup.coop.secondary && startup.coop.secondary != startup.input.coop.secondary) {
+    if (controller_losses & game_coop_primary_lost)
+        gameplay_coop_trace("disconnect", 0, startup.input.coop.primary, frame_pad.time);
+    if (controller_losses & game_coop_secondary_lost)
         gameplay_coop_trace("disconnect", 1, startup.coop.secondary, frame_pad.time);
-        if (!coop_remove_secondary(cpu, startup.coop.secondary, frame_pad.time)) return 0;
+    if (controller_losses) {
+        startup.menu_deferred = {};
+        startup.menu_edges = {};
+        if (startup.menu_touch.widget) startup.menu_touch.action = GAME_TOUCH_CANCEL;
+        startup.coop.resume_wait[0] = startup.coop.resume_wait[1] = true;
+    }
+    if (startup.coop.secondary && startup.coop.secondary != startup.input.coop.secondary) {
+        auto &coop = startup.coop;
+        const auto old_device = coop.secondary;
+        coop.secondary = startup.input.coop.secondary;
+        if (coop.pause_owner == old_device) coop.pause_owner = coop.secondary;
+        if (coop.modal_owner == old_device) coop.modal_owner = coop.secondary;
+        if (coop.pending_picker == old_device) coop.pending_picker = coop.secondary;
+        if (coop.tool_owner == old_device) coop.tool_owner = coop.secondary;
+        if (coop.power_owner == old_device) coop.power_owner = coop.secondary;
+        gameplay_coop_trace("reconnect", 1, coop.secondary, frame_pad.time);
         startup_capture_main_menu(cpu, &view);
     }
     const bool join_screen = (view.screen && std::string_view(view.screen) == "plant-select" &&
@@ -1589,6 +1611,10 @@ static int startup_update_main_menu(void *cpu)
     }
     const int pause_barrier = coop_pause_barrier(cpu, view, frame_pad, pause_requested);
     if (pause_barrier) return pause_barrier > 0;
+    if (game_coop_missing(startup.input.coop) && view.gameplay.board && !view.gameplay.level_won) {
+        gameplay_coop_suspend(frame_pad.time);
+        return 1;
+    }
     frame_pad = coop_route_menu(view, frame_pad);
     startup.routed_menu_pad = frame_pad;
     if (startup.input.primary_activated && startup.menu_edges.device &&
