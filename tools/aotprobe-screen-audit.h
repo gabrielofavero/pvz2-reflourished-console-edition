@@ -2,6 +2,12 @@
 #ifndef AOTPROBE_SCREEN_AUDIT_H
 #define AOTPROBE_SCREEN_AUDIT_H
 
+struct audit_pad_command {
+    unsigned buttons;
+    float x, y, right_y;
+    bool off;
+};
+
 typedef struct {
     char from[96], to[96], text[25];
     char level[84];
@@ -10,6 +16,9 @@ typedef struct {
     unsigned buttons, row_id, hold_frames;
     unsigned smoke_seconds;
     char smoke_kind;
+    char coop_probe;
+    unsigned pad_frames;
+    audit_pad_command pads[2];
     float x, y, right_y;
     bool keyboard, link, wait, advance, unchanged, scan_lawn, disable_pad, profile_return;
 } audit_step;
@@ -59,6 +68,14 @@ typedef struct {
     const char *screen;
     int settings_fps, sent, done;
     bool dismiss_keyboard, unexpected_transition, scenario;
+    unsigned coop_frame;
+    bool coop_started;
+    struct { int column, row; uint64_t plant; } coop_targets[3];
+    game_controller_sample coop_pads[2], timeline_roster[2];
+    bool dual_input;
+    unsigned pad_frames_left;
+    uint64_t pad_ids[2], next_pad_id;
+    audit_pad_command pad_commands[2];
 } screen_audit;
 
 static bool audit_entry_matches(void *cpu, uint64_t entry, const uint32_t (&prologue)[4])
@@ -231,6 +248,40 @@ static bool audit_parse_action(audit_step *step, const char *action)
     return false;
 }
 
+static bool audit_parse_pads(audit_step &step, char *spec)
+{
+    char *p1 = strchr(spec, '/');
+    char *p2 = p1 ? strchr(p1 + 1, '/') : nullptr;
+    if (!p2 || strchr(p2 + 1, '/')) return false;
+    *p1++ = 0;
+    *p2++ = 0;
+    char *end;
+    const auto frames = strtoul(spec, &end, 10);
+    if (*spec < '1' || *spec > '9' || *end || frames > 600) return false;
+    step.pad_frames = (unsigned)frames;
+    char *const inputs[] = {p1, p2};
+    for (unsigned i = 0; i < 2; ++i) {
+        auto &output = step.pads[i];
+        if (!strcmp(inputs[i], "off")) { output.off = true; continue; }
+        if (!strcmp(inputs[i], "-")) continue;
+        char *part = inputs[i];
+        for (;;) {
+            char *next = strchr(part, '+');
+            if (next) *next++ = 0;
+            audit_step action{};
+            if (!audit_parse_action(&action, part) || action.keyboard || action.link || action.wait ||
+                action.advance || action.scan_lawn) return false;
+            output.buttons |= action.buttons;
+            if (action.x) output.x = action.x;
+            if (action.y) output.y = action.y;
+            if (action.right_y) output.right_y = action.right_y;
+            if (!next) break;
+            part = next;
+        }
+    }
+    return true;
+}
+
 static int audit_parse(screen_audit *audit, const char *spec)
 {
     char copy[4096];
@@ -321,6 +372,21 @@ static int audit_parse(screen_audit *audit, const char *spec)
             step->smoke_seconds = (unsigned)duration;
             step->smoke_kind = kind;
             strcpy_s(step->level, sizeof step->level, previous.level);
+        } else if (!strncmp(button, "pads=", 5)) {
+            if (hold || row || !audit_parse_pads(*step, button + 5)) return 0;
+            audit->dual_input = true;
+        } else if (!strncmp(button, "coop=", 5)) {
+            const std::string_view probe(button + 5), source(token), destination(to);
+            if (hold || step->unchanged || row || source.substr(0, 8) != "gameplay" ||
+                destination.substr(0, 5) != "coop-" || destination.substr(5) != probe) return 0;
+            if (probe == "cursors") step->coop_probe = 'c';
+            else if (probe == "shovel") step->coop_probe = 's';
+            else if (probe == "food") step->coop_probe = 'f';
+            else if (probe == "day3") step->coop_probe = 'd';
+            else if (probe == "membership") step->coop_probe = 'm';
+            else return 0;
+            // A probe is terminal so no later route can use the mutated fixture.
+            if (context && *context) return 0;
         } else if (audit->scenario && !strncmp(button, "exercise=", 9)) {
             const char *policy = button + 9;
             const std::string_view source(token), destination(to);
@@ -353,7 +419,7 @@ static int audit_target_available(void *cpu, const game_menu_view *view, uint64_
     if (step->level[0]) return view->owner && (!strncmp(step->from, "initialized/", 12) ?
         view->input_owner != 0 : !view->modal && !view->gameplay.board);
     if (step->profile_return && view->screen && !strcmp(view->screen, "title")) return true;
-    if (step->keyboard || step->unchanged || step->wait) return true;
+    if (step->keyboard || step->unchanged || step->wait || step->pad_frames) return true;
     if (step->scan_lawn) return view->gameplay.board && map_call_entry(PLAY_PLANT_AT_CELL);
     if (step->buttons >= GAME_MENU_UP || step->x || step->y || step->right_y) return view->input_owner != 0;
     if (view->map_events.open && (step->buttons & ((1u << GAME_MENU_A) | (1u << GAME_MENU_B)))) return true;
@@ -422,8 +488,6 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
         return separator != std::string_view::npos && focus && view.owner && view.input_owner &&
             view.focus.selected < GAME_MENU_FOCUS_SLOTS && view.focus.nodes[view.focus.selected].target.enabled;
     }
-    if (!board) return false;
-
     const auto &cursor = startup.gameplay_controller;
     for (auto remaining = spec.substr(predicate + 1); !remaining.empty();) {
         const auto next = remaining.find('&');
@@ -431,6 +495,7 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
         const auto equals = test.find('=');
         if (equals == std::string_view::npos) return false;
         auto key = test.substr(0, equals), value = test.substr(equals + 1);
+        if (!board && key != "joined" && key != "turn" && key != "pause-owner") return false;
         if (key == "message") {
             const auto advice = menu_read_pointer(cpu, board + PLAY_BOARD_ADVICE);
             if (!advice || value.empty() || value.size() > 80) return false;
@@ -445,7 +510,18 @@ static bool audit_screen_matches(const screen_audit &audit, const game_menu_view
             continue;
         }
         int actual;
-        if (key == "food") actual = menu_read_int(cpu, board + PLAY_BOARD_FOOD_COUNT) & 255;
+        if (key == "joined") actual = startup.input.coop.secondary != 0;
+        else if (key == "turn") actual = 1 + startup.coop.turn;
+        else if (key == "pause-owner") actual = startup.coop.pause_owner ?
+            (startup.coop.pause_owner == startup.input.coop.secondary ? 2 : 1) : 0;
+        else if (key == "p2-column") actual = startup.gameplay_second.column;
+        else if (key == "p2-row") actual = startup.gameplay_second.row;
+        else if (key == "p2-seed") actual = (int)startup.gameplay_second.seed;
+        else if (key == "p2-cursor") actual = view.gameplay.second.show_cursor;
+        else if (key == "p2-shovel") actual = view.gameplay.second.shovel_holding;
+        else if (key == "bank") actual = startup.coop.chooser ?
+            menu_read_int(cpu, startup.coop.chooser + CHOOSER_BANK_FILLED) : -1;
+        else if (key == "food") actual = menu_read_int(cpu, board + PLAY_BOARD_FOOD_COUNT) & 255;
         else if (audit.scenario && key == "intro-board") {
             // The fresh profile begins with intro1 before ordinary tutorial
             // gameplay or a controller-owned chooser exists. Require the
@@ -1080,6 +1156,236 @@ static void audit_content_smoke(screen_audit &audit, const audit_step &step, con
     if (++audit.next == audit.count) audit.done = 1;
 }
 
+static constexpr uint64_t audit_coop_p2_token = gameplay_drag_token + 1;
+
+static int audit_coop_sun(void *cpu, uint64_t board)
+{
+    return menu_read_int(cpu, board + 0x184);
+}
+
+static unsigned audit_coop_food(void *cpu, uint64_t board)
+{
+    return (unsigned)menu_read_int(cpu, board + PLAY_BOARD_FOOD_COUNT) & 255;
+}
+
+static bool audit_coop_native_drag(void *cpu, uint64_t board, unsigned first, unsigned second, int column, int row)
+{
+    const auto event = map_call_entry(PLAY_CURSOR_EVENT);
+    const auto cleanup = map_call_entry(PLAY_BOARD_CLEANUP);
+    const unsigned long long args[] = {board};
+    if (!event || !cleanup || !gameplay_press_packet(cpu, first, gameplay_drag_token)) return false;
+    const auto p1 = gameplay_active_controller_cursor(cpu, board, gameplay_drag_token);
+    if (!p1) return false;
+    const auto &grid = gameplay_native.grid;
+    const int x = (int)(gameplay_center_of_cell(column, row).x * grid.app_scale);
+    const int y = (int)(gameplay_plant_y(cpu, p1, row) * grid.app_scale);
+    if (!gameplay_pointer_event(cpu, event, p1, GAME_TOUCH_MOVE, x, y, gameplay_drag_token)) return false;
+    const int before_x = menu_read_int(cpu, p1 + PLAY_CURSOR_POSITION);
+    const int before_y = menu_read_int(cpu, p1 + PLAY_CURSOR_POSITION + 4);
+    if (!gameplay_press_packet(cpu, second, audit_coop_p2_token)) return false;
+    const auto p2 = gameplay_active_controller_cursor(cpu, board, audit_coop_p2_token);
+    printf("co-op native creation: same_packet=%d p1=0x%llx p2=0x%llx flags=0x%x draw=%d pending=0x%llx\n",
+           first == second, (unsigned long long)p1, (unsigned long long)p2,
+           (unsigned)menu_read_int(cpu, gameplay_native.seeds[first] + PLAY_PACKET_FLAGS),
+           menu_read_int(cpu, gameplay_native.seeds[first] + PLAY_PACKET_DRAW_STATE),
+           (unsigned long long)menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR));
+    fflush(stdout);
+    // Probe the pinned guest's class-level rejection. If the guest changes,
+    // fail here so the new cursor behavior gets tested before it is relied on.
+    if (!gameplay_cancel_native_cursor(cpu, p2) || p2 ||
+        gameplay_active_controller_cursor(cpu, board, gameplay_drag_token) != p1 ||
+        menu_read_int(cpu, p1 + PLAY_CURSOR_POSITION) != before_x ||
+        menu_read_int(cpu, p1 + PLAY_CURSOR_POSITION + 4) != before_y) return false;
+    if (!gameplay_cancel_native_cursor(cpu, p1) ||
+        !gameplay_find_controller_cursor(cpu, board, true, gameplay_drag_token) ||
+        startup_guest_callback_parallel(cpu, cleanup, args, 1)) return false;
+    return !gameplay_find_controller_cursor(cpu, board, true, gameplay_drag_token);
+}
+
+static bool audit_coop_seeds(screen_audit &audit, const game_gameplay_view &play)
+{
+    void *cpu = audit.cpu;
+    const uint64_t board = play.board;
+    unsigned first = play.seed_count, second = play.seed_count;
+    for (unsigned i = 0; i < play.seed_count; ++i) {
+        const auto packet = gameplay_native.seeds[i];
+        if (!menu_has_type(cpu, packet, PLAY_PACKET_SEED) || !gameplay_packet_ready(cpu, packet)) continue;
+        if (first == play.seed_count) first = i;
+        else { second = i; break; }
+    }
+    constexpr int p1_column = 2, p2_column = 3, row = 0;
+    if (second == play.seed_count || play.columns <= p2_column || !play.rows ||
+        gameplay_plant_at_cell(cpu, p1_column, row) || gameplay_plant_at_cell(cpu, p2_column, row))
+        return audit_level_rejected("Co-op cursor probe needs two ready ordinary packets and two empty top-row cells");
+    const int before = audit_coop_sun(cpu, board);
+    const auto packet = gameplay_native.seeds[first];
+    if (!audit_coop_native_drag(cpu, board, first, second, p1_column, row) ||
+        !audit_coop_native_drag(cpu, board, first, first, p1_column, row) ||
+        audit_coop_sun(cpu, board) != before)
+        return audit_level_rejected("Unexpected overlapping cursor or cancellation behavior");
+
+    // Both players target independently with the same packet. Cancel the
+    // second player's native preview in its own scope before either spends.
+    if (!gameplay_press_packet(cpu, first, audit_coop_p2_token))
+        return audit_level_rejected("P2 packet callback faulted");
+    const auto p2 = gameplay_active_controller_cursor(cpu, board, audit_coop_p2_token);
+    const auto event = map_call_entry(PLAY_CURSOR_EVENT);
+    if (!p2 || !event) return audit_level_rejected("P2 did not receive its own cursor");
+    const auto &grid = gameplay_native.grid;
+    const int x = (int)(gameplay_center_of_cell(p2_column, row).x * grid.app_scale);
+    const int y = (int)(gameplay_plant_y(cpu, p2, row) * grid.app_scale);
+    if (!gameplay_pointer_event(cpu, event, p2, GAME_TOUCH_MOVE, x, y, audit_coop_p2_token) ||
+        !gameplay_cancel_native_cursor(cpu, p2) || gameplay_active_controller_cursor(cpu, board, audit_coop_p2_token) ||
+        audit_coop_sun(cpu, board) != before)
+        return audit_level_rejected("P2's serialized cancellation changed the shared board");
+    using result = gameplay_seed_commit_result;
+    if (gameplay_commit_seed(cpu, board, gameplay_drag_token, packet, first, p1_column, row) != result::released)
+        return audit_level_rejected("P1 native commit did not release");
+    const int after = audit_coop_sun(cpu, board);
+    if (after >= before ||
+        gameplay_commit_seed(cpu, board, audit_coop_p2_token, packet, first, p2_column, row) != result::skipped ||
+        audit_coop_sun(cpu, board) != after)
+        return audit_level_rejected("Shared packet did not enforce a single native spend");
+    audit.coop_targets[0] = {p1_column, row, 0};
+    audit.coop_targets[1] = {p2_column, row, 0};
+    printf("co-op serialized planting: p1=%d,%d p2=%d,%d sun=%d->%d\n",
+           p1_column, row, p2_column, row, before, after);
+    return true;
+}
+
+static bool audit_coop_place_peashooter(void *cpu, unsigned column, unsigned row)
+{
+    const auto place = audit_smoke_entry(cpu, 0x9ba89c, {0xd10243ff, 0xa90467fa, 0xa9055ff8, 0xa90657f6});
+    const auto manager = menu_read_pointer(cpu, kGuestModules[2].base + PLAY_PLANT_MANAGER);
+    alignas(8) const char name[24] = "\x14" "peashooter";
+    const unsigned long long args[] = {manager, startup_guest_ptr(cpu, name), column, row, 1};
+    unsigned long long placed = 0;
+    return place && manager && !startup_guest_callback_parallel(cpu, place, args, 5, &placed) && placed;
+}
+
+static bool audit_coop_apply_tools(screen_audit &audit, uint64_t board, char kind)
+{
+    void *cpu = audit.cpu;
+    auto &targets = audit.coop_targets;
+    const unsigned count = kind == 'd' ? 3 : 2;
+    if (kind == 'f') {
+        const auto supply = audit_smoke_entry(cpu, 0xaa390c, {0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd});
+        const unsigned long long args[] = {board, count};
+        if (!supply || startup_guest_callback_parallel(cpu, supply, args, 2) || audit_coop_food(cpu, board) != count)
+            return audit_level_rejected("Unable to set up two shared units of Plant Food");
+    }
+    if (kind == 'd' && menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR))
+        return audit_level_rejected("Day 3 already has a pending tool");
+    for (unsigned i = 0; i < count; ++i) {
+        const auto &target = targets[i];
+        const auto token = i == 1 ? audit_coop_p2_token : gameplay_drag_token;
+        if (!target.plant || gameplay_plant_at_cell(cpu, target.column, target.row) != target.plant)
+            return audit_level_rejected("Tool fixture target changed before commit");
+        if (kind == 'f') {
+            if (!gameplay_can_feed_cell(cpu, board, target.column, target.row) ||
+                !gameplay_feed_cell(cpu, target.column, target.row) ||
+                audit_coop_food(cpu, board) != count - i - 1)
+                return audit_level_rejected("Native Plant Food did not spend one unit at an independent target");
+        } else if (!gameplay_shovel_cell(cpu, board, target.column, target.row, token)) {
+            return audit_level_rejected("Native shovel callback faulted");
+        }
+        if (kind == 'd' && gameplay_find_controller_cursor(cpu, board, true, token)) {
+            const auto cleanup = map_call_entry(PLAY_BOARD_CLEANUP);
+            const unsigned long long args[] = {board};
+            if (!cleanup || startup_guest_callback_parallel(cpu, cleanup, args, 1))
+                return audit_level_rejected("Day 3 deferred cursor cleanup failed");
+        }
+    }
+    if (kind == 'f' && gameplay_can_feed_cell(cpu, board, targets[0].column, targets[0].row))
+        return audit_level_rejected("Native Plant Food remained eligible with an empty shared stock");
+    return true;
+}
+
+static void audit_coop_native(screen_audit &audit, const audit_step &step, const game_gameplay_view &play,
+                              uint64_t board, int phase)
+{
+    void *cpu = audit.cpu;
+    const char kind = step.coop_probe;
+    if (kind == 'c') {
+        if (audit.coop_frame == 1) {
+            if (!audit_coop_seeds(audit, play)) audit.done = -1;
+        } else {
+            const auto &p1 = audit.coop_targets[0], &p2 = audit.coop_targets[1];
+            if (gameplay_plant_at_cell(cpu, p2.column, p2.row))
+                return audit_smoke_block(audit, "Second planting changed the rejected target");
+            if (gameplay_plant_at_cell(cpu, p1.column, p1.row)) audit.done = 1;
+            else if (audit.coop_frame == 32) audit_smoke_block(audit, "First planting never registered at the target");
+        }
+        return;
+    }
+    if (audit.coop_frame == 1) {
+        auto &targets = audit.coop_targets;
+        unsigned found = 0;
+        const unsigned count = kind == 'f' ? 2 : 3;
+        for (unsigned row = 0; row < play.rows && found < count; ++row)
+            for (unsigned column = kind == 'd' ? 0 : 1; column < play.columns && found < count; ++column) {
+                auto plant = gameplay_plant_at_cell(cpu, column, row);
+                if (kind == 'd' ? !plant : plant) continue;
+                if (kind != 'd' && !audit_coop_place_peashooter(cpu, column, row))
+                    return audit_smoke_block(audit, "Could not create the ordinary tool fixture");
+                targets[found++] = {(int)column, (int)row, plant};
+            }
+        if (found != count || (kind == 'd' &&
+            (gameplay_board_level(cpu, board) != "tutorial3" || phase != PLAY_CAMPAIGN_INTRO)))
+            return audit_smoke_block(audit, "Missing expected tool targets or Day 3 lesson");
+    } else if (audit.coop_frame == 12) {
+        if (kind != 'd')
+            for (unsigned i = 0; i < (kind == 's' ? 3u : 2u); ++i) {
+                auto &target = audit.coop_targets[i];
+                target.plant = gameplay_plant_at_cell(cpu, target.column, target.row);
+            }
+        if (!audit_coop_apply_tools(audit, board, kind)) audit.done = -1;
+        else if (kind == 'f') audit.done = 1;
+    } else if (audit.coop_frame >= 13) {
+        const unsigned count = kind == 'd' ? 3 : 2;
+        bool removed = true;
+        for (unsigned i = 0; i < count; ++i) {
+            const auto &target = audit.coop_targets[i];
+            removed &= !gameplay_plant_at_cell(cpu, target.column, target.row);
+        }
+        const auto &sentinel = audit.coop_targets[2];
+        if (kind == 's' && (!sentinel.plant || gameplay_plant_at_cell(cpu, sentinel.column, sentinel.row) != sentinel.plant))
+            return audit_smoke_block(audit, "Ordinary shovel changed an untargeted plant");
+        if (removed && (kind != 'd' || phase == PLAY_PLAYING_LEVEL)) audit.done = 1;
+        else if (audit.coop_frame == 120) audit_smoke_block(audit, "Native shovel targets or Day 3 advancement unverified");
+    }
+}
+
+static void audit_coop_probe(screen_audit &audit, const audit_step &step, const game_menu_view &view,
+                             const char *screen, const char *focus, uint64_t board, int phase)
+{
+    if (!audit.coop_started) {
+        if (!board || !audit_screen_matches(audit, view, screen, focus, board, step.from)) return;
+        audit.coop_started = true;
+        audit.smoke_board = board;
+        return;
+    }
+    if (board != audit.smoke_board || (step.coop_probe == 'm' && strcmp(screen, "gameplay")))
+        return audit_smoke_block(audit, "Board changed during co-op probe");
+    if (step.coop_probe == 'm') {
+        const auto &session = startup.input.coop;
+        const auto frame = audit.coop_frame;
+        const auto *secondary = game_coop_secondary(session, startup.input.controllers);
+        if ((frame >= 2 && session.primary != 1) ||
+            (frame == 3 && (session.secondary != 2 || secondary)) ||
+            (frame == 4 && (!secondary || secondary->pad.device != 2 || secondary->pressed)) ||
+            (frame == 5 && session.secondary))
+            return audit_smoke_block(audit, "Two-device replay join, release, or disconnect did not match");
+        if (frame == 5) audit.done = 1;
+    } else {
+        audit_coop_native(audit, step, view.gameplay, board, phase);
+    }
+    if (audit.done == 1) {
+        printf("audit reached: %s\n", step.to);
+        fflush(stdout);
+    }
+}
+
 static void audit_menu(void *context, const game_menu_view *view, uint64_t selected, int active)
 {
     (void)active;
@@ -1149,6 +1455,10 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
         fflush(stdout);
     }
     const audit_step *step = &audit->steps[audit->next];
+    if (step->coop_probe) {
+        audit_coop_probe(*audit, *step, *view, screen, focus, board, phase);
+        return;
+    }
     if (step->smoke_kind) {
         audit_content_smoke(*audit, *step, *view, screen, board, phase);
         return;
@@ -1219,7 +1529,7 @@ static void audit_menu(void *context, const game_menu_view *view, uint64_t selec
     audit->stable = matches ? audit->stable + 1 : 0;
 }
 
-static void audit_input(void *context, game_input_queue *queue, int *keyboard)
+static void audit_input_route(void *context, game_input_queue *queue, int *keyboard)
 {
     screen_audit *audit = (screen_audit *)context;
     queue->menu_pad.device = 1;
@@ -1228,6 +1538,25 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
     queue->menu_pad.buttons = 0;
     queue->menu_pad.x = queue->menu_pad.y = queue->menu_pad.right_y = 0;
     if (audit->done) return;
+    if (audit->coop_started) {
+        const unsigned frame = ++audit->coop_frame;
+        if (audit->steps[audit->next].coop_probe == 'm') {
+            const unsigned buttons[] = {frame == 2 ? 1u << GAME_MENU_LB : 0,
+                                        frame == 3 ? game_coop_menu_button | (1u << GAME_MENU_B) : 0};
+            for (unsigned i = 0; i < 2; ++i) {
+                game_controller_sample sample{};
+                sample.pad = {i + 1, buttons[i], 0, queue->menu_pad.time, false, 0, 0, false, 0};
+                sample.readable = true;
+                sample.active = buttons[i] != 0;
+                audit->coop_pads[i] = game_controller_track_sample(sample, &audit->coop_pads[i], true);
+            }
+            const auto *primary = game_input_route_controllers(*queue, {audit->coop_pads, frame < 5 ? 2u : 1u});
+            if (primary) queue->menu_pad = primary->pad;
+        } else {
+            queue->menu_pad.enabled = false;
+        }
+        return;
+    }
     if (audit->maximum_speed && !audit->speed_setup_done) {
         if (!audit->speed_setup_cooldown && audit->speed_setup_button) {
             queue->menu_pad.buttons = audit->speed_setup_button;
@@ -1317,6 +1646,7 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
         return;
     }
     if (audit->sent) {
+        if (audit->pad_frames_left) return;
         printf("audit reached: %s\n", step->to);
         audit_phase("route milestone reached");
         if (++audit->next == audit->count) audit->done = 1;
@@ -1367,6 +1697,59 @@ static void audit_input(void *context, game_input_queue *queue, int *keyboard)
     fflush(stdout);
 }
 
+static void audit_input(void *context, game_input_queue *queue, int *keyboard)
+{
+    auto &audit = *static_cast<screen_audit *>(context);
+    const auto step = audit.next;
+    const bool sent = audit.sent != 0;
+    audit_input_route(context, queue, keyboard);
+    if (!audit.dual_input || audit.done || audit.coop_started) return;
+    if (!audit.next_pad_id) {
+        audit.pad_ids[0] = 1;
+        audit.pad_ids[1] = audit.next_pad_id = 2;
+    }
+    const auto &command = audit.steps[step];
+    if (command.pad_frames && !sent && audit.sent) {
+        audit.pad_frames_left = command.pad_frames;
+        for (unsigned i = 0; i < 2; ++i) {
+            audit.pad_commands[i] = command.pads[i];
+            if (command.pads[i].off) audit.pad_ids[i] = 0;
+            else if (!audit.pad_ids[i]) audit.pad_ids[i] = ++audit.next_pad_id;
+        }
+    }
+
+    game_controller_sample tracked[2]{};
+    unsigned count = 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!audit.pad_ids[i]) {
+            audit.coop_pads[i] = {};
+            continue;
+        }
+        auto pad = queue->menu_pad;
+        if (audit.pad_frames_left || i == 1) {
+            const auto input = audit.pad_frames_left ? audit.pad_commands[i] : audit_pad_command{};
+            pad.buttons = input.buttons;
+            pad.x = input.x;
+            pad.y = input.y;
+            pad.right_y = input.right_y;
+        }
+        pad.device = audit.pad_ids[i];
+        game_controller_sample sample{};
+        sample.pad = pad;
+        sample.readable = true;
+        sample.active = pad.buttons || pad.x || pad.y || pad.right_y;
+        auto &previous = audit.coop_pads[i];
+        previous = game_controller_track_sample(sample, previous.pad.device == pad.device ? &previous : nullptr, pad.enabled);
+        tracked[count++] = previous;
+    }
+    if (audit.pad_frames_left) --audit.pad_frames_left;
+    // The queue borrows its roster throughout the guest frame.
+    for (unsigned i = 0; i < count; ++i) audit.timeline_roster[i] = tracked[i];
+    const auto *primary = game_input_route_controllers(*queue, {audit.timeline_roster, count});
+    if (primary && !queue->coop.primary_wait && !queue->pause_requested) queue->menu_pad = primary->pad;
+    else queue->menu_pad = {primary ? primary->pad.device : 0, 0, 0, queue->menu_pad.time, false, 0, 0, false, 0};
+}
+
 static int audit_web_link(void *context, const char *url, int launch)
 {
     if (!url || (strncmp(url, "https://", 8) && strncmp(url, "http://", 7))) return 0;
@@ -1390,6 +1773,24 @@ static void audit_perf_report(const screen_audit *audit)
     fflush(stdout);
 }
 
+static void audit_coop_report()
+{
+    const auto &coop = startup.coop;
+    printf("co-op perf: frames=%u input_and_commit_us=%llu event_queue_high_water=%u\n",
+           coop.samples, (unsigned long long)coop.elapsed_us, coop.queue_high_water);
+    constexpr unsigned capacity = sizeof startup.coop_trace / sizeof *startup.coop_trace;
+    const unsigned first = coop.trace_count > capacity ? coop.trace_count - capacity : 0;
+    for (unsigned i = first; i < coop.trace_count; ++i) {
+        const auto &event = startup.coop_trace[i % capacity];
+        printf("co-op event: %s time=%.3f player=%u device=%llu board_generation=%u turn=%u pause_device=%llu "
+               "token=0x%llx packet=0x%llx cell=%d,%d\n",
+               event.action, event.time, event.player + 1, (unsigned long long)event.device,
+               event.generation, event.turn + 1, (unsigned long long)event.pause_owner,
+               (unsigned long long)event.token, (unsigned long long)event.packet, event.column, event.row);
+    }
+    fflush(stdout);
+}
+
 static int audit_present(void *context, unsigned frames, unsigned target_fps, const game_frame_timing *timing)
 {
     screen_audit *audit = (screen_audit *)context;
@@ -1409,6 +1810,7 @@ static int audit_present(void *context, unsigned frames, unsigned target_fps, co
     if (!audit->unpaced) Sleep(12);
     audit->frame_pace_us += audit_clock_us() - pace_start;
     if (frames % 120 == 0 || audit->done) audit_perf_report(audit);
+    if (audit->done && (audit->dual_input || startup.coop.trace_count)) audit_coop_report();
     return !audit->done;
 }
 

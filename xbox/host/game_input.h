@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "game_menu.h"
+#include "game_coop_session.h"
 #include "game_surface_geometry.h"
 
 enum {
@@ -32,17 +33,32 @@ typedef struct {
     double time;
     uint64_t edit_target;
     char text[256];
+    uint32_t touch_id;
 } game_input_event;
 
 typedef struct {
     game_input_event events[32];
-    unsigned count, delivered;
+    unsigned count, delivered, touches_down;
     struct { int x, y; bool active, native; } menu_mouse;
     game_edit_field edit_field;
     game_menu_pad menu_pad;
+    game_controller_roster controllers; // Borrowed from the input provider until its next poll.
+    game_coop_session coop;
     unsigned keyboard_shortcuts;
-    bool retain_controller_prompts, keyboard_prompts, pointer_busy, pause_requested;
+    bool retain_controller_prompts, keyboard_prompts, pointer_busy, pause_requested, primary_activated;
 } game_input_queue;
+
+static inline const game_controller_sample *game_input_route_controllers(
+    game_input_queue &queue, game_controller_roster roster)
+{
+    queue.controllers = roster;
+    const bool lost_primary = game_coop_update_connections(queue.coop, roster);
+    queue.pause_requested |= lost_primary;
+    const bool had_primary = queue.coop.primary != 0;
+    const auto *primary = game_coop_primary(queue.coop, roster, !queue.pause_requested);
+    queue.primary_activated = !had_primary && queue.coop.primary;
+    return primary;
+}
 
 static constexpr bool game_controller_prompts(const game_input_queue &queue)
 {
@@ -70,9 +86,9 @@ static inline void game_input_write_key(unsigned char *dest, const game_input_ev
 }
 
 static inline void game_input_write_touch(unsigned char *dest, uint32_t action, int x, int y,
-                                          int previous_x, int previous_y, double time)
+                                          int previous_x, int previous_y, double time, uint32_t id = 1)
 {
-    uint32_t words[12] = {GAME_INPUT_TOUCH, 1, (uint32_t)x, (uint32_t)y,
+    uint32_t words[12] = {GAME_INPUT_TOUCH, id, (uint32_t)x, (uint32_t)y,
                           (uint32_t)previous_x, (uint32_t)previous_y, 1,
                           0, 0, action, 0xdeadbeef, 0xdeadbeef};
     memcpy(words + 7, &time, sizeof time);
@@ -108,9 +124,15 @@ static inline unsigned game_input_drain(game_input_queue *queue, void *destinati
         if (bytes > capacity - used) break;
         unsigned char *dest = buffer + used;
         if (event->type == GAME_INPUT_TOUCH) {
+            const auto id = event->touch_id ? event->touch_id : 1;
             game_input_write_touch(dest, event->action, game_surface_input_x(surface, event->x),
                                    game_surface_input_y(surface, event->y), game_surface_input_x(surface, event->previous_x),
-                                   game_surface_input_y(surface, event->previous_y), event->time);
+                                   game_surface_input_y(surface, event->previous_y), event->time, id);
+            if (id < 32) {
+                if (event->action == GAME_TOUCH_DOWN) queue->touches_down |= 1u << id;
+                if (event->action == GAME_TOUCH_UP || event->action == GAME_TOUCH_CANCEL)
+                    queue->touches_down &= ~(1u << id);
+            }
         } else if (event->type == GAME_INPUT_KEY) {
             game_input_write_key(dest, event, 1);
             game_input_write_key(dest + 32, event, 0);

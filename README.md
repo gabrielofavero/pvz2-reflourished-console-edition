@@ -18,7 +18,7 @@ And in case you are wondering how this is being done, it's an adaptation of [Ref
 - **Controller-optimized interfaces** so that you can navigate each page with a controller. Some interactions will feel more natural than others, because at the end of the day it's still a mobile game design and I can't simply make drastic design choices to the detriment of the original game design
 - **Controller-friendly gameplay** very much inspired by how Replanted and the Legacy console ports work
 - **Keyboard, controller, and mouse input** in the Xbox and Windows UWP builds. Prompts follow the last keyboard or controller input. Use arrow keys to move focus, Enter to activate the focused control, and Esc to go back or pause. A physical mouse also works with either prompt style.
-- **2-player co-op:** It's a simplified version compared with PvZ1, but a second player can select plants and plant them alongside the main player
+- **Local two-player co-op** is in development for Xbox and Windows UWP. Press <img src="assets/buttons/26%20Menu.png" alt="Menu" width="20"> on the second controller in the plant chooser or on the lawn. Alternate plant picks, then play with separate cursors and a shared seed bank, sun balance, and Plant Food stock. Player two can leave through **Drop Out** in their pause menu. [Implementation and verification status](docs/plans/in-progress/2026-12-20-two-player-co-op.md)
 
 ## What is NOT in the port
 

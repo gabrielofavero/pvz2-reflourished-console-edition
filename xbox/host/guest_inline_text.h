@@ -25,7 +25,8 @@ enum {
 static uint64_t startup_menu_frame_selection(const game_menu_view &view)
 {
     const auto &mouse = startup.input.menu_mouse;
-    if (mouse.active && !mouse.native) {
+    if (mouse.active && !mouse.native && !view.coop_dropout.widget &&
+        !(startup.input.coop.secondary && view.selection_group == GAME_MENU_LIST_CHOOSER)) {
         const unsigned row = game_menu_hover_row(view, mouse.x, mouse.y);
         return row < view.row_count ? view.rows[row].id : 0;
     }

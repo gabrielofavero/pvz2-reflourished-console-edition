@@ -170,6 +170,8 @@ typedef struct {
     game_menu_target chooser_header_hint;
     uint64_t chooser_bank_slot;
     bool chooser_slot_offer, chooser_plant_details;
+    bool coop_red_focus;
+    game_menu_target coop_dropout;
     float scroll, scroll_min, scroll_max;
     int modal, settings, settings_subpage, free_scroll, scroll_with_dpad;
     /* Draw the shared selection corners around the active row, clipped to viewport. */

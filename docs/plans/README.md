@@ -2,8 +2,8 @@
 
 | Status | Plans |
 |---|---|
-| [To do](to-do/) | [Two-player local co-op](to-do/2026-12-20-two-player-co-op.md) |
-| [In progress](in-progress/) | [PvZ2 controller checklist](in-progress/2026-12-25-pvz2-controller-checklist.md), [Automated compatibility audit](in-progress/2026-12-20-automated-compatibility-audit.md) |
+| [To do](to-do/) | Empty |
+| [In progress](in-progress/) | [PvZ2 controller checklist](in-progress/2026-12-25-pvz2-controller-checklist.md), [Automated compatibility audit](in-progress/2026-12-20-automated-compatibility-audit.md), [Two-player local co-op](in-progress/2026-12-20-two-player-co-op.md) |
 | [Done](done/) | [Console bring-up, AOT, and native startup](done/2026-12-14-console-bring-up-and-native-startup.md), [Controller tutorial coverage](done/2026-12-17-controller-tutorial-coverage.md), [First game frame and title screen validation](done/2026-12-14-first-game-frame-and-title-screen.md), [Handoff](done/2026-12-20-HANDOFF.md), [Main menu controller](done/2026-12-14-main-menu-controller.md), [Phase 1](done/2026-12-20-PHASE1.md), [Playable level and lifecycle](done/2026-12-14-playable-level-and-lifecycle.md), [Sideloadable release](done/2026-12-14-sideloadable-release.md), [UI Improvement Pack 1](done/2026-12-16-ui-improvement-pack-1.md), [Xbox diagnostics](done/2026-12-20-xbox-diagnostics.md) |
 | [Cancelled](cancelled/) | Empty |
 

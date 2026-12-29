@@ -99,7 +99,8 @@ static bool gameplay_pickup_bounds(void *cpu, uint64_t pickup, int32_t (&bounds)
            bounds[2] > 0 && bounds[3] > 0;
 }
 
-static bool gameplay_collect_camel_drops(void *cpu, game_gameplay_controller &state, double now)
+static bool gameplay_collect_camel_drops(void *cpu, game_gameplay_controller &state, double now,
+                                       uint64_t token = gameplay_drag_token)
 {
     const uint64_t move = map_call_entry(GAME_COLLECT_POINTER);
     if (!move || now < state.collect_at) return true;
@@ -142,10 +143,10 @@ static bool gameplay_collect_camel_drops(void *cpu, game_gameplay_controller &st
     const float scale = gameplay_native.grid.app_scale;
     return gameplay_pointer_event(cpu, move, pickup, GAME_TOUCH_MOVE,
         (int)((bounds[0] + bounds[2] * 0.5f) * scale),
-        (int)((bounds[1] + bounds[3] * 0.5f) * scale));
+        (int)((bounds[1] + bounds[3] * 0.5f) * scale), token);
 }
 
-static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
+static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y, uint64_t token = gameplay_drag_token)
 {
     const uint64_t move = map_call_entry(GAME_COLLECT_POINTER);
     if (!move) return true;
@@ -154,7 +155,7 @@ static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
     const float board_y = PLAY_GRID_TOP + aim_y * PLAY_GRID_CELL_H;
     const int x = (int)(board_x * grid.app_scale);
     const int y = (int)(board_y * grid.app_scale);
-    const gameplay_pointer pointer = {gameplay_drag_token, 0, x, y, x, y, {}, GAME_TOUCH_MOVE};
+    const gameplay_pointer pointer = {token, 0, x, y, x, y, {}, GAME_TOUCH_MOVE};
     const uint64_t event = startup_guest_ptr(cpu, &pointer);
 
     uint64_t nearby = 0, bomb = 0;
@@ -205,11 +206,11 @@ static bool gameplay_hover_collect(void *cpu, float aim_x, float aim_y)
             }
             return false;
         }, &hovered)) return false;
-    if (hovered) return gameplay_pointer_event(cpu, move, hovered, GAME_TOUCH_MOVE, x, y);
-    if (bomb) return gameplay_pointer_event(cpu, move, bomb, GAME_TOUCH_MOVE, x, y);
+    if (hovered) return gameplay_pointer_event(cpu, move, hovered, GAME_TOUCH_MOVE, x, y, token);
+    if (bomb) return gameplay_pointer_event(cpu, move, bomb, GAME_TOUCH_MOVE, x, y, token);
     // The native pointer handler checks the hit again, so send the pickup's center.
     return !nearby || gameplay_pointer_event(cpu, move, nearby, GAME_TOUCH_MOVE,
-        (int)(nearby_x * grid.app_scale), (int)(nearby_y * grid.app_scale));
+        (int)(nearby_x * grid.app_scale), (int)(nearby_y * grid.app_scale), token);
 }
 
 static void gameplay_capture_level_reward(void *cpu, game_menu_view *view, uint64_t app, uint64_t board,

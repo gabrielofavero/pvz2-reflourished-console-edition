@@ -100,6 +100,8 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\mouse.png') -Destination (Join-Path $stage 'Assets\MouseCursor.png')
     Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\corner.png') -Destination (Join-Path $stage 'Assets\SelectionCorner.png')
     Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\arrow.png') -Destination (Join-Path $stage 'Assets\LawnArrow.png')
+    Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\corner-p2.png') -Destination (Join-Path $stage 'Assets\SelectionCornerP2.png')
+    Copy-Item -LiteralPath (Join-Path $root 'assets\cursor\arrow-p2.png') -Destination (Join-Path $stage 'Assets\LawnArrowP2.png')
     $buttons = New-Item -ItemType Directory -Path (Join-Path $stage 'Assets\Buttons')
     foreach ($button in @('00 A', '01 B', '02 X', '03 Y', '06 D-pad Left', '07 D-pad Right', '13 Left Stick Down Arrow Above', '18 Right Stick Down Arrow Above', '19 Left Stick Press', '20 Right Stick Press', '21 LT', '22 RT', '23 LB', '24 RB', '25 View', '26 Menu')) {
         Copy-Item -LiteralPath (Join-Path $root "assets\buttons\$button.png") -Destination $buttons.FullName
@@ -437,6 +439,14 @@ exit /b 0
     if ($PcUwp) { $packArgs += '/nc' }
     & $makeappx @packArgs | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "makeappx failed" }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $payload = [IO.Compression.ZipFile]::OpenRead($msix)
+    try {
+        foreach ($path in @('Assets/SelectionCornerP2.png', 'Assets/LawnArrowP2.png')) {
+            $entry = $payload.GetEntry($path)
+            if (-not $entry -or -not $entry.Length) { throw "APPX is missing co-op cursor artwork: $path" }
+        }
+    } finally { $payload.Dispose() }
 
     if (-not $NoSign) {
         Write-Host "== signing =="

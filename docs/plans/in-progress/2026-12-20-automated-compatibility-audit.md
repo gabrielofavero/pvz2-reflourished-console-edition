@@ -375,7 +375,7 @@ outcomes. Evidence distinguishes construction, activation, transition and
 behavior; exact native milestones or recorded real outcome events are required.
 Missing checkpoints, individual unbound feature/ability telemetry, unsupported
 mode predicates, reward pickup, save/reload, Xbox lifecycle and the separate
-[co-op plan](../to-do/2026-12-20-two-player-co-op.md) remain explicit gaps.
+[co-op plan](2026-12-20-two-player-co-op.md) remain explicit gaps.
 
 The canonical v2 mechanic plan enumerates the complete 6,246-feature denominator
 and 60 behavior requirements across seven families. Native entry initialization

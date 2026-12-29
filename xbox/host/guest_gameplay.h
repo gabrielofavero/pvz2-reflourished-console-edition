@@ -34,11 +34,12 @@ static game_menu_rect gameplay_mouse_cell(const game_gameplay_view &board, int &
     return {board.lawn.x + column * w, board.lawn.y + row * h, w, h};
 }
 
-static bool gameplay_collect_near_aim(void *cpu, game_gameplay_controller &state, double now, float x, float y)
+static bool gameplay_collect_near_aim(void *cpu, game_gameplay_controller &state, double now, float x, float y,
+                                     uint64_t token = gameplay_drag_token)
 {
     if (now < state.collect_at) return true;
     state.collect_at = now + 0.06;
-    return gameplay_hover_collect(cpu, x, y);
+    return gameplay_hover_collect(cpu, x, y, token);
 }
 
 static bool gameplay_collect_near_mouse(void *cpu, const game_menu_view &view, game_gameplay_controller &state,
@@ -60,18 +61,23 @@ static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t boar
     view->screen = "gameplay";
     view->owner = view->input_owner = board;
     auto &state = startup.gameplay_controller;
-    if (view->gameplay.camel_matching) {
+    auto &play = view->gameplay;
+    play.coop = startup.input.coop.secondary != 0;
+    const auto &second = startup.gameplay_second;
+    if (play.camel_matching) {
         if (game_controller_prompts(startup.input) || startup.input.keyboard_prompts)
-            gameplay_present_camel(cpu, *view, state, source, dest, after_draw);
+            gameplay_present_camel(cpu, *view, state, source, dest, after_draw, play);
+        if (play.coop) gameplay_present_camel(cpu, *view, second, source, dest, after_draw, play.second);
     } else {
         gameplay_capture_mowers(cpu, view, source, dest);
-        if (!startup.input.menu_pad.mouse_mode) gameplay_present_cursor(view->gameplay, state);
-        view->gameplay.rail_hint = view->gameplay.show_cursor && gameplay_rail_available(view->gameplay) &&
-            gameplay_rail_tile(cpu, view->gameplay, state.column, state.row);
+        if (!startup.input.menu_pad.mouse_mode) gameplay_present_cursor(play, state);
+        if (play.coop) gameplay_present_cursor(play, play.second, second);
+        play.rail_hint = gameplay_rail_available(play) &&
+            ((play.show_cursor && gameplay_rail_tile(cpu, play, state.column, state.row)) ||
+             (play.second.show_cursor && gameplay_rail_tile(cpu, play, second.column, second.row)));
     }
     gameplay_capture_hud(cpu, view, source, dest, state.board == board ? state.power : 0);
     if (startup.input.menu_pad.mouse_mode && state.board == board && state.mouse_mode) {
-        auto &play = view->gameplay;
         play.food_holding = state.food_progress > 0;
         play.food_progress = state.food_progress;
         if (state.shovel_plant) {
@@ -82,6 +88,7 @@ static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t boar
         }
     }
     gameplay_align_seed_focus(cpu, view->gameplay.seed_focus, gameplay_seed_index(state, view->gameplay), source, dest);
+    if (play.coop) gameplay_align_seed_focus(cpu, play.second.seed_focus, gameplay_seed_index(second, play), source, dest);
 }
 
 static bool gameplay_touch(unsigned action, int x, int y, double now)
@@ -172,7 +179,8 @@ static bool gameplay_keyboard_action(void *cpu, const game_menu_view &view, cons
     return !(keys & (1u << GAME_KEY_COLLECT)) || gameplay_collect_with_key(cpu);
 }
 
-static bool gameplay_toss_zombie(void *cpu, uint64_t power, const game_gameplay_controller &state)
+static bool gameplay_toss_zombie(void *cpu, uint64_t power, const game_gameplay_controller &state,
+                                 uint64_t token = gameplay_drag_token)
 {
     // PowerupFlickZombie handles a release over 25 board units as one toss.
     // Its airborne check sends an already lifted zombie off the right edge.
@@ -182,9 +190,9 @@ static bool gameplay_toss_zombie(void *cpu, uint64_t power, const game_gameplay_
     const float scale = gameplay_native.grid.app_scale;
     const int x = (int)((PLAY_GRID_LEFT + state.aim_x * PLAY_GRID_CELL_W) * scale);
     const int y = (int)((PLAY_GRID_TOP + state.aim_y * PLAY_GRID_CELL_H) * scale);
-    if (!gameplay_pointer_event(cpu, pointer, power, GAME_TOUCH_DOWN, x, y)) return false;
+    if (!gameplay_pointer_event(cpu, pointer, power, GAME_TOUCH_DOWN, x, y, token)) return false;
     return gameplay_pointer_event(cpu, pointer, power, GAME_TOUCH_UP,
-                                  x + (int)(32 * scale), y - (int)(32 * scale));
+                                  x + (int)(32 * scale), y - (int)(32 * scale), token);
 }
 
 static void gameplay_update_touch_at(const game_menu_pad &pad, unsigned button, bool pressed, bool down, int x, int y)
@@ -488,5 +496,7 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     state.preview_ready = ready;
     return 1;
 }
+
+#include "guest_gameplay_coop.h"
 
 #endif

@@ -335,7 +335,7 @@ static void menu_capture_focus(game_menu_view *view, game_menu_rect clip)
         }
     }
     const auto &mouse = startup.input.menu_mouse;
-    if (mouse.active && !mouse.native) {
+    if (mouse.active && !mouse.native && !view->coop_dropout.widget && !view->coop_red_focus) {
         focus.selected = 0;
         for (unsigned slot = 1; slot < GAME_MENU_FOCUS_SLOTS; ++slot) {
             const auto &target = focus.nodes[slot].target;
@@ -1498,10 +1498,14 @@ static int menu_adjust_slider(void *cpu, uint64_t slider, int direction)
     return !startup_guest_callback_args(cpu, entry, args, 1, &value, 0, NULL);
 }
 
+#include "guest_coop_menu.h"
+
 static int menu_run_shortcut(void *cpu, const game_menu_view &view, const game_menu_target &action,
                              game_menu_selection &selection)
 {
     startup.menu_activity = 1;
+    if (view.coop_dropout.enabled && action.widget == view.coop_dropout.widget)
+        return coop_dropout(cpu, startup.routed_menu_pad.time);
     if (action.action_pc && startup_has_code(action.action_pc)) {
         if (view.selection_group == GAME_MENU_LIST_CHOOSER) return chooser_run_action(cpu, view, action, selection);
         const unsigned long long args[] = {action.listener, action.action_argument};
@@ -1534,8 +1538,11 @@ static int startup_update_main_menu(void *cpu)
     startup.menu_announcement_step = startup.menu_announcement_select = 0;
     game_menu_pad frame_pad = startup.input.menu_pad;
     const game_menu_pad *pad = &frame_pad;
+    startup.routed_menu_pad = frame_pad;
     if (!pause_requested && !pad->device && !startup.input.menu_mouse.active && !startup.menu_touch.widget &&
         !startup.menu_announcements && !startup.map_events_owner &&
+        !startup.coop.secondary && !startup.input.coop.secondary && !startup.coop.pause_board &&
+        !startup.coop_touch[0].down && !startup.coop_touch[1].down &&
         !startup.gameplay_controller.input_active &&
         !startup.gameplay_controller.preview_seed && !startup.gameplay_power_touch) {
         startup.menu_edges.device = 0;
@@ -1548,13 +1555,51 @@ static int startup_update_main_menu(void *cpu)
         return 1;
     }
     const auto &mouse = startup.input.menu_mouse;
-    const bool hover_focus = mouse.active && !mouse.native;
+    game_menu_view view;
+    startup_capture_main_menu(cpu, &view);
+    coop_update_scene(cpu, view, frame_pad.time);
+    if (startup.coop.secondary && startup.coop.secondary != startup.input.coop.secondary) {
+        gameplay_coop_trace("disconnect", 1, startup.coop.secondary, frame_pad.time);
+        if (!coop_remove_secondary(cpu, startup.coop.secondary, frame_pad.time)) return 0;
+        startup_capture_main_menu(cpu, &view);
+    }
+    const bool join_screen = (view.screen && std::string_view(view.screen) == "plant-select" &&
+        !view.chooser_slot_offer && !view.chooser_plant_details) ||
+        (view.gameplay.board && !view.gameplay.level_won && !view.modal);
+    const auto joined = game_coop_join(startup.input.coop, startup.input.controllers,
+                                      join_screen && pad->enabled && !pause_requested);
+    if (joined) {
+        startup.coop.secondary = joined;
+        startup.coop.chooser_focus[1] = startup.menu_selections[GAME_MENU_LIST_CHOOSER];
+        gameplay_coop_trace("join", 1, joined, frame_pad.time);
+    }
+    if (coop_chooser_screen(view) && chooser_coop_acknowledge(cpu, view.owner))
+        startup_capture_main_menu(cpu, &view);
+    if (coop_filter_menu_pointer(view) && !coop_dropout(cpu, frame_pad.time)) return 0;
+    if (startup.coop.dropout_resume && coop_pause_screen(view)) {
+        if (!startup.menu_touch.widget && !startup.input.count) {
+            const auto *resume = menu_target(&view, 0, game_coop_menu_button);
+            if (resume) {
+                gameplay_schedule_hud_tap(view, *resume);
+                startup.menu_tap_automatic = true;
+                startup.coop.dropout_resume = false;
+            }
+        }
+        return 1;
+    }
+    const int pause_barrier = coop_pause_barrier(cpu, view, frame_pad, pause_requested);
+    if (pause_barrier) return pause_barrier > 0;
+    frame_pad = coop_route_menu(view, frame_pad);
+    startup.routed_menu_pad = frame_pad;
+    if (startup.input.primary_activated && startup.menu_edges.device &&
+        startup.menu_edges.device != UINT64_MAX)
+        startup.menu_edges.device = pad->device;
+    const bool hover_focus = mouse.active && !mouse.native && !view.coop_dropout.widget &&
+        !(startup.input.coop.secondary && coop_chooser_screen(view));
     if (hover_focus && startup.chooser_bank_owner) {
         chooser_clear_bank_focus();
         startup.chooser_pending_remove = 0;
     }
-    game_menu_view view;
-    startup_capture_main_menu(cpu, &view);
     if (hover_focus) {
         const unsigned row = game_menu_hover_row(view, mouse.x, mouse.y);
         startup.menu_selection_group = view.selection_group;
@@ -1647,6 +1692,17 @@ static int startup_update_main_menu(void *cpu)
     if (!view.almanac.tab && !view.modal)
         startup.almanac_power_page = startup.almanac_power_card = 0;
     if (view.gameplay.board) {
+        if (startup.input.coop.secondary && !view.gameplay.level_won) {
+            if (startup.coop.modal_owner && !startup.coop.modal_seen) {
+                gameplay_coop_suspend(pad->time);
+                return 1;
+            }
+            return gameplay_coop_update(cpu, view, coop_unblock_gameplay_pad(*pad, 0), intent);
+        }
+        if (startup.coop_touch[0].down || startup.coop_touch[1].down)
+            gameplay_coop_suspend(pad->time);
+        frame_pad = coop_unblock_gameplay_pad(frame_pad, 0);
+        if (!frame_pad.enabled) intent = {};
         if (!menu_update_gameplay(cpu, view, *pad, intent)) return 0;
         if (pause) {
             // Drain any cancelled lawn gesture before starting the native tap.
@@ -1662,6 +1718,13 @@ static int startup_update_main_menu(void *cpu)
         return 1;
     }
     gameplay_cancel_touch(pad->time);
+    if (startup.input.coop.secondary || startup.coop_touch[0].down || startup.coop_touch[1].down) {
+        gameplay_coop_suspend(pad->time);
+        if (view.modal && !coop_chooser_screen(view)) {
+            startup.coop.resume_wait[0] = true;
+            startup.coop.resume_wait[1] = true;
+        }
+    }
     gameplay_food_offer(cpu, startup.gameplay_controller.food_widget, false);
     gameplay_suspend(startup.gameplay_controller);
     if (!gameplay_cancel_preview(cpu, startup.gameplay_controller)) return 0;
@@ -1809,6 +1872,7 @@ static bool menu_tap_point(void *cpu, uint64_t owner, uint64_t widget, unsigned 
     game_menu_view view;
     startup_capture_main_menu(cpu, &view);
     if (view.input_owner != owner) return false;
+    if (view.coop_dropout.widget && widget == view.coop_dropout.widget) return false;
     if (button == GAME_MENU_BUTTONS) {
         const auto &events = view.map_events;
         unsigned i = 0;
@@ -1876,8 +1940,8 @@ static int startup_drain_menu_tap(void *cpu, unsigned char *buffer, size_t capac
         const unsigned button = startup.menu_tap_button;
         if (!menu_tap_point(cpu, owner, widget, button, false, x, y)) return 0;
         // Finish the gesture on a later frame so the native pressed state can be drawn.
-        touch = {owner, widget, startup.input.menu_pad.device, button, GAME_TOUCH_DOWN, x, y,
-                 startup.menu_tap_automatic, startup.input.menu_pad.mouse_mode};
+        touch = {owner, widget, startup.routed_menu_pad.device, button, GAME_TOUCH_DOWN, x, y,
+                 startup.menu_tap_automatic, startup.routed_menu_pad.mouse_mode};
     }
     const uint32_t records = 1;
     memset(buffer, 0, 16);

@@ -529,6 +529,39 @@ typedef struct {
     game_menu_focus_state menu_focus[GAME_MENU_FOCUS_GROUPS];
     unsigned menu_title_center_slot;
     game_gameplay_controller gameplay_controller;
+    game_gameplay_controller gameplay_second;
+    game_menu_edges coop_gameplay_edges[2];
+    struct {
+        uint64_t board, secondary, chooser, chooser_board;
+        uint64_t pause_owner, pause_board, pause_widget, modal_owner, modal_board, modal_source;
+        uint64_t pending_pick, pending_plant, pending_chooser, pending_picker;
+        uint64_t routed_device;
+        uint64_t tool_cursor, tool_owner, power_owner;
+        unsigned turn, generation;
+        unsigned pause_wait_frames, modal_wait_frames, pick_age, pick_slots;
+        unsigned samples, queue_high_water, trace_count;
+        uint64_t elapsed_us;
+        bool routed_wait, pause_pending, modal_seen, dropout_down, dropout_resume, active, resume_wait[2];
+        game_menu_selection chooser_focus[2];
+    } coop;
+    struct {
+        uint64_t device, token, packet;
+        double time;
+        const char *action;
+        int column, row;
+        unsigned generation, turn, player;
+        uint64_t pause_owner;
+    } coop_trace[64];
+    game_menu_pad routed_menu_pad;
+    uint64_t coop_dropout_draw, coop_dropout_drawing;
+    struct {
+        uint64_t board, device;
+        int x, y;
+        unsigned button;
+        double started;
+        float snowball_time;
+        bool down, cancel, release;
+    } coop_touch[2];
     game_grid_cursor zen_cursor, zen_shop_cursor;
     uint64_t zen_scene, zen_shop;
     uint64_t almanac_power_page, almanac_power_card;
@@ -3498,8 +3531,11 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             // Suppress their native artwork only during this draw.
             for (unsigned i = 0; i < view.hidden_info_count; ++i)
                 hidden_widgets.hide((uint8_t *)startup_host_ptr(cpu, view.hidden_info[i] + MENU_WIDGET_VISIBLE), 1);
+            coop_seed_focus_draw coop_focus;
+            coop_focus.hide(cpu, view);
             PVZ2_AUDIT_FRAME_STAGE("native drawing");
             const int drew = startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0);
+            coop_focus.restore(cpu);
             startup.menu_hidden_title_quest = 0;
             hidden_widgets.restore();
             if (draw_flag) *draw_flag = previous_draw_flag;
@@ -3521,7 +3557,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
                     startup.map_events_owner || game_controller_prompts(startup.input))
                     startup_capture_main_menu(cpu, &view, menu_capture_pass::after_draw);
                 view.keyboard_prompts = startup.input.keyboard_prompts;
-                if (startup.input.menu_pad.mouse_mode) {
+                if (startup.routed_menu_pad.mouse_mode) {
                     view.corner_focus = false;
                     view.focus.corners = {};
                     view.zen.show_cursor = false;

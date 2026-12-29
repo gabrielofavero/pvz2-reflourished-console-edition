@@ -79,11 +79,13 @@ static void menu_draw_button_background(void *cpu, unsigned long long pc)
 
 static void startup_capture_button_focus(void *cpu, const game_menu_view &view, uint64_t selected)
 {
+    startup.coop_dropout_draw = view.coop_dropout.widget;
     startup.menu_face_widget = 0;
     startup.menu_empty_heart_widget = 0;
     startup.menu_pause_volume_label = 0;
     const auto &mouse = startup.input.menu_mouse;
-    const bool hover_focus = mouse.active && !mouse.native;
+    const bool hover_focus = mouse.active && !mouse.native && !view.coop_dropout.widget &&
+        !(startup.input.coop.secondary && view.selection_group == GAME_MENU_LIST_CHOOSER);
     if (!startup.menu_native_button_draw ||
         (!startup.input.menu_pad.enabled && !game_controller_prompts(startup.input) && !hover_focus) || startup.keyboard) return;
 
@@ -166,6 +168,11 @@ static void menu_draw_button(void *cpu, unsigned long long pc)
     const uint64_t widget = x[0];
     const bool main = startup_current_thread(cpu) == &startup.main_thread;
     const uint64_t inline_parent = main ? startup.menu_inline_button_drawing : 0;
+    const auto dropout_parent = startup.coop_dropout_drawing;
+    const auto dropout = startup.coop_dropout_draw;
+    if (main && dropout && (dropout == widget || (menu_has_type(cpu, dropout, MENU_HOT_BUTTON_TYPE) &&
+        menu_read_pointer(cpu, dropout + BUTTON_HOT_CHILD) == widget)))
+        startup.coop_dropout_drawing = widget;
     if (main) startup.menu_inline_button_drawing = startup.menu_inline_button == widget &&
         !menu_flag(cpu, widget, MENU_WIDGET_DISABLED) ? widget : 0;
     if (main && startup.menu_face_widget == widget &&
@@ -177,6 +184,7 @@ static void menu_draw_button(void *cpu, unsigned long long pc)
     else
         ((void (*)(void *, unsigned long long))startup.menu_native_button_draw)(cpu, pc);
     if (main) startup.menu_inline_button_drawing = inline_parent;
+    if (main) startup.coop_dropout_drawing = dropout_parent;
     if (main && startup.menu_button_drawing == widget)
         startup.menu_button_drawing = 0;
 }
@@ -267,6 +275,22 @@ static void menu_draw_button_text(void *cpu, unsigned long long pc)
     const uint64_t label = x[0];
     const uint64_t caller = x[30] - kGuestModules[2].base;
     const bool main = startup_current_thread(cpu) == &startup.main_thread;
+    if (main && startup.coop_dropout_drawing &&
+        (caller == BUTTON_LABEL_RETURN || caller == BUTTON_PART_LABEL_RETURN)) {
+        const uint64_t graphics = x[1], return_pc = x[30];
+        const uint64_t description = menu_read_pointer(cpu, label + INLINE_TEXT_DESCRIPTION);
+        const unsigned long long args[] = {label};
+        if (description && menu_inline_call(cpu, INLINE_TEXT_ENSURE_LAYOUT, args, 1)) {
+            const auto layout = menu_inline_measure_layout(cpu, menu_read_pointer(cpu, label + INLINE_TEXT_CACHE));
+            const auto font = menu_read_pointer(cpu, description + INLINE_TEXT_DESCRIPTION_FONT);
+            constexpr gameplay_advice_instruction text{{}, U"Drop Out", GAME_MENU_BUTTONS, {}};
+            if (layout.address && font && menu_inline_advice_text(cpu, font, graphics, description + INLINE_TEXT_COLOR,
+                                                                  layout.ink, text)) {
+                cpu_u64(cpu, SNX_CPU_PC, return_pc);
+                return;
+            }
+        }
+    }
     if (main && map_picker_countdown(cpu, label, x[1], caller)) {
         cpu_u64(cpu, SNX_CPU_PC, x[30]);
         return;

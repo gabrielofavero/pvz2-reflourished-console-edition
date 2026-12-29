@@ -163,9 +163,11 @@ static void gameplay_capture_powers(void *cpu, game_menu_view *view, const int32
     board.power_mask = (1u << size) - 1;
     board.power_index = selected < size ? selected : 0;
     for (unsigned i = 0; i < size; ++i)
-        if (!menu_flag(cpu, actions[i].widget, GAME_HUD_POWER_DISABLED))
+        if (!menu_flag(cpu, actions[i].widget, GAME_HUD_POWER_DISABLED)) {
+            board.power_widgets[i] = actions[i].widget;
             board.keyboard_hud[GAME_KEY_POWER_Z - GAME_KEY_SHOVEL + i] =
                 game_menu_clip(view->surface, actions[i].bounds);
+        }
     const auto &action = actions[board.power_index];
     // During Last Stand preparation the visible start button owns X.
     if (!gameplay_hud_shortcut(*view, 1u << GAME_MENU_X) &&

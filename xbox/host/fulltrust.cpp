@@ -71,7 +71,7 @@ stats measure(xbox_metrics *m, int frames, int vsync)
         m->frames++;
 
         xbox_pad pad;
-        if (xbox_pad_poll(&pad)) {
+        if (xbox_pad_poll_diagnostic(&pad)) {
             m->pad_connected = 1;
             m->pad_buttons = pad.buttons;
             m->pad_samples++;
@@ -147,7 +147,7 @@ int xbox_fulltrust_main(void)
         if (xbox_render_present(1) < 0) break;
         g_seconds += 1.0f / 60.0f;
         xbox_pad pad;
-        if (xbox_pad_poll(&pad)) {
+        if (xbox_pad_poll_diagnostic(&pad)) {
             m.pad_connected = 1;
             m.pad_buttons = pad.buttons;
         }

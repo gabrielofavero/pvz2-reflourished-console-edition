@@ -11,6 +11,7 @@ enum {
     CHOOSER_CARD_LOCKED = 8, CHOOSER_PACKET_PLANT_TYPE = 0x1a0,
     CHOOSER_SLOT_ARRIVING = 2, CHOOSER_SLOT_PLANT = 3, CHOOSER_SLOT_LOCK = 5, CHOOSER_PACKET_FLAGS = 0x1c0,
     CHOOSER_PACKET_FIXED = 0x100000,
+    CHOOSER_BANK_FILLED = 0x238, CHOOSER_BANK_CAPACITY = 0x23c,
     CHOOSER_SCROLL = 0x240, CHOOSER_SCROLL_MAX = 0x244,
     CHOOSER_GRID = 0x318, CHOOSER_PANEL = 0x328,
     CHOOSER_BUTTON_ROCK = 0x248, CHOOSER_BUTTON_BUY = 0x258,
@@ -298,6 +299,7 @@ static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int
     view->owner = view->input_owner = chooser;
     view->modal = 1;
     view->selection_group = GAME_MENU_LIST_CHOOSER;
+    view->coop_red_focus = startup.input.coop.secondary && startup.coop.turn == 1;
 
     int32_t viewport_origin[12] = {};
     const uint64_t get_origin = map_call_entry(CHOOSER_GET_ORIGIN);
@@ -335,7 +337,7 @@ static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int
             row.action.hide_prompt = 1;
             row.bounds = row.action.bounds;
             row.action.hit_bounds = game_menu_clip(row.bounds, view->viewport);
-            view->corner_focus = !gameplay_packet_has_focus(cpu, packet);
+            view->corner_focus = startup.input.coop.secondary || !gameplay_packet_has_focus(cpu, packet);
         }
     }
 
@@ -575,11 +577,93 @@ static int chooser_update_plant_details(void *cpu, const game_menu_view &view, g
     return 1;
 }
 
+static unsigned chooser_coop_slots(void *cpu, uint64_t chooser, uint64_t key, uint64_t plant)
+{
+    uint64_t bank;
+    const auto count = map_vector_size(cpu, chooser + CHOOSER_BANK, CHOOSER_CARD_SIZE, 32, &bank);
+    unsigned matches = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto slot = bank + i * CHOOSER_CARD_SIZE;
+        const auto state = menu_read_int(cpu, slot + CHOOSER_CARD_STATE);
+        if (state != CHOOSER_SLOT_ARRIVING && state != CHOOSER_SLOT_PLANT) continue;
+        const auto packet = menu_reflected_object(cpu, slot + CHOOSER_CARD_PACKET);
+        if (!packet || menu_read_int(cpu, packet + CHOOSER_PACKET_FLAGS) & CHOOSER_PACKET_FIXED) continue;
+        if (menu_read_pointer(cpu, slot + CHOOSER_CARD_PACKET) == key ||
+            (plant && menu_read_pointer(cpu, packet + CHOOSER_PACKET_PLANT_TYPE) == plant)) matches |= 1u << i;
+    }
+    return matches;
+}
+
+static bool chooser_coop_can_pick(void *cpu, uint64_t chooser)
+{
+    if (menu_read_int(cpu, chooser + CHOOSER_BANK_FILLED) >=
+        menu_read_int(cpu, chooser + CHOOSER_BANK_CAPACITY)) return false;
+    uint64_t roster;
+    const auto count = map_vector_size(cpu, chooser + CHOOSER_ROSTER, CHOOSER_CARD_SIZE, 1024, &roster);
+    for (unsigned i = 0; i < count; ++i) {
+        const auto card = roster + i * CHOOSER_CARD_SIZE;
+        if (menu_read_int(cpu, card + CHOOSER_CARD_STATE) == 0 &&
+            menu_read_pointer(cpu, card + CHOOSER_CARD_PACKET)) return true;
+    }
+    return false;
+}
+
+static void chooser_coop_set_turn(void *cpu, unsigned player)
+{
+    auto &coop = startup.coop;
+    auto &selection = startup.menu_selections[GAME_MENU_LIST_CHOOSER];
+    coop.chooser_focus[coop.turn] = selection;
+    const auto previous = coop.turn;
+    coop.turn = player;
+    selection = coop.chooser_focus[player];
+    if (selection.widget != coop.chooser) selection = coop.chooser_focus[previous];
+    if (selection.widget == coop.chooser) {
+        const int scroll = std::clamp((int)selection.scroll, 0,
+                                     (std::max)(0, menu_read_int(cpu, coop.chooser + CHOOSER_SCROLL_MAX)));
+        memcpy(startup_host_ptr(cpu, coop.chooser + CHOOSER_SCROLL), &scroll, sizeof scroll);
+    }
+    chooser_clear_plant_focus();
+    chooser_clear_bank_focus();
+    startup.chooser_pending_remove = 0;
+    coop.routed_wait = true;
+}
+
+static bool chooser_coop_acknowledge(void *cpu, uint64_t chooser)
+{
+    auto &coop = startup.coop;
+    if (!coop.pending_pick || coop.pending_chooser != chooser) return false;
+    const auto expected_device = coop.turn ? startup.input.coop.secondary : startup.input.coop.primary;
+    const bool accepted = (chooser_coop_slots(cpu, chooser, coop.pending_pick, coop.pending_plant) &
+                           ~coop.pick_slots) != 0;
+    if (!accepted && ++coop.pick_age < 24 && coop.pending_picker == expected_device) return false;
+    coop.pending_pick = 0;
+    if (accepted)
+        gameplay_coop_trace("chooser-pick", coop.turn, coop.pending_picker, startup.input.menu_pad.time, coop.pending_plant);
+    if (!accepted || !startup.input.coop.secondary || expected_device != coop.pending_picker ||
+        !chooser_coop_can_pick(cpu, chooser)) return false;
+    chooser_coop_set_turn(cpu, 1 - coop.turn);
+    return true;
+}
+
 static int chooser_run_action(void *cpu, const game_menu_view &view, const game_menu_target &action,
                               game_menu_selection &selection)
 {
     const bool bank_remove = view.chooser_bank_slot && action.button == GAME_MENU_A;
     const bool remove = bank_remove || action.button == GAME_MENU_B;
+    auto &coop = startup.coop;
+    if (!remove && startup.input.coop.secondary && !view.chooser_slot_offer && !view.chooser_plant_details &&
+        action.button == GAME_MENU_A && action.action_pc == map_call_entry(CHOOSER_CHOOSE_PLANT)) {
+        if (coop.pending_pick) return 1;
+        const auto card = action.action_argument;
+        const auto packet = menu_reflected_object(cpu, card + CHOOSER_CARD_PACKET);
+        if (!packet || menu_read_int(cpu, card + CHOOSER_CARD_STATE) != 0) return 1;
+        coop.pending_pick = menu_read_pointer(cpu, card + CHOOSER_CARD_PACKET);
+        coop.pending_plant = menu_read_pointer(cpu, packet + CHOOSER_PACKET_PLANT_TYPE);
+        coop.pick_slots = chooser_coop_slots(cpu, view.owner, coop.pending_pick, coop.pending_plant);
+        coop.pending_chooser = view.owner;
+        coop.pending_picker = coop.turn ? startup.input.coop.secondary : startup.input.coop.primary;
+        coop.pick_age = 0;
+    }
     uint64_t next_packet = startup.chooser_bank_packet;
     if (remove) {
         if (menu_read_int(cpu, action.action_argument + CHOOSER_CARD_STATE) == CHOOSER_SLOT_ARRIVING) {

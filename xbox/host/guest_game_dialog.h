@@ -317,7 +317,10 @@ static void menu_capture_pause(void *cpu, game_menu_view *view, uint64_t modal,
         const bool exit_to_menu = !button && action.slot == EXIT;
         if (exit_to_menu) button = find_button(DIALOG_PAUSE_EXIT_MENU_ID);
         auto target = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
-        const char *name = exit_to_menu ? "exit-menu" : action.name;
+        const bool dropout = action.slot == EXIT && startup.input.coop.secondary &&
+            startup.coop.pause_owner == startup.input.coop.secondary;
+        if (dropout) view->coop_dropout = target;
+        const char *name = dropout ? "drop-out" : exit_to_menu ? "exit-menu" : action.name;
         menu_focus_node(view, action.slot, target, MUSIC, 0, action.left, action.right, false, 0, name);
         if (action.slot == RESUME) {
             target.hide_prompt = 1;

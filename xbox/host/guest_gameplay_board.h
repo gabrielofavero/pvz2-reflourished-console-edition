@@ -216,6 +216,13 @@ static uint64_t gameplay_camel_module(void *cpu, uint64_t board)
     return menu_has_type(cpu, module, PLAY_CAMEL_MODULE_TYPE) ? module : 0;
 }
 
+static bool gameplay_board_paused(void *cpu, uint64_t board)
+{
+    const uint64_t pause = menu_read_pointer(cpu, board + PLAY_BOARD_PAUSE_REGISTRY);
+    const unsigned long long args[] = {pause};
+    return pause && menu_query(cpu, PLAY_BOARD_ANY_PAUSED, args, 1);
+}
+
 static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t board,
                                    const int32_t *source, const int32_t *dest)
 {
@@ -246,9 +253,7 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
         const uint64_t widget = map_hud_widget(cpu, ready_widget);
         if (!widget || !(menu_read_int(cpu, widget + PLAY_UI_SHOWN) & 1)) return false;
     }
-    const uint64_t pause = menu_read_pointer(cpu, board + PLAY_BOARD_PAUSE_REGISTRY);
-    const unsigned long long pause_args[] = {pause};
-    if (pause && menu_query(cpu, PLAY_BOARD_ANY_PAUSED, pause_args, 1)) return false;
+    if (gameplay_board_paused(cpu, board)) return false;
 
     gameplay_grid *grid = &gameplay_native.grid;
     if (!gameplay_read_grid(cpu, board, app, grid)) return false;
@@ -324,28 +329,30 @@ typedef struct {
 } gameplay_pointer;
 static_assert(offsetof(gameplay_pointer, action) == 0x30, "Guest pointer event layout");
 
-static bool gameplay_pointer_event(void *cpu, uint64_t entry, uint64_t object, unsigned action, int x, int y)
+static bool gameplay_pointer_event(void *cpu, uint64_t entry, uint64_t object, unsigned action, int x, int y,
+                                   uint64_t token = gameplay_drag_token)
 {
-    const gameplay_pointer pointer = {gameplay_drag_token, 0, x, y, x, y, {}, action};
+    const gameplay_pointer pointer = {token, 0, x, y, x, y, {}, action};
     const unsigned long long args[] = {object, startup_guest_ptr(cpu, &pointer)};
     return !startup_guest_callback_parallel(cpu, entry, args, 2);
 }
 
-static uint64_t gameplay_find_controller_cursor(void *cpu, uint64_t board, bool finished)
+static uint64_t gameplay_find_controller_cursor(void *cpu, uint64_t board, bool finished,
+                                                uint64_t token = gameplay_drag_token)
 {
     uint64_t first = 0;
     const unsigned count = map_vector_size(cpu, board + PLAY_BOARD_ACTIVE_CURSORS, 8, 64, &first);
     for (unsigned i = 0; i < count; ++i) {
         const uint64_t cursor = menu_read_pointer(cpu, first + i * 8);
-        if (cursor && menu_read_pointer(cpu, cursor + PLAY_CURSOR_TOKEN) == gameplay_drag_token &&
+        if (cursor && menu_read_pointer(cpu, cursor + PLAY_CURSOR_TOKEN) == token &&
             (menu_flag(cpu, cursor, PLAY_CURSOR_FINISHED) != 0) == finished) return cursor;
     }
     return 0;
 }
 
-static uint64_t gameplay_active_controller_cursor(void *cpu, uint64_t board)
+static uint64_t gameplay_active_controller_cursor(void *cpu, uint64_t board, uint64_t token = gameplay_drag_token)
 {
-    return gameplay_find_controller_cursor(cpu, board, false);
+    return gameplay_find_controller_cursor(cpu, board, false, token);
 }
 
 static bool gameplay_seed_placement_allowed(void *cpu, uint64_t cursor)
@@ -388,14 +395,20 @@ static void gameplay_restore_preview(void *cpu, uint64_t cursor)
     gameplay_native.preview = false;
 }
 
+static bool gameplay_cancel_native_cursor(void *cpu, uint64_t cursor)
+{
+    if (!cursor) return true;
+    const uint64_t entry = map_call_entry(PLAY_CURSOR_CANCEL);
+    const unsigned long long args[] = {cursor};
+    return entry && !startup_guest_callback_parallel(cpu, entry, args, 1);
+}
+
 static bool gameplay_cancel_controller_cursor(void *cpu, uint64_t board)
 {
     const uint64_t cursor = gameplay_active_controller_cursor(cpu, board);
     gameplay_restore_preview(cpu, cursor);
     gameplay_native.cursor = gameplay_native.packet = 0;
-    const uint64_t entry = map_call_entry(PLAY_CURSOR_CANCEL);
-    const unsigned long long args[] = {cursor};
-    return !cursor || !entry || !startup_guest_callback_parallel(cpu, entry, args, 1);
+    return gameplay_cancel_native_cursor(cpu, cursor);
 }
 
 struct gameplay_cell_position {
@@ -436,7 +449,8 @@ static bool gameplay_feed_cell(void *cpu, unsigned column, unsigned row)
     return !startup_guest_callback_parallel(cpu, apply, args, 1);
 }
 
-static bool gameplay_shovel_cell(void *cpu, uint64_t board, unsigned column, unsigned row)
+static bool gameplay_shovel_cell(void *cpu, uint64_t board, unsigned column, unsigned row,
+                                 uint64_t token = gameplay_drag_token)
 {
     const uint64_t app = gameplay_lawn_app(cpu);
     if (gameplay_native.board != board || !app || menu_read_pointer(cpu, app + MENU_APP_BOARD) != board ||
@@ -450,18 +464,20 @@ static bool gameplay_shovel_cell(void *cpu, uint64_t board, unsigned column, uns
         if (!shovel || !map_hud_bounds(cpu, shovel, &bounds, 0x5c1788)) return true;
         const auto press = menu_read_pointer(cpu, menu_read_pointer(cpu, shovel) + PLAY_PACKET_EVENT);
         const auto &grid = gameplay_native.grid;
+        if (token != gameplay_drag_token && menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR))
+            return true;
         if (!startup_has_code(press) || !gameplay_pointer_event(cpu, press, shovel, GAME_TOUCH_DOWN,
             (int)(bounds.x + bounds.w * 0.5f - grid.board_x),
-            (int)(bounds.y + bounds.h * 0.5f - grid.board_y))) return false;
-        auto cursor = gameplay_active_controller_cursor(cpu, board);
+            (int)(bounds.y + bounds.h * 0.5f - grid.board_y), token)) return false;
+        auto cursor = gameplay_active_controller_cursor(cpu, board, token);
         const bool dragging = cursor != 0;
         if (!cursor) cursor = menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR);
         if (!menu_has_type(cpu, cursor, PLAY_CURSOR_SHOVEL)) return true;
         const auto position = gameplay_center_of_cell(column, row);
         const int x = (int)(position.x * grid.app_scale), y = (int)(position.y * grid.app_scale);
         const auto event = map_call_entry(PLAY_CURSOR_EVENT);
-        return event && gameplay_pointer_event(cpu, event, cursor, dragging ? GAME_TOUCH_MOVE : GAME_TOUCH_DOWN, x, y) &&
-               gameplay_pointer_event(cpu, event, cursor, GAME_TOUCH_UP, x, y);
+        return event && gameplay_pointer_event(cpu, event, cursor, dragging ? GAME_TOUCH_MOVE : GAME_TOUCH_DOWN, x, y, token) &&
+               gameplay_pointer_event(cpu, event, cursor, GAME_TOUCH_UP, x, y, token);
     }
     const uint64_t plant = map_call_entry(PLAY_SHOVEL_PLANT_AT_POSITION);
     if (!plant) return true;
@@ -484,7 +500,83 @@ static int gameplay_plant_y(void *cpu, uint64_t cursor, int row)
     return y;
 }
 
-static bool gameplay_apply_plant(void *cpu, uint64_t board, unsigned seed, int column, int row, unsigned action)
+static bool gameplay_press_packet(void *cpu, unsigned seed, uint64_t token)
+{
+    const auto packet = gameplay_native.seeds[seed];
+    const auto press = menu_read_pointer(cpu, menu_read_pointer(cpu, packet) + PLAY_PACKET_EVENT);
+    const auto &grid = gameplay_native.grid;
+    const auto &bounds = gameplay_native.bounds[seed];
+    const int x = (int)(bounds.x + bounds.w * 0.5f - grid.board_x);
+    const int y = (int)(bounds.y + bounds.h * 0.5f - grid.board_y);
+    return !startup_has_code(press) || gameplay_pointer_event(cpu, press, packet, GAME_TOUCH_DOWN, x, y, token);
+}
+
+enum class gameplay_seed_commit_result { skipped, released, fault };
+
+// Native creation rejects a second cursor of the same class before it examines
+// pointer identity. Keep co-op targeting in the host and borrow a native cursor
+// only for one complete commit on the guest thread. Never take an existing
+// native drag or a pending tool from the board.
+static inline gameplay_seed_commit_result gameplay_commit_seed(
+    void *cpu, uint64_t board, uint64_t token, uint64_t expected_packet, unsigned seed, int column, int row)
+{
+    using result = gameplay_seed_commit_result;
+    const auto &grid = gameplay_native.grid;
+    const auto app = gameplay_lawn_app(cpu);
+    if (!app || !board || gameplay_native.board != board || menu_read_pointer(cpu, app + MENU_APP_BOARD) != board ||
+        !token || !expected_packet || seed >= gameplay_native.seed_count || gameplay_native.seeds[seed] != expected_packet ||
+        column < 0 || (unsigned)column >= grid.columns || row < 0 || (unsigned)row >= grid.rows ||
+        menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR)) return result::skipped;
+
+    const int phase = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
+    if ((phase != PLAY_PLAYING_LEVEL && phase != PLAY_CAMPAIGN_INTRO) || gameplay_board_paused(cpu, board))
+        return result::skipped;
+    const unsigned long long bank_args[] = {board};
+    const auto bank = menu_query(cpu, PLAY_GET_BANK, bank_args, 1);
+    if (!bank || bank != gameplay_native.bank) return result::skipped;
+    uint64_t children = 0;
+    const unsigned slots = map_vector_size(cpu, bank + PLAY_BANK_CHILDREN, 8, 64, &children);
+    bool packet_present = false;
+    for (unsigned i = 0; i < slots && !packet_present; ++i) {
+        const auto slot = children + i * 8;
+        packet_present = menu_read_pointer(cpu, slot) && menu_reflected_object(cpu, slot) == expected_packet;
+    }
+    if (!packet_present) return result::skipped;
+
+    const auto entry = map_call_entry(PLAY_CURSOR_EVENT);
+    const bool plant = menu_has_type(cpu, expected_packet, PLAY_PACKET_SEED);
+    if (!entry || !map_call_entry(PLAY_CURSOR_CANCEL)) return result::skipped;
+    uint64_t first = 0;
+    const unsigned count = map_vector_size(cpu, board + PLAY_BOARD_ACTIVE_CURSORS, 8, 64, &first);
+    if (!count && first != menu_read_pointer(cpu, board + PLAY_BOARD_ACTIVE_CURSORS + 8)) return result::skipped;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto cursor = menu_read_pointer(cpu, first + i * 8);
+        if (!cursor || !menu_flag(cpu, cursor, PLAY_CURSOR_FINISHED)) return result::skipped;
+    }
+    if (count) {
+        const auto cleanup = map_call_entry(PLAY_BOARD_CLEANUP);
+        const unsigned long long args[] = {board};
+        if (!cleanup) return result::skipped;
+        if (startup_guest_callback_parallel(cpu, cleanup, args, 1)) return result::fault;
+    }
+
+    if (!gameplay_packet_visible(cpu, expected_packet) || !gameplay_packet_ready(cpu, expected_packet))
+        return result::skipped;
+    if (!gameplay_press_packet(cpu, seed, token)) return result::fault;
+    const auto cursor = gameplay_active_controller_cursor(cpu, board, token);
+    if (!cursor) return menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR) ? result::released : result::skipped;
+    const int x = (int)(gameplay_center_of_cell(column, row).x * grid.app_scale);
+    const int y = (int)(gameplay_plant_y(cpu, cursor, row) * grid.app_scale);
+    if (plant && !gameplay_pointer_event(cpu, entry, cursor, GAME_TOUCH_MOVE, x, y, token)) return result::fault;
+    if (gameplay_active_controller_cursor(cpu, board, token) != cursor) return result::skipped;
+    const bool placeable = !plant || gameplay_seed_placement_allowed(cpu, cursor);
+    if (placeable && !gameplay_pointer_event(cpu, entry, cursor, GAME_TOUCH_UP, x, y, token)) return result::fault;
+    if (!gameplay_cancel_native_cursor(cpu, gameplay_active_controller_cursor(cpu, board, token))) return result::fault;
+    return placeable ? result::released : result::skipped;
+}
+
+static bool gameplay_apply_plant(void *cpu, uint64_t board, unsigned seed, int column, int row, unsigned action,
+                                 uint64_t token = gameplay_drag_token)
 {
     if (!board || gameplay_native.board != board) return true;
     const uint64_t app = gameplay_lawn_app(cpu);
@@ -501,9 +593,11 @@ static bool gameplay_apply_plant(void *cpu, uint64_t board, unsigned seed, int c
     const uint64_t pending = menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR);
     if (action == GAME_PLAY_USE_TOOL) {
         if (!pending) return true;
+        const auto native_token = menu_read_pointer(cpu, pending + PLAY_CURSOR_TOKEN);
+        if (native_token) token = native_token;
         const int y = (int)(gameplay_plant_y(cpu, pending, row) * grid.app_scale);
-        return gameplay_pointer_event(cpu, entry, pending, GAME_TOUCH_DOWN, x, y) &&
-               gameplay_pointer_event(cpu, entry, pending, GAME_TOUCH_UP, x, y);
+        return gameplay_pointer_event(cpu, entry, pending, GAME_TOUCH_DOWN, x, y, token) &&
+               gameplay_pointer_event(cpu, entry, pending, GAME_TOUCH_UP, x, y, token);
     }
     if (seed >= gameplay_native.seed_count || pending) return gameplay_cancel_controller_cursor(cpu, board);
     const uint64_t packet = gameplay_native.seeds[seed];
@@ -522,12 +616,7 @@ static bool gameplay_apply_plant(void *cpu, uint64_t board, unsigned seed, int c
             const unsigned long long args[] = {board};
             if (cleanup && startup_guest_callback_parallel(cpu, cleanup, args, 1)) return false;
         }
-        const uint64_t press = menu_read_pointer(cpu, type + PLAY_PACKET_EVENT);
-        if (!startup_has_code(press)) return true;
-        const game_menu_rect &bounds = gameplay_native.bounds[seed];
-        const int bx = (int)(bounds.x + bounds.w * 0.5f - grid.board_x);
-        const int by = (int)(bounds.y + bounds.h * 0.5f - grid.board_y);
-        if (!gameplay_pointer_event(cpu, press, packet, GAME_TOUCH_DOWN, bx, by)) return false;
+        if (!gameplay_press_packet(cpu, seed, gameplay_drag_token)) return false;
         cursor = gameplay_active_controller_cursor(cpu, board);
         if (!cursor) return true; /* The guest refused the packet or handled it immediately. */
         gameplay_native.cursor = cursor;

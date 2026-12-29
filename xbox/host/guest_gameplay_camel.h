@@ -182,18 +182,19 @@ static void gameplay_leave_camel(game_gameplay_controller &state, const game_gam
 }
 
 static void gameplay_present_camel(void *cpu, game_menu_view &view, const game_gameplay_controller &state,
-                                   const int32_t *source, const int32_t *dest, bool after_draw)
+                                   const int32_t *source, const int32_t *dest, bool after_draw,
+                                   game_gameplay_cursor_view &cursor)
 {
     if (state.board != view.gameplay.board || state.pointer_active || !state.camel_panel) return;
     gameplay_camel_targets(cpu, view, state.camel_panel, [&](auto target) {
         auto &play = view.gameplay;
         const auto panel = gameplay_camel_surface(play, target.bounds);
-        play.cell = {panel.x + panel.w * 0.055f, panel.y - panel.h * 0.04f,
+        cursor.cell = {panel.x + panel.w * 0.055f, panel.y - panel.h * 0.04f,
                      panel.w * 0.92f, panel.h * 0.88f};
-        if (after_draw) gameplay_camel_animate_frame(cpu, target.object, play.cell, source, dest);
-        play.aim_x = play.cell.x + play.cell.w * 0.5f;
-        play.aim_y = play.cell.y;
-        play.show_cursor = true;
+        if (after_draw) gameplay_camel_animate_frame(cpu, target.object, cursor.cell, source, dest);
+        cursor.aim_x = cursor.cell.x + cursor.cell.w * 0.5f;
+        cursor.aim_y = cursor.cell.y;
+        cursor.show_cursor = true;
     });
 }
 

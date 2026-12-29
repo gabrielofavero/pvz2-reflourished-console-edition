@@ -73,7 +73,7 @@ class GameSurfaceOverlay {
     struct Image { unsigned texture, width, height; };
     struct Banner { Image image; std::wstring action; };
     enum { sprite, fill, dot, clipped_sprite, focus_sprite, mower_progress, shovel_progress };
-    Image mouse_{}, corner_{}, lawn_arrow_{}, buttons_[GAME_MENU_BUTTONS]{};
+    Image mouse_{}, corner_{}, lawn_arrow_{}, corner_p2_{}, lawn_arrow_p2_{}, buttons_[GAME_MENU_BUTTONS]{};
     Image footer_[3]{}, events_label_{}, events_stick_{}, loading_{}, unavailable_{}, rail_label_{};
     Image almanac_scroll_label_{}, right_stick_press_{}, dpad_left_{}, dpad_right_{};
     Image keyboard_labels_[GAME_KEY_COLLECT]{};
@@ -138,7 +138,7 @@ class GameSurfaceOverlay {
     }
 
     void draw_corner_focus(const game_menu_view &view, const game_menu_row &row, game_menu_rect clip,
-                           int width, int height, float bob = 0, float expansion = 0) const
+                           int width, int height, float bob = 0, float expansion = 0, unsigned red_corners = 0) const
     {
         const auto &bounds = row.bounds;
         const auto visible = game_menu_clip(bounds, clip);
@@ -159,12 +159,16 @@ class GameSurfaceOverlay {
         for (unsigned i = 0; i < GAME_MENU_ROW_FOREGROUND; ++i)
             foreground_mask(cutouts_[i + 1], row.foreground[i], height);
         glUniform1i(mode_, focus_sprite);
+        const float xs[] = {left, right, left, right};
+        const float ys[] = {top, top, bottom, bottom};
         glBindTexture(texture_2d, corner_.texture);
-        // Mirror the top-left artwork along each axis for the other three corners.
-        quad({left, top, w, h}, width, height);
-        quad({right, top, -w, h}, width, height);
-        quad({left, bottom, w, -h}, width, height);
-        quad({right, bottom, -w, -h}, width, height);
+        for (unsigned i = 0; i < 4; ++i) {
+            const bool red = (red_corners & (1u << i)) && corner_p2_.texture;
+            if (red) glBindTexture(texture_2d, corner_p2_.texture);
+            const float corner_h = red ? w * corner_p2_.height / corner_p2_.width : h;
+            quad({xs[i], ys[i], i & 1 ? -w : w, i & 2 ? -corner_h : corner_h}, width, height);
+            if (red) glBindTexture(texture_2d, corner_.texture);
+        }
         glUniform1i(mode_, sprite);
     }
 
@@ -401,38 +405,101 @@ class GameSurfaceOverlay {
         label(almanac_scroll_label_, x + glyph * 1.14f, y + glyph * 0.14f, glyph * 0.72f, width, height);
     }
 
-    void draw_lawn_arrow(const game_gameplay_view &board, int width, int height) const
+    void draw_lawn_arrow(const game_gameplay_view &board, const game_gameplay_cursor_view &cursor,
+                         int width, int height, unsigned colors = 0) const
     {
         if (!lawn_arrow_.texture) return;
-        const auto &cell = board.cell;
+        const auto &cell = cursor.cell;
         const float w = cell.w * 0.36f;
         const float h = w * lawn_arrow_.height / lawn_arrow_.width;
         constexpr double tau = 6.283185307179586;
-        const float bob = board.camel_matching ? 0 : cell.w * 0.023f * (float)std::sin(board.animation_time * tau);
-        const float tip_y = board.level_won ? board.aim_y : board.aim_y - cell.h * 0.02f + bob;
-        glBindTexture(texture_2d, lawn_arrow_.texture);
-        quad({board.aim_x - w * 0.5f, tip_y - h, w, h}, width, height);
+        const float bob = board.camel_matching ? 0 : cell.w * 0.023f * (float)std::sin(cursor.animation_time * tau);
+        const float tip_y = board.level_won ? cursor.aim_y : cursor.aim_y - cell.h * 0.02f + bob;
+        const game_menu_rect bounds{cursor.aim_x - w * 0.5f, tip_y - h, w, h};
+        if (colors == 2 && lawn_arrow_p2_.texture) {
+            // Both 285×172 PNGs use the same canvas and alpha bounds. Clip each
+            // full sprite at the center so the seam preserves the original UVs.
+            glUniform1i(mode_, clipped_sprite);
+            glBindTexture(texture_2d, lawn_arrow_.texture);
+            clip_rect(clip_, {bounds.x, bounds.y, w / 2, h}, height);
+            quad(bounds, width, height);
+            glBindTexture(texture_2d, lawn_arrow_p2_.texture);
+            clip_rect(clip_, {bounds.x + w / 2, bounds.y, w / 2, h}, height);
+            quad(bounds, width, height);
+            glUniform1i(mode_, sprite);
+        } else {
+            glBindTexture(texture_2d, colors && lawn_arrow_p2_.texture ? lawn_arrow_p2_.texture : lawn_arrow_.texture);
+            quad(bounds, width, height);
+        }
+    }
+
+    void draw_coop_cursors(const game_menu_view &view, double time, int width, int height) const
+    {
+        const auto &board = view.gameplay;
+        const auto &p2 = board.second;
+        const bool both = board.show_cursor && p2.show_cursor;
+        const bool same_cell = both && board.cell.x == p2.cell.x && board.cell.y == p2.cell.y;
+        const bool same_packet = both && board.packet && board.packet == p2.packet;
+        const float tolerance = view.surface.h / 1080.0f;
+        const bool same_arrow = both && std::abs(board.aim_x - p2.aim_x) <= tolerance &&
+            std::abs(board.aim_y - p2.aim_y) <= tolerance;
+        const auto draw = [&](const game_gameplay_cursor_view &cursor, unsigned player) {
+            if (!cursor.show_cursor) return;
+            game_menu_row focus{};
+            const unsigned red = player ? 15 : 0;
+            if (!player || !same_packet) {
+                focus.bounds = cursor.seed_focus;
+                draw_corner_focus(view, focus, view.surface, width, height, 0, 0, same_packet ? 1 : red);
+            }
+            if (!player || !same_cell) {
+                focus.bounds = cursor.cell;
+                draw_corner_focus(view, focus, view.surface, width, height, corner_focus_wave(focus.bounds, time),
+                                  0, same_cell ? 1 : red);
+            }
+            if (!player || !same_arrow) draw_lawn_arrow(board, cursor, width, height, same_arrow ? 2 : player);
+            const auto progress = [&](float amount, const game_menu_rect &bounds, unsigned mode, unsigned glyph) {
+                if (amount <= 0 || bounds.w <= 0 || bounds.h <= 0) return;
+                const float d = std::min(bounds.w, bounds.h) * (mode == mower_progress ? 0.75f : 0.45f);
+                const float x = bounds.x + bounds.w * (player ? 0.24f : 0.76f) - d / 2;
+                const float y = bounds.y + bounds.h * 0.79f - d / 2;
+                glUniform1i(mode_, mode);
+                glUniform4f(tint_, player ? 0.98f : 0.78f, player ? 0.34f : 0.95f, 0.34f, amount);
+                quad({x, y, d, d}, width, height);
+                glUniform4f(tint_, 1, 1, 1, 1);
+                draw_glyph_ink(glyph, {x + d * 0.22f, y + d * 0.22f, d * 0.56f, d * 0.56f},
+                               view.surface, width, height);
+                glUniform1i(mode_, sprite);
+            };
+            progress(cursor.hold_progress, cursor.mower_hold, mower_progress, GAME_MENU_A);
+            progress(cursor.shovel_progress, cursor.cell, shovel_progress, GAME_MENU_B);
+            progress(cursor.food_progress, board.food_buy, shovel_progress, GAME_MENU_Y);
+        };
+        draw(board, 0);
+        draw(p2, 1);
     }
 
     void draw_gameplay(const game_menu_view &view, double time, int width, int height) const
     {
         const auto &board = view.gameplay;
-        if (!board.show_cursor && !board.food_holding && !board.shovel_holding) return;
-        if (board.camel_matching) {
+        if (board.coop && !board.level_won) {
+            draw_coop_cursors(view, time, width, height);
+            if (board.camel_matching) return;
+        } else if (!board.show_cursor && !board.food_holding && !board.shovel_holding) return;
+        else if (board.camel_matching) {
             game_menu_row focus{};
             focus.bounds = board.cell;
             draw_corner_focus(view, focus, view.surface, width, height);
-            draw_lawn_arrow(board, width, height);
+            draw_lawn_arrow(board, board, width, height);
             return;
         }
         if (board.level_won) {
             game_menu_row focus{};
             focus.bounds = board.cell;
             draw_corner_focus(view, focus, view.surface, width, height, corner_focus_wave(focus.bounds, time));
-            draw_lawn_arrow(board, width, height);
+            draw_lawn_arrow(board, board, width, height);
             return;
         }
-        if (board.hold_progress > 0) {
+        if (!board.coop && board.hold_progress > 0) {
             const auto &mower = board.mower_hold;
             const float diameter = std::min(mower.w, mower.h) * 0.92f;
             glUniform1i(mode_, mower_progress);
@@ -443,7 +510,7 @@ class GameSurfaceOverlay {
             glUniform1i(mode_, sprite);
         }
 
-        if (board.food_holding && board.food_buy.w > 0 && board.food_buy.h > 0) {
+        if (!board.coop && board.food_holding && board.food_buy.w > 0 && board.food_buy.h > 0) {
             const auto &buy = board.food_buy;
             const float d = std::min(buy.w, buy.h);
             const float x = buy.x + (buy.w - d) * 0.5f, y = buy.y + (buy.h - d) * 0.5f;
@@ -457,14 +524,14 @@ class GameSurfaceOverlay {
             glUniform1i(mode_, sprite);
         }
 
-        if (board.show_cursor) {
+        if (!board.coop && board.show_cursor) {
             game_menu_row focus{};
             focus.bounds = board.seed_focus;
             draw_corner_focus(view, focus, view.surface, width, height);
             focus.bounds = board.cell;
             draw_corner_focus(view, focus, view.surface, width, height, corner_focus_wave(focus.bounds, time));
         }
-        if (board.shovel_holding) {
+        if (!board.coop && board.shovel_holding) {
             const auto &cell = board.cell;
             const float d = std::min(cell.w, cell.h) * 0.54f;
             const float x = cell.x + cell.w * 0.92f - d * 0.5f;
@@ -478,8 +545,8 @@ class GameSurfaceOverlay {
                 draw_glyph_ink(GAME_MENU_B, {x + (d - glyph) * 0.5f, y + (d - glyph) * 0.5f, glyph, glyph},
                                view.surface, width, height);
             glUniform1i(mode_, sprite);
-        } else if (board.show_cursor) {
-            draw_lawn_arrow(board, width, height);
+        } else if (!board.coop && board.show_cursor) {
+            draw_lawn_arrow(board, board, width, height);
         }
 
         if (!view.keyboard_prompts && (board.rail_hint || board.seed_count)) {
@@ -610,6 +677,10 @@ public:
         mouse_ = load(L"Assets\\MouseCursor.png");
         corner_ = load(L"Assets\\SelectionCorner.png");
         lawn_arrow_ = load(L"Assets\\LawnArrow.png");
+        corner_p2_ = load(L"Assets\\SelectionCornerP2.png");
+        lawn_arrow_p2_ = load(L"Assets\\LawnArrowP2.png");
+        if (!corner_p2_.texture || !lawn_arrow_p2_.texture)
+            xbox_log("game co-op cursor artwork: PNG unavailable");
         if (!corner_.texture) xbox_log("game selection corner: PNG unavailable");
         constexpr const wchar_t *paths[] = {
             L"Assets\\Buttons\\00 A.png", L"Assets\\Buttons\\01 B.png",
@@ -768,14 +839,15 @@ public:
         if (view.focus.corners.w > 0 && view.focus.corners.h > 0) {
             game_menu_row focus{};
             focus.bounds = view.focus.corners;
-            draw_corner_focus(view, focus, view.surface, width, height);
+            draw_corner_focus(view, focus, view.surface, width, height, 0, 0, view.coop_red_focus ? 15 : 0);
         }
         const unsigned row = game_menu_row_index(&view, selected);
         if (row < view.row_count) {
             const auto &selected_row = view.rows[row];
             if (view.corner_focus) {
                 const float expansion = selected_row.level ? corner_focus_wave(selected_row.bounds, time) : 0;
-                draw_corner_focus(view, selected_row, view.viewport, width, height, 0, expansion);
+                draw_corner_focus(view, selected_row, view.viewport, width, height, 0, expansion,
+                                  view.coop_red_focus ? 15 : 0);
             }
             const auto &action = selected_row.action;
             if (!view.map && view.selection_group != GAME_MENU_LIST_SETTINGS && game_menu_contains(view.viewport, action.bounds))

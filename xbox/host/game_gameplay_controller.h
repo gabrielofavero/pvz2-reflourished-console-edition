@@ -23,8 +23,9 @@ struct game_gameplay_controller : game_grid_cursor {
     double rail_repeat_at;
     unsigned seed, power;
     int preview_column, preview_row;
+    int gesture_column, gesture_row;
     double hold_start, collect_at, shovel_start, food_start;
-    bool holding_mower, preview_ready, holding_food, mouse_mode;
+    bool holding_mower, preview_ready, holding_food, mouse_mode, gesture_waiting;
     float hold_progress, shovel_progress, food_progress;
 };
 
@@ -69,13 +70,14 @@ static inline void gameplay_suspend(game_gameplay_controller &state)
     gameplay_cancel_shovel(state);
     state.holding_food = false;
     state.food_progress = 0;
+    state.gesture_waiting = false;
     state.rail_direction = 0;
     state.rail_repeat_at = 0;
 }
 
 static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &state, const game_gameplay_view &board,
                                                      const game_menu_pad &pad, unsigned pressed, bool pointer_active,
-                                                     bool keyboard = false)
+                                                     bool keyboard = false, bool other_tool = false)
 {
     game_gameplay_input input{};
     if (state.board != board.board) {
@@ -94,10 +96,11 @@ static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &
     const int first = !board.aiming_plant && board.mower_enabled && (board.mower_lanes || state.column < 0) ? -1 : 0;
     const int previous_column = state.column, previous_row = state.row;
     const bool moved = !pad.mouse_mode && game_grid_move(state, pad, first, board.columns, board.rows);
+    const bool tool = board.tool_active && !other_tool;
     constexpr double food_tap_seconds = 0.25, food_hold_seconds = 1.0;
     const bool food_down = (pad.buttons & (1u << GAME_MENU_Y)) != 0;
     if (state.holding_food) {
-        if (state.food_device != pad.device || board.power_active || board.tool_active ||
+        if (state.food_device != pad.device || board.power_active || tool ||
             (pressed & ((1u << GAME_MENU_MENU) | (1u << GAME_MENU_X) | (1u << GAME_MENU_VIEW) |
                         (1u << GAME_MENU_B) | (1u << GAME_MENU_RS))) ||
             (state.food_widget && state.food_widget != board.food_widget)) {
@@ -110,7 +113,7 @@ static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &
             state.holding_food = false;
         }
     }
-    if ((pressed & (1u << GAME_MENU_Y)) && !board.power_active && !board.tool_active) {
+    if ((pressed & (1u << GAME_MENU_Y)) && !board.power_active && !tool) {
         state.holding_food = true;
         state.food_start = pad.time;
         state.food_device = pad.device;
@@ -121,7 +124,7 @@ static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &
         game_grid_clamp((float)((pad.time - state.food_start - food_tap_seconds) /
                                (food_hold_seconds - food_tap_seconds)), 0.001f, 1) : 0;
     if (!(pad.buttons & (1u << GAME_MENU_B)) || !board.shovel_enabled || board.power_active ||
-        board.tool_active || state.column != previous_column || state.row != previous_row ||
+        tool || state.column != previous_column || state.row != previous_row ||
         state.shovel_device != pad.device)
         gameplay_cancel_shovel(state);
 
@@ -156,29 +159,36 @@ static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &
     return input;
 }
 
-static inline void gameplay_present_cursor(game_gameplay_view &view, const game_gameplay_controller &state)
+static inline void gameplay_present_cursor(const game_gameplay_view &view, game_gameplay_cursor_view &cursor,
+                                           const game_gameplay_controller &state)
 {
     if (state.board != view.board || state.pointer_active || !view.columns || !view.rows) return;
     const float w = view.lawn.w / view.columns, h = view.lawn.h / view.rows;
     const int column = (int)game_grid_clamp((float)state.column, -1, (float)(view.columns - 1));
     const int row = (int)game_grid_clamp((float)state.row, 0, (float)(view.rows - 1));
-    view.show_cursor = true;
-    view.cell = {view.lawn.x + w * column, view.lawn.y + h * row, w, h};
-    view.aim_x = view.lawn.x + w * state.aim_x;
-    view.aim_y = view.lawn.y + h * (state.aim_y - 0.5f);
-    view.shovel_holding = state.shovel_plant != 0;
-    view.shovel_progress = state.shovel_progress;
-    view.food_holding = state.food_progress > 0;
-    view.food_progress = state.food_progress;
+    cursor.show_cursor = true;
+    cursor.cell = {view.lawn.x + w * column, view.lawn.y + h * row, w, h};
+    cursor.aim_x = view.lawn.x + w * state.aim_x;
+    cursor.aim_y = view.lawn.y + h * (state.aim_y - 0.5f);
+    cursor.shovel_holding = state.shovel_plant != 0;
+    cursor.shovel_progress = state.shovel_progress;
+    cursor.food_holding = state.food_progress > 0;
+    cursor.food_progress = state.food_progress;
     if (view.seed_count) {
         const unsigned seed = gameplay_seed_index(state, view);
-        if (!(view.seed_native_focus & (1u << seed))) view.seed_focus = view.seeds[seed];
+        cursor.packet = view.seed_ids[seed];
+        if (view.coop || !(view.seed_native_focus & (1u << seed))) cursor.seed_focus = view.seeds[seed];
     }
     if (column < 0 && state.hold_progress > 0 && (view.mower_lanes & (1u << row))) {
-        view.mower_hold = view.mowers[row].w > 0 ? view.mowers[row] : view.cell;
-        view.hold_progress = state.hold_progress;
+        cursor.mower_hold = view.mowers[row].w > 0 ? view.mowers[row] : cursor.cell;
+        cursor.hold_progress = state.hold_progress;
     }
-    view.animation_time = state.last_time;
+    cursor.animation_time = state.last_time;
+}
+
+static inline void gameplay_present_cursor(game_gameplay_view &view, const game_gameplay_controller &state)
+{
+    gameplay_present_cursor(view, view, state);
 }
 
 static inline bool gameplay_move_free_cursor(game_gameplay_controller &state, const game_gameplay_view &view,

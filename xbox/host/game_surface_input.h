@@ -57,7 +57,7 @@ struct GameSurface {
     GameSurfaceOverlay overlay;
     game_menu_view menu_view{};
     uint64_t menu_selected = 0;
-    uint64_t menu_pad_device = 0;
+    game_controller_tracker controllers;
     game_keyboard::Keyboard keyboard;
     game_input_queue pointer_events = {};
     Point pointer_last{}, mouse_position{0.5f, 0.5f};
@@ -526,6 +526,25 @@ void update_pad_mouse(GameSurface &state, const xbox_pad &pad, unsigned mask, do
     }
 }
 
+unsigned menu_buttons(const xbox_pad &pad)
+{
+    unsigned mask = 0;
+    constexpr unsigned buttons[] = {XBOX_PAD_A, XBOX_PAD_B, XBOX_PAD_X, XBOX_PAD_Y,
+                                    XBOX_PAD_LB, XBOX_PAD_RB, XBOX_PAD_VIEW, XBOX_PAD_MENU};
+    static_assert(std::size(buttons) == GAME_MENU_LT);
+    for (unsigned i = 0; i < std::size(buttons); ++i)
+        if (pad.buttons & buttons[i]) mask |= 1u << i;
+    if (pad.lt >= 0.55f) mask |= 1u << GAME_MENU_LT;
+    if (pad.rt >= 0.55f) mask |= 1u << GAME_MENU_RT;
+    if (pad.buttons & XBOX_PAD_LS) mask |= 1u << GAME_MENU_LS;
+    if (pad.buttons & XBOX_PAD_RS) mask |= 1u << GAME_MENU_RS;
+    if (pad.buttons & XBOX_PAD_UP) mask |= GAME_MENU_UP;
+    if (pad.buttons & XBOX_PAD_DOWN) mask |= GAME_MENU_DOWN;
+    if (pad.buttons & XBOX_PAD_LEFT) mask |= GAME_MENU_LEFT;
+    if (pad.buttons & XBOX_PAD_RIGHT) mask |= GAME_MENU_RIGHT;
+    return mask;
+}
+
 void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
 {
     auto &state = *static_cast<GameSurface *>(context);
@@ -542,45 +561,50 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
     const double now = xbox_now_us() / 1000000.0;
     refresh_physical_mouse(state, now);
     bool reset = state.input_reset;
+    queue->pause_requested |= state.pause_requested;
+    const auto roster = xbox_pad_poll();
+    m.pad_count = roster.count;
+    for (unsigned i = 0; i < roster.count; ++i) {
+        const auto &sample = roster.pads[i];
+        const game_menu_pad menu = {sample.device, menu_buttons(sample), sample.ly, sample.time, false,
+                                    sample.lx, sample.ry, false, 0};
+        game_controller_sample reading{menu, sample.rx, sample.lt, sample.rt, sample.readable, sample.active};
+        reading.stamp = sample.stamp;
+        state.controllers.add(reading, owns_pointer && !reset && !queue->pause_requested);
+    }
+    const auto *primary = game_input_route_controllers(*queue, state.controllers.finish());
+    const uint64_t menu_pad_device = primary ? primary->pad.device : 0;
+    const bool pad_ready = primary && primary->armed && !queue->coop.primary_wait;
     xbox_pad pad = {};
     unsigned mask = 0;
-    // Keep the last connected pad's prompts when the shell owns focus.
-    if (window_ready) {
-        if (xbox_pad_poll(&pad)) ++m.pad_samples;
-        state.menu_pad_device = pad.device;
-        m.pad_count = pad.count;
-        constexpr unsigned buttons[] = {XBOX_PAD_A, XBOX_PAD_B, XBOX_PAD_X, XBOX_PAD_Y,
-                                        XBOX_PAD_LB, XBOX_PAD_RB, XBOX_PAD_VIEW, XBOX_PAD_MENU};
-        static_assert(std::size(buttons) == GAME_MENU_LT);
-        for (unsigned i = 0; i < std::size(buttons); ++i)
-            if (pad.buttons & buttons[i]) mask |= 1u << i;
-        if (pad.lt >= 0.55f) mask |= 1u << GAME_MENU_LT;
-        if (pad.rt >= 0.55f) mask |= 1u << GAME_MENU_RT;
-        if (pad.buttons & XBOX_PAD_LS) mask |= 1u << GAME_MENU_LS;
-        if (pad.buttons & XBOX_PAD_RS) mask |= 1u << GAME_MENU_RS;
-        if (pad.buttons & XBOX_PAD_UP) mask |= GAME_MENU_UP;
-        if (pad.buttons & XBOX_PAD_DOWN) mask |= GAME_MENU_DOWN;
-        if (pad.buttons & XBOX_PAD_LEFT) mask |= GAME_MENU_LEFT;
-        if (pad.buttons & XBOX_PAD_RIGHT) mask |= GAME_MENU_RIGHT;
+    if (pad_ready) {
+        for (unsigned i = 0; i < roster.count; ++i) {
+            if (roster.pads[i].device != menu_pad_device) continue;
+            pad = roster.pads[i];
+            break;
+        }
+        mask = primary->pad.buttons;
+        ++m.pad_samples;
     }
-    if (state.pad_mouse && window_ready && !pad.device) {
+    if (state.pad_mouse && window_ready && !menu_pad_device) {
         state.pad_mouse = false;
         state.stick_chord_latched = false;
         reset = true;
     }
+    if (state.pad_mouse_down && !pad_ready) reset = true;
     constexpr float stick_deadzone_squared = 0.22f * 0.22f;
     const bool stick_active = pad.lx * pad.lx + pad.ly * pad.ly > stick_deadzone_squared ||
                               pad.rx * pad.rx + pad.ry * pad.ry > stick_deadzone_squared;
     const bool pad_used = (mask & ~state.previous_pad_mask) || (stick_active && !state.previous_stick_active);
     const bool keyboard_used = state.keys_pressed || state.keyboard_shortcuts;
-    if (owns_pointer && !reset && pad_used && !keyboard_used && !state.pause_requested) {
+    if (owns_pointer && !reset && pad_used && !keyboard_used && !queue->pause_requested) {
         state.keyboard_prompts = false;
         state.keys_held = 0;
         state.controller_focus = true;
         if (state.xbox && !state.physical_mouse && !state.pad_mouse) state.mouse_visible = false;
     }
     if (state.xbox && window_ready)
-        update_pad_mouse(state, pad, mask, now, owns_pointer && !reset && !state.pause_requested &&
+        update_pad_mouse(state, pad, mask, now, pad_ready && !queue->pause_requested &&
                                                  (!state.keyboard_prompts || state.pad_mouse_down));
     state.input_reset = !forward_external_input(state, *queue, !owns_pointer || reset, now);
     state.previous_pad_mask = mask;
@@ -591,7 +615,6 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
                          owns_pointer && !reset && state.mouse_visible && (mouse_mode || !state.controller_focus),
                          !mouse_mode};
     // A Guide open/close can occur between polls. Deliver the loss of focus once.
-    queue->pause_requested |= state.pause_requested;
     state.pause_requested = false;
     queue->retain_controller_prompts = !editing && !m.game_keyboard_visible;
     queue->keyboard_prompts = state.keyboard_prompts;
@@ -602,19 +625,19 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
         mask &= ~((1u << GAME_MENU_LS) | (1u << GAME_MENU_RS));
     // The physical pad keeps its identity across prompt changes. Without a pad,
     // the keyboard owns a virtual device while it drives the existing navigation.
-    const uint64_t device = state.menu_pad_device ? state.menu_pad_device : state.keyboard_prompts ? UINT64_MAX : 0;
-    const bool pad_enabled = device && controls_enabled;
+    const uint64_t device = menu_pad_device ? menu_pad_device : state.keyboard_prompts ? UINT64_MAX : 0;
+    const bool pad_enabled = controls_enabled && (pad_ready || state.keyboard_prompts);
     const unsigned keys = state.keys_pressed | state.keys_held;
     // The controller mouse consumes A/RT before the keyboard buttons are merged.
     if (state.pad_mouse && !mouse_mode) mask &= ~GAME_MENU_MOUSE_CLICK_BUTTONS;
     queue->menu_pad = {device, mask | keys, pad.ly, now, pad_enabled, pad.lx, pad.ry, mouse_mode, state.keys_pressed};
     queue->keyboard_shortcuts = state.keyboard_shortcuts;
     state.keys_pressed = state.keyboard_shortcuts = 0;
-    m.pad_connected = state.menu_pad_device != 0;
+    m.pad_connected = menu_pad_device != 0;
     m.pad_buttons = pad.buttons;
     m.pad_buttons_seen |= pad.buttons;
-    m.game_pad_device = state.menu_pad_device;
-    m.game_pad_enabled = state.menu_pad_device && controls_enabled;
+    m.game_pad_device = menu_pad_device;
+    m.game_pad_enabled = pad_ready && controls_enabled;
     // Windows supplies absolute coordinates and its own cursor in native mouse mode.
     set_system_cursor_hidden(state, state.xbox && owns_pointer && !state.cursor_control_failed &&
                                    state.overlay.cursor_ready() && (!state.physical_mouse || state.mouse_device));

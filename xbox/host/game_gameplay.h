@@ -16,23 +16,31 @@ inline constexpr const wchar_t *game_play_key_labels[GAME_KEY_COLLECT] = {
     L"S", L"Tab", L"F", L"Z", L"X", L"C",
 };
 
-typedef struct {
+struct game_gameplay_cursor_view {
+    bool show_cursor, shovel_holding, food_holding;
+    game_menu_rect cell, seed_focus, mower_hold;
+    uint64_t packet;
+    float aim_x, aim_y, hold_progress, shovel_progress, food_progress;
+    double animation_time;
+};
+
+struct game_gameplay_view : game_gameplay_cursor_view {
     uint64_t board, reward, power_toss, power_snowball;
     game_menu_rect lawn, seeds[GAME_PLAY_SEEDS], mowers[GAME_PLAY_LANES];
     game_menu_rect keyboard_hud[GAME_KEY_COLLECT - GAME_KEY_SHOVEL];
     uint64_t seed_ids[GAME_PLAY_SEEDS];
+    uint64_t power_widgets[GAME_PLAY_POWERS];
     unsigned columns, rows, seed_count, seed_ready, mower_lanes, power_index, power_mask;
     unsigned seed_native_focus;
     bool conveyor, mower_enabled, shovel_enabled, tool_active, power_active, aiming_plant;
 
-    bool level_won, show_cursor, shovel_holding, food_holding, rail_hint, camel_matching;
+    bool level_won, rail_hint, camel_matching;
+    bool coop;
+    game_gameplay_cursor_view second;
     uint64_t food_widget;
     game_menu_rect food_buy;
-    game_menu_rect cell, seed_focus, mower_hold;
-    float aim_x, aim_y, hold_progress, shovel_progress, food_progress;
     game_menu_rect reward_bounds;
     int reward_touch_x, reward_touch_y;
-    double animation_time;
-} game_gameplay_view;
+};
 
 #endif

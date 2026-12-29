@@ -47,7 +47,8 @@ static uint64_t gameplay_find_rail_cart(void *cpu, const game_gameplay_view &boa
 }
 
 static bool gameplay_move_rail_cart(void *cpu, const game_gameplay_view &board,
-                                    game_gameplay_controller &state, uint64_t cart, int direction)
+                                    game_gameplay_controller &state, uint64_t cart, int direction,
+                                    uint64_t token = gameplay_drag_token)
 {
     int row = menu_read_int(cpu, cart + RAIL_CART_ROW);
     const int next = row + direction;
@@ -56,7 +57,7 @@ static bool gameplay_move_rail_cart(void *cpu, const game_gameplay_view &board,
         const auto cell = gameplay_center_of_cell((unsigned)state.column, (unsigned)next);
         const float scale = gameplay_native.grid.app_scale;
         if (!gameplay_pointer_event(cpu, map_call_entry(RAIL_MOVE_CART), cart, GAME_TOUCH_MOVE,
-                                    (int)(cell.x * scale), (int)(cell.y * scale))) return false;
+                                    (int)(cell.x * scale), (int)(cell.y * scale), token)) return false;
         const uint64_t app = gameplay_lawn_app(cpu);
         if (!app || menu_read_pointer(cpu, app + MENU_APP_BOARD) != board.board) {
             gameplay_suspend(state);
