@@ -61,8 +61,8 @@ static gameplay_camel_target gameplay_choose_camel(void *cpu, const game_menu_vi
 
     const float origin_x = current.id ? current.x() : state.camel_x;
     const int origin_row = current.id ? current.row : state.camel_row;
-    float next_distance = 0, fallback_distance = 0;
-    int next_lanes = 0;
+    float next_score = 0, fallback_distance = 0;
+    int next_lane_priority = 0;
     gameplay_camel_targets(cpu, view, 0, [&](auto target) {
         const int lane_delta = target.row - origin_row;
         const float x_delta = target.x() - origin_x;
@@ -77,14 +77,16 @@ static gameplay_camel_target gameplay_choose_camel(void *cpu, const game_menu_vi
             }
             return;
         }
-        // Vertical travel takes the closest lane, then the panel most directly above or below.
-        // Horizontal travel prefers a panel in the same lane.
+        // Up and down weigh one lane like one column of sideways travel.
+        // Left and right prefer the current lane, then the nearest lane.
         if (dy ? lane_delta * dy <= 0 : x_delta * dx <= 0) return;
-        if (!next.id || lanes < next_lanes ||
-            (lanes == next_lanes && distance < next_distance)) {
+        const int lane_priority = dy ? 0 : lanes;
+        const float score = dy ? distance + lanes * PLAY_GRID_CELL_W : distance;
+        if (!next.id || lane_priority < next_lane_priority ||
+            (lane_priority == next_lane_priority && score < next_score)) {
             next = target;
-            next_lanes = lanes;
-            next_distance = distance;
+            next_lane_priority = lane_priority;
+            next_score = score;
         }
     });
     return next.id ? next : current.id ? current : fallback;
