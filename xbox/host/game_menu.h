@@ -117,7 +117,7 @@ enum {
     GAME_MENU_FOCUS_GROUPS,
 };
 
-enum { GAME_MENU_FOCUS_SLOTS = 7 };
+enum { GAME_MENU_FOCUS_SLOTS = 8 };
 
 struct game_menu_focus_node {
     game_menu_target target;
@@ -169,8 +169,9 @@ typedef struct {
     bool collect_info_art, keyboard_prompts;
     game_menu_rect viewport, scrollbar;
     game_menu_target chooser_header_hint;
+    game_menu_rect chooser_grid_corners;
     uint64_t chooser_bank_slot;
-    bool chooser_slot_offer, chooser_plant_details;
+    bool chooser_slot_offer, chooser_plant_details, chooser_costume;
     bool coop_red_focus;
     game_menu_target coop_dropout;
     float scroll, scroll_min, scroll_max;

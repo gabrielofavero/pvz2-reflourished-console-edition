@@ -130,20 +130,16 @@ static bool gameplay_packet_has_focus(void *cpu, uint64_t packet)
            menu_read_int(cpu, packet + PLAY_PACKET_DRAW_STATE) == PLAY_PACKET_NATIVE_FOCUS;
 }
 
-static void gameplay_align_seed_focus(void *cpu, game_menu_rect &focus, unsigned seed,
-                                      const int32_t *source, const int32_t *dest)
+static bool gameplay_packet_focus_bounds(void *cpu, uint64_t packet, game_menu_rect &bounds)
 {
-    if (focus.w <= 0) return;
-    const auto packet = gameplay_native.seeds[seed];
-    if (!menu_has_type(cpu, packet, PLAY_PACKET_SEED)) return;
+    if (!menu_has_type(cpu, packet, PLAY_PACKET_SEED)) return false;
 
     const auto base = kGuestModules[2].base;
     const auto scale_source = menu_read_pointer(cpu, menu_read_pointer(cpu, base + MENU_UI_SCALE_SLOT));
     const float scale = scale_source ? menu_read_float(cpu, scale_source + MENU_UI_PIXEL_SCALE) : 0;
-    if (!(scale > 0 && scale <= 16)) return;
+    if (!(scale > 0 && scale <= 16)) return false;
 
     // Match the seed packet renderer's local translation and its skin's focus frame.
-    auto bounds = gameplay_native.bounds[seed];
     bounds.x += (int)(-7 * scale);
     bounds.y += (int)(-4 * scale);
     const auto cache = menu_read_pointer(cpu, base + PLAY_PACKET_SKIN_CACHE);
@@ -159,7 +155,16 @@ static void gameplay_align_seed_focus(void *cpu, game_menu_rect &focus, unsigned
             bounds.h = (float)height;
         }
     }
-    focus = menu_surface_bounds(bounds, source, dest);
+    return true;
+}
+
+static void gameplay_align_seed_focus(void *cpu, game_menu_rect &focus, unsigned seed,
+                                      const int32_t *source, const int32_t *dest)
+{
+    if (focus.w <= 0) return;
+    auto bounds = gameplay_native.bounds[seed];
+    if (gameplay_packet_focus_bounds(cpu, gameplay_native.seeds[seed], bounds))
+        focus = menu_surface_bounds(bounds, source, dest);
 }
 
 static void gameplay_skip_aim_cross(void *cpu, unsigned long long)

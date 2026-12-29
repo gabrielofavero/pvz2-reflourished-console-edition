@@ -2,7 +2,7 @@
 #ifndef PVZ2_CONTROLLER_TUTORIAL_TEXT_H
 #define PVZ2_CONTROLLER_TUTORIAL_TEXT_H
 
-#include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -12,7 +12,7 @@ struct gameplay_advice_instruction {
     unsigned button;
     std::u32string_view native_text;
     bool inline_only = false;
-    std::initializer_list<unsigned> additional_buttons = std::initializer_list<unsigned>();
+    std::optional<unsigned> additional_buttons[GAME_MENU_INLINE_GLYPHS - 1] = {};
 };
 
 // The narrator strips its speaker tags before handing the body to the font renderer.
@@ -237,14 +237,20 @@ static const gameplay_advice_instruction *controller_tutorial_instruction(std::u
     return nullptr;
 }
 
-static size_t controller_tutorial_button_count(const gameplay_advice_instruction &instruction)
+static constexpr size_t controller_tutorial_button_count(const gameplay_advice_instruction &instruction)
 {
-    return instruction.button == GAME_MENU_BUTTONS ? 0 : 1 + instruction.additional_buttons.size();
+    if (instruction.button == GAME_MENU_BUTTONS) return 0;
+    size_t count = 1;
+    for (const auto &button : instruction.additional_buttons) {
+        if (!button) break;
+        ++count;
+    }
+    return count;
 }
 
-static unsigned controller_tutorial_button(const gameplay_advice_instruction &instruction, size_t index)
+static constexpr unsigned controller_tutorial_button(const gameplay_advice_instruction &instruction, size_t index)
 {
-    return index ? instruction.additional_buttons.begin()[index - 1] : instruction.button;
+    return index ? *instruction.additional_buttons[index - 1] : instruction.button;
 }
 
 static std::u32string controller_tutorial_plain_text(const gameplay_advice_instruction &instruction)

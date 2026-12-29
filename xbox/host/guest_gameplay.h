@@ -264,8 +264,11 @@ static int gameplay_update_level_reward(void *cpu, const game_menu_view &view, c
         state.pointer_active = false;
         startup.menu_activity = 1;
     }
+    // A uses the reward's native rectangle. Cursor movement can use the hover assist.
+    const float padding = confirm ? 0 : pickup_padding;
     if (state.pointer_active ||
-        (!confirm && !gameplay_cursor_reached_reward(play, x, y, state.aim_x - x, state.aim_y - y))) return 1;
+        !gameplay_cursor_reached_reward(play.reward_bounds, x, y, state.aim_x, state.aim_y,
+                                        padding / PLAY_GRID_CELL_W, padding / PLAY_GRID_CELL_H)) return 1;
     const uint64_t entry = map_call_entry(GAME_COLLECT_POINTER);
     return !entry || gameplay_pointer_event(cpu, entry, play.reward, GAME_TOUCH_DOWN,
                                            play.reward_touch_x, play.reward_touch_y);

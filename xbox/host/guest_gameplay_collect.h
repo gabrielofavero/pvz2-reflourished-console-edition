@@ -233,10 +233,9 @@ static void gameplay_capture_level_reward(void *cpu, game_menu_view *view, uint6
 
     gameplay_capture_lawn(play, grid, source, dest);
     play.reward = reward;
-    play.reward_bounds = {(bounds[0] - PLAY_GRID_LEFT - pickup_padding) / PLAY_GRID_CELL_W,
-                          (bounds[1] - PLAY_GRID_TOP - pickup_padding) / PLAY_GRID_CELL_H,
-                          (bounds[2] + 2 * pickup_padding) / PLAY_GRID_CELL_W,
-                          (bounds[3] + 2 * pickup_padding) / PLAY_GRID_CELL_H};
+    const float cell_w = PLAY_GRID_CELL_W, cell_h = PLAY_GRID_CELL_H;
+    play.reward_bounds = {(bounds[0] - PLAY_GRID_LEFT) / cell_w, (bounds[1] - PLAY_GRID_TOP) / cell_h,
+                          bounds[2] / cell_w, bounds[3] / cell_h};
     // The native pointer callback still expects a point inside the pickup's hit rectangle.
     play.reward_touch_x = (int)((bounds[0] + bounds[2] * 0.5f) * grid.app_scale);
     play.reward_touch_y = (int)((bounds[1] + bounds[3] * 0.5f) * grid.app_scale);

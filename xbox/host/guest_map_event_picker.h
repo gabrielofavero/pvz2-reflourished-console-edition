@@ -5,18 +5,17 @@
 #include <vector>
 
 enum {
-    MAP_PICKER_EVENT_DRAW = 0x5e7294, MAP_PICKER_DRAW_ICON = 0x154fec4,
+    MAP_PICKER_EVENT_DRAW = 0x5e7294,
     MAP_PICKER_IMAGE = 0x5e7aa4, MAP_PICKER_DRAW_IMAGE = 0x1550598,
     MAP_PICKER_FRAME = 0x258f988, MAP_PICKER_BORDER = 0x258f960,
     MAP_PICKER_CLOSE = 0x256aca8,
     MAP_PICKER_PUSH = 0x154e9ac, MAP_PICKER_POP = 0x154eb48,
-    MAP_PICKER_ICON_RETURN = 0xd11680,
     MAP_PICKER_ACTIVE_RIBBON_RETURN = 0x5e74a4, MAP_PICKER_UPCOMING_RIBBON_RETURN = 0x5e74e4,
     MAP_PICKER_COUNTDOWN_RETURN = 0x5e75bc,
     MAP_PICKER_IMAGE_SIZE = 0x48,
 };
 
-static void *map_picker_native_event_draw, *map_picker_native_draw_icon, *map_picker_native_draw_image;
+static void *map_picker_native_event_draw, *map_picker_native_draw_image;
 static uint64_t map_picker_widget_graphics;
 static game_menu_rect map_picker_icon, map_picker_timer;
 
@@ -50,25 +49,23 @@ static bool map_picker_countdown(void *cpu, uint64_t label, uint64_t graphics, u
     return drawn;
 }
 
-static void map_picker_draw_icon(void *cpu, unsigned long long pc)
+static void map_picker_position_icon(void *cpu)
 {
-    const auto *x = cpu_x(cpu);
-    if (map_picker_widget_graphics && x[0] == map_picker_widget_graphics &&
-        x[1] && x[30] == kGuestModules[2].base + MAP_PICKER_ICON_RETURN &&
-        startup_current_thread(cpu) == &startup.main_thread) {
-        int32_t size[2];
-        memcpy(size, startup_host_ptr(cpu, x[1] + MAP_PICKER_IMAGE_SIZE), sizeof size);
-        if (size[0] > 0 && size[1] > 0) {
-            // Fit the live sprite instead of scaling the map widget's hit rectangle.
-            const float scale = fminf(map_picker_timer.w / size[0], map_picker_icon.h / size[1]);
-            const float left = map_picker_icon.x + (map_picker_icon.w - size[0] * scale) * 0.5f;
-            const float top = map_picker_icon.y + (map_picker_icon.h - size[1] * scale) * 0.5f;
-            const float transform[] = {left / scale, top / scale, scale, scale, 0, 0};
-            // The guest already saves and restores this transform around its icon draw.
-            memcpy(startup_host_ptr(cpu, x[0] + MENU_GRAPHICS_OFFSET), transform, sizeof transform);
-        }
-    }
-    ((void (*)(void *, unsigned long long))map_picker_native_draw_icon)(cpu, pc);
+    auto *x = cpu_x(cpu);
+    x[16] = 0; // Continue into the native image draw after the call-site thunk.
+    if (startup_current_thread(cpu) != &startup.main_thread || !map_picker_widget_graphics ||
+        x[0] != map_picker_widget_graphics || !x[1]) return;
+    int32_t size[2];
+    memcpy(size, startup_host_ptr(cpu, x[1] + MAP_PICKER_IMAGE_SIZE), sizeof size);
+    if (size[0] <= 0 || size[1] <= 0) return;
+
+    const auto &icon = map_picker_icon;
+    const float scale = fminf(icon.w / size[0], icon.h / size[1]);
+    const float left = icon.x + (icon.w - size[0] * scale) * 0.5f;
+    const float top = icon.y + (icon.h - size[1] * scale) * 0.5f;
+    const float transform[] = {left / scale, top / scale, scale, scale, 0, 0};
+    // The event widget's graphics stack restores the map transform after the draw.
+    memcpy(startup_host_ptr(cpu, x[0] + MENU_GRAPHICS_OFFSET), transform, sizeof transform);
 }
 
 static void map_picker_draw_image(void *cpu, unsigned long long pc)
@@ -205,8 +202,6 @@ static void startup_set_map_picker_drawing(bool install)
     if (!startup.menu_layout_supported) return;
     menu_set_guest_hook(kGuestModules[2].base + MAP_PICKER_EVENT_DRAW, (void *)map_picker_event_draw,
                         &map_picker_native_event_draw, install);
-    menu_set_guest_hook(kGuestModules[2].base + MAP_PICKER_DRAW_ICON, (void *)map_picker_draw_icon,
-                        &map_picker_native_draw_icon, install);
     menu_set_guest_hook(kGuestModules[2].base + MAP_PICKER_DRAW_IMAGE, (void *)map_picker_draw_image,
                         &map_picker_native_draw_image, install);
 }

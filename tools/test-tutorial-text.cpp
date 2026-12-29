@@ -135,6 +135,21 @@ int main()
                      controller_tutorial_button(*sunflower, 1) == GAME_MENU_RB &&
                      controller_tutorial_button(*sunflower, 2) == GAME_MENU_A,
                      "resolved Sunflower advice uses the seed shortcuts and plant button");
+    constexpr unsigned mouse_buttons[] = {GAME_MENU_LS, GAME_MENU_RS, GAME_MENU_A, GAME_MENU_RT,
+                                         GAME_MENU_DPAD_LEFT_GLYPH, GAME_MENU_DPAD_RIGHT_GLYPH};
+    constexpr std::u32string_view mouse_second_line =
+        U"\nA or RT to click and D-pad left D-pad right to change the sensibility";
+    for (const auto *hint : {&tutorial1_drag_seed, &camel_mouse_hint}) {
+        require_tutorial(controller_tutorial_button_count(*hint) == _countof(mouse_buttons),
+                         "mouse advice supplies one glyph per input");
+        for (size_t i = 0; i < _countof(mouse_buttons); ++i)
+            require_tutorial(controller_tutorial_button(*hint, i) == mouse_buttons[i],
+                             "mouse advice keeps the glyph order across both lines");
+        const auto text = controller_tutorial_plain_text(*hint);
+        const auto line_break = text.find(U'\n');
+        require_tutorial(line_break != text.npos && text.substr(line_break) == mouse_second_line,
+                         "mouse advice puts click and sensitivity on the second line");
+    }
     const auto *turbo = controller_tutorial_advice(U"Tap the Turbo button to activate it.");
     require_tutorial(turbo && turbo->button == GAME_MENU_VIEW &&
                      controller_tutorial_plain_text(*turbo) == U"Press View to turn Fast Forward on",

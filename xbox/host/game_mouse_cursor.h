@@ -895,8 +895,10 @@ private:
         if (row < view.row_count) {
             const auto &selected_row = view.rows[row];
             if (view.corner_focus) {
+                auto focus = selected_row;
+                if (view.chooser_grid_corners.w > 0) focus.bounds = view.chooser_grid_corners;
                 const float expansion = selected_row.level ? corner_focus_wave(selected_row.bounds, time) : 0;
-                draw_corner_focus(view, selected_row, view.viewport, width, height, 0, expansion,
+                draw_corner_focus(view, focus, view.viewport, width, height, 0, expansion,
                                   view.coop_red_focus ? 15 : 0);
             }
             const auto &action = selected_row.action;

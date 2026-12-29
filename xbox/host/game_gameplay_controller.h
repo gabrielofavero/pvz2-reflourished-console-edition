@@ -225,13 +225,24 @@ static inline bool gameplay_move_free_cursor(game_gameplay_controller &state, co
     return dt > 0;
 }
 
-static inline bool gameplay_cursor_reached_reward(const game_gameplay_view &view, float x, float y, float dx, float dy)
+static inline bool gameplay_cursor_reached_reward(const game_menu_rect &bounds, float x, float y,
+                                                  float next_x, float next_y, float padding_x, float padding_y)
 {
-    // Intersect the cursor's path with the assisted pickup rectangle, including stationary hover.
-    const auto &bounds = view.reward_bounds;
     if (bounds.w <= 0 || bounds.h <= 0) return false;
+    const float right = bounds.x + bounds.w, bottom = bounds.y + bounds.h;
+    if (next_x >= bounds.x && next_x < right && next_y >= bounds.y && next_y < bottom) return true;
+    if (padding_x <= 0 || padding_y <= 0) return false;
+
+    // A drop can appear inside the assisted area of an idle cursor. Apply the assist only
+    // when the player steers toward the reward, including a sweep across the padded edge.
+    const float dx = next_x - x, dy = next_y - y;
+    const float toward_x = game_grid_clamp(x, bounds.x, right) - x;
+    const float toward_y = game_grid_clamp(y, bounds.y, bottom) - y;
+    if (toward_x * dx + toward_y * dy <= 0) return false;
+
     const float origin[] = {x, y}, delta[] = {dx, dy};
-    const float low[] = {bounds.x, bounds.y}, high[] = {bounds.x + bounds.w, bounds.y + bounds.h};
+    const float low[] = {bounds.x - padding_x, bounds.y - padding_y};
+    const float high[] = {right + padding_x, bottom + padding_y};
     float enter = 0, exit = 1;
     for (unsigned axis = 0; axis < 2; ++axis) {
         if (!delta[axis]) {

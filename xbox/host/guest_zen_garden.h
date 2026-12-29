@@ -13,8 +13,6 @@ enum {
     ZEN_TOOL_CURSOR = 0x1d0, ZEN_TOOL_CURSOR_TYPE = 0x237c870, ZEN_TOOL_CURSOR_POSITION = 0x38,
     ZEN_TOOL_CURSOR_VISIBLE = 0x68, ZEN_TOOL_CURSOR_EQUIPPED = 0x69, ZEN_TOOL_CURSOR_SIZE = 0x74,
     ZEN_REMOVAL_TOOL = 2, ZEN_BANK_TYPE = 0x239c9f0,
-    ZEN_BANK_RESOLVE_IMAGE = 0x5e7aa4, ZEN_BANK_IMAGE_NO_PLUS = 0x2570c80,
-    ZEN_BANK_SCALED_IMAGE_DRAW = 0x15506a8, ZEN_BANK_IMAGE_DRAW_RETURN = 0x7d6850,
     ZEN_COLUMNS = 4, ZEN_ROWS = 3,
     ZEN_QUICK_SHOP_TYPE = 0x249eab0, ZEN_SHOP_PREFAB = 0xe8, ZEN_SHOP_NAME = 0x1f8,
     ZEN_SHOP_LIST_TYPE = 0x23944f8, ZEN_CARD_TYPE = 0x24d4bf0, ZEN_CARD_BODY_TYPE = 0x23aacf0,
@@ -46,7 +44,7 @@ static void zen_capture_sprout_bank(void *cpu, game_menu_view *view,
     const uint64_t bank = map_hud_widget(cpu, "UISproutBank");
     game_menu_rect bounds;
     if (!menu_has_type(cpu, bank, ZEN_BANK_TYPE) || !map_hud_bounds(cpu, bank, &bounds)) return;
-    // The native hit area covers the counter. Keep the tap and replacement on the plus.
+    // Use the plus center for the native tap, including input capture before drawing.
     const float size = bounds.h * 0.52f;
     const game_menu_rect plus = {bounds.x + bounds.w - size - bounds.h * 0.04f,
                                  bounds.y + (bounds.h - size) * 0.5f, size, size};
@@ -57,8 +55,11 @@ static void zen_capture_sprout_bank(void *cpu, game_menu_view *view,
     target.bounds = menu_surface_bounds(plus, source, dest);
     target.button = GAME_MENU_Y;
     target.enabled = 1;
-    if (startup.zen_sprout_bank_draw == bank && startup.zen_sprout_bank_replaced)
-        target.anchor = GAME_MENU_REPLACE_ICON;
+    target.anchor = GAME_MENU_REPLACE_ICON;
+    const auto &glyph = startup.zen_sprout_glyph;
+    target.hide_prompt = startup.zen_sprout_bank_draw != bank || glyph.w <= 0;
+    if (!target.hide_prompt)
+        target.bounds = menu_surface_bounds(glyph, source, dest);
     const unsigned count = view->target_count;
     menu_register_control(view, target, view->surface);
     if (view->collect_info_art && view->target_count > count &&
@@ -66,30 +67,22 @@ static void zen_capture_sprout_bank(void *cpu, game_menu_view *view,
         startup.zen_sprout_bank_draw = bank;
 }
 
-static void zen_draw_sprout_bank_image(void *cpu, unsigned long long pc)
+static void zen_capture_sprout_art_bounds(void *cpu)
 {
     auto *x = cpu_x(cpu);
-    const auto base = kGuestModules[2].base;
-    if (startup.zen_sprout_bank_draw && x[1] && x[30] == base + ZEN_BANK_IMAGE_DRAW_RETURN &&
-        startup_current_thread(cpu) == &startup.main_thread) {
-        const unsigned long long args[] = {base + ZEN_BANK_IMAGE_NO_PLUS};
-        const auto replacement = menu_query(cpu, ZEN_BANK_RESOLVE_IMAGE, args, 1);
-        if (replacement) {
-            // Use the guest's plus-free art without changing the sprout or counter scale.
-            const auto image = x[1];
-            const int32_t w = menu_read_int(cpu, image + DIALOG_IMAGE_WIDTH);
-            const int32_t h = menu_read_int(cpu, image + DIALOG_IMAGE_HEIGHT);
-            const int32_t replacement_w = menu_read_int(cpu, replacement + DIALOG_IMAGE_WIDTH);
-            const int32_t replacement_h = menu_read_int(cpu, replacement + DIALOG_IMAGE_HEIGHT);
-            if (w > 0 && h > 0 && replacement_w > 0 && replacement_h > 0) {
-                x[1] = replacement;
-                x[4] = (uint32_t)((int64_t)(int32_t)x[4] * replacement_w / w);
-                x[5] = (uint32_t)((int64_t)(int32_t)x[5] * replacement_h / h);
-                startup.zen_sprout_bank_replaced = true;
-            }
-        }
-    }
-    ((void (*)(void *, unsigned long long))startup.zen_native_scaled_image)(cpu, pc);
+    x[4] = (uint32_t)x[21];
+    if (!startup.zen_sprout_bank_draw || startup_current_thread(cpu) != &startup.main_thread ||
+        !x[1] || (int32_t)x[4] <= 0 || (int32_t)x[5] <= 0) return;
+
+    // The plus-free sprite shares the original dimensions. Project the circle
+    // from the 768 or 1536 atlas through the same rectangle as the native draw.
+    const bool hd = menu_read_int(cpu, x[1] + DIALOG_IMAGE_WIDTH) == 299;
+    const float sx = (int32_t)x[4] / (hd ? 299.0f : 150.0f);
+    const float sy = (int32_t)x[5] / (hd ? 137.0f : 69.0f);
+    const float left = truncf(menu_read_float(cpu, x[0] + MENU_GRAPHICS_OFFSET));
+    const float top = truncf(menu_read_float(cpu, x[0] + MENU_GRAPHICS_OFFSET + 4));
+    startup.zen_sprout_glyph = {left + (hd ? 220 : 110) * sx, top + (hd ? 32 : 16) * sy,
+                              (hd ? 70 : 35) * sx, (hd ? 70 : 35) * sy};
 }
 
 static uint64_t zen_shovel(void *cpu, uint64_t hud)
@@ -295,7 +288,7 @@ static bool menu_capture_zen(void *cpu, game_menu_view *view, uint64_t app, uint
 
     view->screen = "zen-garden";
     view->owner = view->input_owner = scene;
-    constexpr unsigned shortcuts = (1u << GAME_MENU_B) | (1u << GAME_MENU_RB) |
+    constexpr unsigned shortcuts = (1u << GAME_MENU_B) | (1u << GAME_MENU_LB) |
                                    (1u << GAME_MENU_VIEW) | (1u << GAME_MENU_LT);
     map_capture_hud(cpu, view, source, dest, GAME_MENU_OVERLAP, shortcuts);
     zen_capture_sprout_bank(cpu, view, source, dest);

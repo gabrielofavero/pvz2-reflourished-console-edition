@@ -349,19 +349,24 @@ int main()
     view.surface = {0, 0, 1280, 720};
     gameplay_capture_level_reward(cpu, &view, app, board, source, source);
     require_food(view.gameplay.reward == pickup, "level reward uses the dedicated cursor");
+    const unsigned a = 1u << GAME_MENU_A;
     state = {};
     state.board = board;
-    state.reward = pickup;
-    state.aim_x = (419 - PLAY_GRID_LEFT) / (float)PLAY_GRID_CELL_W;
-    state.aim_y = (310 - PLAY_GRID_TOP) / (float)PLAY_GRID_CELL_H;
+    state.aim_x = (440 - PLAY_GRID_LEFT) / (float)PLAY_GRID_CELL_W;
+    state.aim_y = (310 - PLAY_GRID_TOP) / (float)PLAY_GRID_CELL_H + 0.5f;
     collected = 0;
     update(14, 0, 0);
-    require_food(!collected, "cursor outside the reward assist range");
-    update(14.05, GAME_MENU_RIGHT, GAME_MENU_RIGHT);
+    require_food(!collected, "a new reward inside assist range cannot collect under a parked cursor");
+    update(14.05, a, a);
+    require_food(!collected, "A outside the actual reward bounds cannot collect");
+    update(14.1, GAME_MENU_LEFT, GAME_MENU_LEFT);
+    require_food(!collected, "steering away from a nearby reward cannot collect");
+    state.aim_x = (419 - PLAY_GRID_LEFT) / (float)PLAY_GRID_CELL_W;
+    update(14.15, GAME_MENU_RIGHT, GAME_MENU_RIGHT);
     require_food(collected == 1 && delivered.action == GAME_TOUCH_DOWN && delivered.x == 1020 && delivered.y == 620,
-                 "nearby reward sends one native press at its scaled center");
+                 "steering into assist range presses the reward at its scaled center");
     integer(pickup + GAME_COLLECT_STATE, GAME_COLLECT_IN_FLIGHT);
-    update(14.1, 1u << GAME_MENU_A, 1u << GAME_MENU_A);
+    update(14.2, a, a);
     require_food(collected == 1, "stale reward view cannot collect an in-flight item twice");
 
     integer(pickup + GAME_COLLECT_STATE, 0);
@@ -376,9 +381,13 @@ int main()
     require_food(!state.camel_panel && state.reward == pickup && state.column == 0 && state.row == 4 &&
                  state.aim_x == 0.5f && state.aim_y == 4.0f && !collected,
                  "Camel Matching hands off to the normal reward cursor on its last tile");
-    update(15.1, 1u << GAME_MENU_A, 1u << GAME_MENU_A);
+    update(15.1, a, a);
+    require_food(!collected, "A cannot claim the reward from the last Camel Matching tile");
+    state.aim_x = (510 - PLAY_GRID_LEFT) / (float)PLAY_GRID_CELL_W;
+    state.aim_y = (310 - PLAY_GRID_TOP) / (float)PLAY_GRID_CELL_H;
+    update(15.2, a, a);
     require_food(collected == 1 && delivered.action == GAME_TOUCH_DOWN,
-                 "The reward stays available for a native A press after Camel Matching ends");
+                 "A collects immediately when aimed at the reward after Camel Matching ends");
     integer(pickup + GAME_COLLECT_STATE, GAME_COLLECT_IN_FLIGHT);
 
     const uint64_t manager = base + 0x18000, modal = base + 0x1a000;

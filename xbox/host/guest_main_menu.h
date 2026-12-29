@@ -1107,7 +1107,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
         if (!title && !board && menu_capture_event_details(cpu, view, modal, source, dest)) return;
         if (!title && board) {
             menu_capture_game_dialog(cpu, view, app, modal, source, dest);
-            if (!view->owner) menu_capture_seed_chooser(cpu, view, source, dest);
+            if (!view->owner) menu_capture_seed_chooser(cpu, view, source, dest, pass == menu_capture_pass::after_draw);
             if (!view->owner) gameplay_capture_level_reward(cpu, view, app, board, source, dest);
             if (!view->owner) menu_capture_gameplay(cpu, view, board, source, dest, pass == menu_capture_pass::after_draw);
             if (pass == menu_capture_pass::before_draw && view->gameplay.camel_matching)
@@ -1318,8 +1318,6 @@ static void startup_set_menu_drawing(bool install)
 {
     const uint64_t base = kGuestModules[2].base;
     if (!startup.menu_layout_supported) return;
-    menu_set_guest_hook(base + ZEN_BANK_SCALED_IMAGE_DRAW, (void *)zen_draw_sprout_bank_image,
-                        &startup.zen_native_scaled_image, install);
     menu_set_guest_hook(base + MENU_QUEST_SHORTCUT_DRAW, (void *)menu_draw_quest_shortcut,
                         &startup.menu_native_quest_shortcut_draw, install);
     menu_set_guest_hook(base + MENU_SETTINGS_LIST_DRAW, (void *)menu_draw_list_backing,
@@ -1751,6 +1749,8 @@ static int startup_update_main_menu(void *cpu)
         map_dismiss_popup(cpu, view.map_popup);
         return 1;
     }
+    if (view.chooser_costume)
+        return chooser_update_plant_details(cpu, view, intent, startup.menu_selections[GAME_MENU_LIST_CHOOSER]);
     // Mouse mode only dispatches fixed shortcuts. Rows and focus nodes are selected by pointer clicks.
     if (pad->mouse_mode) {
         const auto *action = menu_target(&view, 0, intent.pressed);

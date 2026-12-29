@@ -390,14 +390,15 @@ static game_menu_inline_glyph menu_inline_button_label(void *cpu, uint64_t butto
     return menu_inline_prefix(cpu, graphics, layout, font, center, shift);
 }
 
-static void menu_inline_move_layout(const menu_inline_layout &layout, float scale, float x, float baseline)
+static void menu_inline_move_layout(const menu_inline_layout &layout, float scale, float x, float baseline,
+                                    float shift_y = 0)
 {
     for (unsigned i = 0; i < layout.count * 3; ++i) {
         auto *vertex = layout.vertices + i * INLINE_VERTEX_STRIDE;
         float point[2];
         memcpy(point, vertex, sizeof point);
         point[0] = point[0] * scale + x;
-        point[1] = baseline + (point[1] - baseline) * scale;
+        point[1] = baseline + (point[1] - baseline) * scale + shift_y;
         memcpy(vertex, point, sizeof point);
     }
 }
@@ -515,9 +516,12 @@ static float menu_inline_glyph_width(unsigned button, float height)
     return height * INLINE_ART_WIDTH / INLINE_ART_HEIGHT;
 }
 
+enum class menu_inline_line_alignment { baseline, native_rect, fitted_row };
+
 static menu_inline_line menu_inline_prepare_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
                                                  game_menu_rect line, float baseline, std::u32string_view text,
-                                                 bool center_in_rect, const unsigned *buttons, size_t count)
+                                                 menu_inline_line_alignment alignment,
+                                                 const unsigned *buttons, size_t count)
 {
     if (!(line.w > 0) || !count || count > GAME_MENU_INLINE_GLYPHS) return {};
 
@@ -536,7 +540,7 @@ static menu_inline_line menu_inline_prepare_line(void *cpu, uint64_t font, uint6
     menu_inline_layout runs[GAME_MENU_INLINE_GLYPHS + 1] = {};
     float upper = INFINITY, lower = -INFINITY, width = 0;
     unsigned elements = (unsigned)count;
-    const auto *rect = center_in_rect ? &line : nullptr;
+    const auto *rect = alignment == menu_inline_line_alignment::native_rect ? &line : nullptr;
     for (size_t i = 0; i <= count; ++i) {
         auto span = spans[i];
         if (i) while (!span.empty() && span.front() == U' ') span.remove_prefix(1);
@@ -558,21 +562,27 @@ static menu_inline_line menu_inline_prepare_line(void *cpu, uint64_t font, uint6
     width += space * (elements - 1);
     for (size_t i = 0; i < count; ++i) width += menu_inline_glyph_width(buttons[i], glyph_h);
 
-    const float scale = fminf(1, line.w / width);
+    float scale = fminf(1, line.w / width);
+    float shift_y = 0;
+    if (alignment == menu_inline_line_alignment::fitted_row) {
+        // Leave room above and below the visible ink, including the glyph artwork.
+        scale = fminf(scale, line.h * 0.85f / glyph_h);
+        shift_y = (baseline - (upper + lower) * 0.5f) * scale;
+    }
     if (scale < 0.75f) return prepared;
     float x = line.x + (line.w - width * scale) * 0.5f;
     game_menu_inline_glyph art[GAME_MENU_INLINE_GLYPHS] = {};
     for (size_t i = 0; i <= count; ++i) {
         const auto &run = runs[i];
         if (run.address) {
-            menu_inline_move_layout(run, scale, x - run.ink.x * scale, baseline);
+            menu_inline_move_layout(run, scale, x - run.ink.x * scale, baseline, shift_y);
             x += (run.ink.w + space) * scale;
         }
         if (i == count) break;
         const unsigned button = buttons[i];
         const float glyph_w = menu_inline_glyph_width(button, glyph_h);
         art[i] = menu_inline_art(cpu, graphics,
-            {x, baseline + (upper - baseline) * scale, glyph_w * scale, glyph_h * scale});
+            {x, baseline + (upper - baseline) * scale + shift_y, glyph_w * scale, glyph_h * scale});
         if (!art[i].kind) return prepared;
         art[i].button = button;
         x += (glyph_w + space) * scale;
@@ -627,8 +637,10 @@ static bool menu_inline_draw_line(void *cpu, uint64_t font, uint64_t graphics, u
                                   game_menu_rect line, float baseline, const char32_t *text,
                                   bool center_in_rect, std::initializer_list<unsigned> buttons)
 {
+    const auto alignment = center_in_rect ? menu_inline_line_alignment::native_rect :
+                                            menu_inline_line_alignment::baseline;
     const auto prepared = menu_inline_prepare_line(cpu, font, graphics, color, line, baseline, text,
-                                                   center_in_rect, buttons.begin(), buttons.size());
+                                                   alignment, buttons.begin(), buttons.size());
     return menu_inline_publish_lines(cpu, graphics, &prepared, 1);
 }
 
@@ -701,7 +713,8 @@ static bool menu_inline_narration_body(void *cpu)
         }
         const game_menu_rect row = {(float)rect[0], rect[1] + (float)i * height, (float)rect[2], height};
         prepared[i] = menu_inline_prepare_line(cpu, x[0], x[1], x[6], row, row.y + height * 0.5f,
-                                               line, true, buttons + first, line_buttons);
+                                               line, menu_inline_line_alignment::native_rect,
+                                               buttons + first, line_buttons);
         ready = prepared[i].art[0].kind != 0;
         first += line_buttons;
         if (end != text.npos) text.remove_prefix(end + 1);
@@ -751,7 +764,8 @@ static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics,
         const auto line_break = text.find(U'\n');
         if (line_break == text.npos) {
             const auto prepared = menu_inline_prepare_line(cpu, font, graphics, color, line, baseline,
-                                                           text, true, buttons, count);
+                                                           text, menu_inline_line_alignment::native_rect,
+                                                           buttons, count);
             return menu_inline_publish_lines(cpu, graphics, &prepared, 1);
         }
 
@@ -761,14 +775,15 @@ static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics,
         for (auto at = first.find(token); at != first.npos; at = first.find(token, at + token.size()))
             ++first_count;
         if (!first_count || first_count >= count) return false;
-        const float offset = line.h * 0.55f;
-        const game_menu_rect upper = {line.x, line.y - offset, line.w, line.h};
-        const game_menu_rect lower = {line.x, line.y + offset, line.w, line.h};
+        const float row_height = line.h * 0.5f;
+        const game_menu_rect upper = {line.x, line.y, line.w, row_height};
+        const game_menu_rect lower = {line.x, line.y + row_height, line.w, row_height};
         const menu_inline_line prepared[] = {
-            menu_inline_prepare_line(cpu, font, graphics, color, upper, baseline - offset,
-                                     first, true, buttons, first_count),
-            menu_inline_prepare_line(cpu, font, graphics, color, lower, baseline + offset,
-                                     text.substr(line_break + 1), true, buttons + first_count, count - first_count),
+            menu_inline_prepare_line(cpu, font, graphics, color, upper, upper.y + row_height * 0.5f,
+                                     first, menu_inline_line_alignment::fitted_row, buttons, first_count),
+            menu_inline_prepare_line(cpu, font, graphics, color, lower, lower.y + row_height * 0.5f,
+                                     text.substr(line_break + 1), menu_inline_line_alignment::fitted_row,
+                                     buttons + first_count, count - first_count),
         };
         return menu_inline_publish_lines(cpu, graphics, prepared, _countof(prepared));
     }
@@ -799,18 +814,25 @@ static void menu_draw_tutorial_advice(void *cpu, unsigned long long pc)
         const auto *instruction = gameplay_tutorial_instruction(cpu, advice);
         const unsigned long long args[] = {label};
         const uint64_t description = menu_read_pointer(cpu, label + INLINE_TEXT_DESCRIPTION);
-        if (instruction && description && menu_inline_call(cpu, INLINE_TEXT_ENSURE_LAYOUT, args, 1)) {
-            const auto layout = menu_inline_measure_layout(cpu, menu_read_pointer(cpu, label + INLINE_TEXT_CACHE));
-            if (layout.address) {
-                const float width = fmaxf(layout.ink.w, (float)menu_read_int(cpu, description + INLINE_TEXT_RECT_WIDTH));
-                const auto &ink = layout.ink;
-                const game_menu_rect line = {ink.x + (ink.w - width) * 0.5f, ink.y, width, ink.h};
-                const uint64_t font = menu_read_pointer(cpu, description + INLINE_TEXT_DESCRIPTION_FONT);
-                if (font && menu_inline_advice_text(cpu, font, x[1], description + INLINE_TEXT_COLOR,
-                                                   line, *instruction)) {
-                    cpu_u64(cpu, SNX_CPU_PC, x[30]);
-                    return;
+        if (instruction && description) {
+            game_menu_rect line = {};
+            if (std::u32string_view(instruction->text).find(U'\n') != std::u32string_view::npos) {
+                // At the label call, Advice::Draw retains the backdrop's y/height in w23/w27
+                // and the label's inset x/width in w25/w21.
+                line = {(float)(int32_t)x[25], (float)(int32_t)x[23], (float)(int32_t)x[21], (float)(int32_t)x[27]};
+            } else if (menu_inline_call(cpu, INLINE_TEXT_ENSURE_LAYOUT, args, 1)) {
+                const auto layout = menu_inline_measure_layout(cpu, menu_read_pointer(cpu, label + INLINE_TEXT_CACHE));
+                if (layout.address) {
+                    const auto &ink = layout.ink;
+                    const float width = fmaxf(ink.w, (float)menu_read_int(cpu, description + INLINE_TEXT_RECT_WIDTH));
+                    line = {ink.x + (ink.w - width) * 0.5f, ink.y, width, ink.h};
                 }
+            }
+            const uint64_t font = menu_read_pointer(cpu, description + INLINE_TEXT_DESCRIPTION_FONT);
+            if (line.w > 0 && line.h > 0 && font &&
+                menu_inline_advice_text(cpu, font, x[1], description + INLINE_TEXT_COLOR, line, *instruction)) {
+                cpu_u64(cpu, SNX_CPU_PC, x[30]);
+                return;
             }
         }
     }

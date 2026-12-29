@@ -18,7 +18,7 @@ static constexpr gameplay_advice_instruction tutorial1_plant_seed = {
     U"Drag a seed packet to the grass!", true,
 };
 static constexpr gameplay_advice_instruction tutorial1_drag_seed = {
-    U"[ADVICE_PLANTED_PEASHOOTER]", U"Nicely done! you can also press {button} + {button} to toggle mouse mode,\n"
+    U"[ADVICE_PLANTED_PEASHOOTER]", U"Nicely Done! You can also press {button} + {button} to toggle mouse,\n"
     U"{button} or {button} to click and {button} {button} to change the sensibility",
     GAME_MENU_LS, U"Nicely done! You can also plant by tapping\r\nthe seed packet and then the lawn.", true,
     {GAME_MENU_RS, GAME_MENU_A, GAME_MENU_RT, GAME_MENU_DPAD_LEFT_GLYPH, GAME_MENU_DPAD_RIGHT_GLYPH},
@@ -34,9 +34,11 @@ static const gameplay_advice_instruction *gameplay_tutorial1_planting_instructio
 }
 
 static constexpr gameplay_advice_instruction camel_mouse_hint = {
-    {}, U"{button} + {button} Toggle mouse mode. {button} / {button} Adjust speed", GAME_MENU_RS,
-    U"RS + LS to toggle mouse mode. D-pad left / right to adjust speed", true,
-    {GAME_MENU_LS, GAME_MENU_DPAD_LEFT_GLYPH, GAME_MENU_DPAD_RIGHT_GLYPH},
+    {}, U"You can also press {button} + {button} to toggle mouse mode,\n"
+    U"{button} or {button} to click and {button} {button} to change the sensibility",
+    GAME_MENU_LS, U"You can also press LS + RS to toggle mouse mode,\r\n"
+    U"A or RT to click and D-pad left/right to change the sensibility", true,
+    {GAME_MENU_RS, GAME_MENU_A, GAME_MENU_RT, GAME_MENU_DPAD_LEFT_GLYPH, GAME_MENU_DPAD_RIGHT_GLYPH},
 };
 
 static bool gameplay_advice_countdown_visible(void *cpu, uint64_t advice)

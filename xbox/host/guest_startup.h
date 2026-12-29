@@ -27,6 +27,9 @@ enum {
     STARTUP_JNI_SLOTS = 233,
     STARTUP_LEGACY_GAME_SOUND = 4098,
     STARTUP_BOTTOM_HUD_POSITION = 4107,
+    STARTUP_MAP_PICKER_ICON = 4108,
+    STARTUP_ZEN_SPROUT_ART = 4109,
+    STARTUP_ZEN_SPROUT_BOUNDS = 4110,
     JNI_FIND_CLASS = 6,
     JNI_PUSH_LOCAL_FRAME = 19,
     JNI_POP_LOCAL_FRAME = 20,
@@ -565,8 +568,7 @@ typedef struct {
     } coop_touch[2];
     game_grid_cursor zen_cursor, zen_shop_cursor;
     uint64_t zen_scene, zen_shop, zen_sprout_bank_draw;
-    bool zen_sprout_bank_replaced;
-    void *zen_native_scaled_image;
+    game_menu_rect zen_sprout_glyph;
     uint64_t almanac_power_page, almanac_power_card;
     uint64_t store_tab_owner, store_tab_requested;
     uint64_t map_events_owner, map_event_selected;
@@ -582,6 +584,7 @@ typedef struct {
     struct {
         uint64_t owner, plant, selection, unlock_type;
         int scroll;
+        bool costume;
     } chooser_details;
     uint64_t level_map_owner, level_map_selected;
     double level_map_camera_time;
@@ -2145,6 +2148,8 @@ static void startup_qsort(void *cpu, const unsigned long long *x)
 
 static bool startup_inline_draw_svc(void *cpu, uint32_t imm);
 static void gameplay_store_hud_position(void *cpu);
+static void map_picker_position_icon(void *cpu);
+static void zen_capture_sprout_art_bounds(void *cpu);
 
 static void startup_svc_locked(void *cpu, uint32_t imm)
 {
@@ -2152,6 +2157,22 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
     if (imm == STARTUP_LEGACY_GAME_SOUND) return;
     if (imm == STARTUP_BOTTOM_HUD_POSITION) {
         gameplay_store_hud_position(cpu);
+        return;
+    }
+    if (imm == STARTUP_MAP_PICKER_ICON) {
+        map_picker_position_icon(cpu);
+        return;
+    }
+    if (imm == STARTUP_ZEN_SPROUT_ART) {
+        auto *x = cpu_x(cpu);
+        // Preserve the store feature result unless the controller art is ready.
+        const bool replace = startup.zen_sprout_bank_draw &&
+                             startup_current_thread(cpu) == &startup.main_thread;
+        x[21] = replace ? 0 : (uint32_t)x[0];
+        return;
+    }
+    if (imm == STARTUP_ZEN_SPROUT_BOUNDS) {
+        zen_capture_sprout_art_bounds(cpu);
         return;
     }
     if (startup_inline_draw_svc(cpu, imm)) return;
@@ -3520,7 +3541,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             game_menu_view view = {0};
             startup.gameplay_forced_advice_source = 0;
             startup.zen_sprout_bank_draw = 0;
-            startup.zen_sprout_bank_replaced = false;
+            startup.zen_sprout_glyph = {};
             if (video && video->menu_present && (startup.input.menu_pad.device || startup.input.menu_mouse.active ||
                                                  game_controller_prompts(startup.input)))
                 startup_capture_main_menu(cpu, &view, menu_capture_pass::before_draw);

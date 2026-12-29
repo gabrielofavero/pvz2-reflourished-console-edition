@@ -27,6 +27,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <locale.h>
+#include <optional>
 #include <stdio.h>
 #include <string.h>
 #include <string>

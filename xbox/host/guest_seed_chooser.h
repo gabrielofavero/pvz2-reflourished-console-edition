@@ -21,6 +21,8 @@ enum {
     CHOOSER_BUTTON_UPGRADE = 0x288, CHOOSER_BUTTON_RENT_PLANT = 0x290, CHOOSER_BUTTON_BOOST = 0x2a0,
     CHOOSER_DETAILS_WIDGET = 0x2f8, CHOOSER_DETAILS_MODE = 0x300, CHOOSER_DETAILS_PACKET = 0x338,
     CHOOSER_DETAILS_SLOT = 1, CHOOSER_DETAILS_PLANT = 2,
+    CHOOSER_DETAILS_PREVIEW = 0xf8, CHOOSER_PREVIEW_CAN_CHANGE_COSTUME = 0xd0,
+    CHOOSER_PREVIEW_SHIRT = 0x1e0, CHOOSER_SHIRT_ART = 0xb8,
     CHOOSER_GET_ORIGIN = 0xce6d84, CHOOSER_BANK_POSITION = 0x975598, CHOOSER_SHOW_PLANT = 0x97c844,
     CHOOSER_CHOOSE_PLANT = 0x977468,
     CHOOSER_SHOW_BONUS_SLOT = 0x97e80c, CHOOSER_REFRESH_AFTER_REMOVE = 0x97ee8c,
@@ -29,9 +31,9 @@ enum {
 
 enum {
     CHOOSER_FOCUS_BUY = 1, CHOOSER_FOCUS_RENT, CHOOSER_FOCUS_UPGRADE, CHOOSER_FOCUS_RENT_PLANT,
-    CHOOSER_FOCUS_BOOST, CHOOSER_FOCUS_HEART,
+    CHOOSER_FOCUS_BOOST, CHOOSER_FOCUS_HEART, CHOOSER_FOCUS_SHIRT,
 };
-static_assert(CHOOSER_FOCUS_HEART < GAME_MENU_FOCUS_SLOTS);
+static_assert(CHOOSER_FOCUS_SHIRT < GAME_MENU_FOCUS_SLOTS);
 static constexpr unsigned CHOOSER_DETAILS_BACK_BUTTONS = (1u << GAME_MENU_B) | (1u << GAME_MENU_Y);
 
 static uint64_t chooser_roster_card(void *cpu, uint64_t chooser, uint64_t packet)
@@ -193,6 +195,66 @@ static void chooser_capture_header_hint(void *cpu, game_menu_view *view, uint64_
     hint.enabled = game_menu_contains(hint.hit_bounds, hint.bounds);
 }
 
+static game_menu_target chooser_costume_target(void *cpu, const game_menu_view *view, uint64_t panel,
+                                               game_menu_rect origin, const int32_t *source, const int32_t *dest)
+{
+    if (!menu_flag(cpu, panel, MENU_WIDGET_VISIBLE)) return {};
+    const uint64_t preview = menu_read_pointer(cpu, panel + CHOOSER_DETAILS_PREVIEW);
+    if (!preview || menu_read_pointer(cpu, preview + MENU_WIDGET_PARENT) != panel ||
+        !menu_flag(cpu, preview, MENU_WIDGET_VISIBLE) ||
+        menu_flag(cpu, preview, MENU_WIDGET_DISABLED) ||
+        !menu_flag(cpu, preview, CHOOSER_PREVIEW_CAN_CHANGE_COSTUME)) return {};
+    const uint64_t shirt = menu_read_pointer(cpu, preview + CHOOSER_PREVIEW_SHIRT);
+    if (!shirt || menu_read_pointer(cpu, shirt + MENU_WIDGET_PARENT) != preview ||
+        !menu_flag(cpu, shirt, MENU_WIDGET_VISIBLE)) return {};
+
+    // The preview handles the native tap. The decorative child has the preview's
+    // dimensions, so use the actual shirt artwork for focus and hit bounds.
+    const uint64_t art = shirt + CHOOSER_SHIRT_ART;
+    if (menu_read_int(cpu, art) != 1) return {}; // Native unscaled image descriptor.
+    const uint64_t image = menu_read_pointer(cpu, art + 8);
+    if (!image) return {};
+    for (const uint64_t widget : {panel, preview, shirt}) {
+        origin.x += menu_read_int(cpu, widget + MENU_WIDGET_BOUNDS);
+        origin.y += menu_read_int(cpu, widget + MENU_WIDGET_BOUNDS + 4);
+    }
+    origin.w = (float)menu_read_int(cpu, image + GAME_HUD_IMAGE_WIDTH);
+    origin.h = (float)menu_read_int(cpu, image + GAME_HUD_IMAGE_HEIGHT);
+    const auto target = chooser_tap(view, GAME_MENU_A, shirt, origin, source, dest);
+    if (target.hit_bounds.w < target.bounds.w * 0.5f || target.hit_bounds.h < target.bounds.h * 0.5f)
+        return {};
+    return target;
+}
+
+static unsigned chooser_focus_neighbor(const game_menu_focus &focus, unsigned from, bool vertical, int direction)
+{
+    const auto &origin = focus.nodes[from].target.hit_bounds;
+    bool best_aligned = false;
+    float best_score = INFINITY;
+    unsigned best = 0;
+    for (unsigned slot = 1; slot < GAME_MENU_FOCUS_SLOTS; ++slot) {
+        const auto &target = focus.nodes[slot].target;
+        if (slot == from || !target.enabled) continue;
+        const auto &bounds = target.hit_bounds;
+        const float dx = (bounds.x - origin.x) + (bounds.w - origin.w) * 0.5f;
+        const float dy = (bounds.y - origin.y) + (bounds.h - origin.h) * 0.5f;
+        const float along = (vertical ? dy : dx) * direction;
+        const float axis_size = vertical ? (std::min)(origin.h, bounds.h) : (std::min)(origin.w, bounds.w);
+        if (along <= axis_size * 0.15f) continue;
+        const float across = fabsf(vertical ? dx : dy);
+        const float span = vertical ? origin.w + bounds.w : origin.h + bounds.h;
+        // Prefer a control in the same row or column. Fall back to diagonals
+        // when no aligned control exists in the requested direction.
+        const bool aligned = across < span * 0.5f;
+        const float score = along + 2.0f * across;
+        if ((best_aligned && !aligned) || (aligned == best_aligned && score >= best_score)) continue;
+        best_aligned = aligned;
+        best_score = score;
+        best = slot;
+    }
+    return best;
+}
+
 static void chooser_capture_plant_focus(void *cpu, game_menu_view *view, uint64_t chooser, int mode,
                                         game_menu_rect origin, const int32_t *source, const int32_t *dest)
 {
@@ -211,43 +273,69 @@ static void chooser_capture_plant_focus(void *cpu, game_menu_view *view, uint64_
     auto &focus = view->focus;
     constexpr unsigned offsets[] = {0, CHOOSER_BUTTON_BUY, CHOOSER_BUTTON_RENT_SLOT, CHOOSER_BUTTON_UPGRADE,
                                     CHOOSER_BUTTON_RENT_PLANT, CHOOSER_BUTTON_BOOST, CHOOSER_BUTTON_FAVORITE};
-    unsigned order[CHOOSER_FOCUS_BOOST], count = 0;
-    game_menu_target controls[_countof(offsets)] = {};
+    unsigned first_offer = 0;
     for (unsigned slot = CHOOSER_FOCUS_BUY; slot <= CHOOSER_FOCUS_HEART; ++slot) {
-        controls[slot] = chooser_details_button(cpu, view, chooser, offsets[slot], origin, source, dest);
-        if (slot < CHOOSER_FOCUS_HEART && controls[slot].enabled) order[count++] = slot;
+        const auto target = chooser_details_button(cpu, view, chooser, offsets[slot], origin, source, dest);
+        menu_focus_node(view, slot, target, 0, 0, 0, 0, slot == CHOOSER_FOCUS_HEART);
+        if (slot == CHOOSER_FOCUS_HEART || !target.enabled) continue;
+        const auto &first = focus.nodes[first_offer].target.bounds;
+        const float center = target.bounds.x + target.bounds.w * 0.5f;
+        const float first_center = first.x + first.w * 0.5f;
+        if (!first_offer || center < first_center || (center == first_center && target.bounds.y < first.y))
+            first_offer = slot;
     }
-    std::sort(order, order + count, [&](unsigned a, unsigned b) {
-        const auto &left = controls[a].bounds, &right = controls[b].bounds;
-        const float x = left.x + left.w * 0.5f, next_x = right.x + right.w * 0.5f;
-        return x != next_x ? x < next_x : left.y < right.y;
-    });
-    const unsigned heart = controls[CHOOSER_FOCUS_HEART].enabled ? CHOOSER_FOCUS_HEART : 0;
-    focus.default_slot = controls[CHOOSER_FOCUS_UPGRADE].enabled ? CHOOSER_FOCUS_UPGRADE :
-                         controls[CHOOSER_FOCUS_BUY].enabled ? CHOOSER_FOCUS_BUY : count ? order[0] : heart;
+    const auto shirt = chooser_costume_target(cpu, view, panel, origin, source, dest);
+    const auto &buy = focus.nodes[CHOOSER_FOCUS_BUY].target;
+    const auto &upgrade = focus.nodes[CHOOSER_FOCUS_UPGRADE].target;
+    const auto &heart = focus.nodes[CHOOSER_FOCUS_HEART].target;
+    focus.default_slot = upgrade.enabled ? CHOOSER_FOCUS_UPGRADE : buy.enabled ? CHOOSER_FOCUS_BUY :
+                         first_offer ? first_offer : heart.enabled ? CHOOSER_FOCUS_HEART :
+                         shirt.enabled ? CHOOSER_FOCUS_SHIRT : 0;
     if (!focus.default_slot) return;
-    for (unsigned i = 0; i < count; ++i)
-        menu_focus_node(view, order[i], controls[order[i]], heart, 0, i ? order[i - 1] : 0,
-                        i + 1 < count ? order[i + 1] : 0);
-    if (heart) {
-        menu_focus_node(view, heart, controls[heart], 0, count ? focus.default_slot : 0, 0, 0);
-        focus.nodes[heart].target.selected_face = 0;
-    }
-    if (view->chooser_plant_details) {
-        focus.group = GAME_MENU_FOCUS_CHOOSER_PLANT;
-        menu_capture_focus(view, view->surface);
-    } else if (!view->chooser_bank_slot && view->row_count && view->rows[0].id == plant &&
-               menu_read_int(cpu, view->rows[0].widget + CHOOSER_CARD_STATE) == CHOOSER_CARD_LOCKED) {
-        // In plant mode, the native Buy offer unlocks the packet.
-        auto unlock = controls[CHOOSER_FOCUS_BUY];
-        unlock.hide_prompt = 1;
-        menu_register_control(view, unlock, view->surface);
-    }
     if (!view->chooser_bank_slot || menu_read_pointer(cpu, view->chooser_bank_slot + CHOOSER_CARD_PACKET) == plant)
         chooser_capture_header_hint(cpu, view, panel, origin, source, dest);
+
+    if (!view->chooser_plant_details) {
+        // In plant mode, the native Buy offer unlocks the packet.
+        if (!view->chooser_bank_slot && view->row_count && view->rows[0].id == plant &&
+            menu_read_int(cpu, view->rows[0].widget + CHOOSER_CARD_STATE) == CHOOSER_CARD_LOCKED)
+            menu_register_control(view, buy, view->surface);
+        return;
+    }
+
+    view->chooser_costume = details.costume && shirt.enabled;
+    if (view->chooser_costume) {
+        view->input_owner = chooser + 3;
+        view->target_count = 0;
+        focus = {};
+        focus.default_slot = CHOOSER_FOCUS_SHIRT;
+    }
+    menu_focus_node(view, CHOOSER_FOCUS_SHIRT, shirt, 0, 0, 0, 0, true, 0, "change clothes");
+    if (view->chooser_costume) {
+        auto &target = focus.nodes[CHOOSER_FOCUS_SHIRT].target;
+        target.hide_prompt = 0;
+        target.compact_prompt = 1;
+    }
+    for (unsigned slot = 1; slot < GAME_MENU_FOCUS_SLOTS; ++slot) {
+        auto &node = focus.nodes[slot];
+        if (!node.target.enabled) continue;
+        node.up = chooser_focus_neighbor(focus, slot, true, -1);
+        node.down = chooser_focus_neighbor(focus, slot, true, 1);
+        node.left = chooser_focus_neighbor(focus, slot, false, -1);
+        node.right = chooser_focus_neighbor(focus, slot, false, 1);
+    }
+    focus.group = GAME_MENU_FOCUS_CHOOSER_PLANT;
+    menu_capture_focus(view, view->surface);
 }
 
-static void chooser_capture_bank_focus(void *cpu, game_menu_view *view, bool details,
+static game_menu_rect chooser_packet_corners(void *cpu, uint64_t packet, game_menu_rect bounds,
+                                              const int32_t *source, const int32_t *dest)
+{
+    gameplay_packet_focus_bounds(cpu, packet, bounds);
+    return menu_surface_bounds(bounds, source, dest);
+}
+
+static void chooser_capture_bank_focus(void *cpu, game_menu_view *view, bool details, bool capture_art,
                                        const int32_t *source, const int32_t *dest)
 {
     const uint64_t slot = view->chooser_bank_slot;
@@ -261,8 +349,8 @@ static void chooser_capture_bank_focus(void *cpu, game_menu_view *view, bool det
     game_menu_rect bounds;
     if (!packet || !map_hud_bounds(cpu, packet, &bounds)) return;
     auto action = chooser_tap(view, GAME_MENU_A, packet, bounds, source, dest);
-    if (action.enabled && !gameplay_packet_has_focus(cpu, packet))
-        view->focus.corners = action.bounds;
+    if (capture_art && action.enabled && !gameplay_packet_has_focus(cpu, packet))
+        view->focus.corners = chooser_packet_corners(cpu, packet, bounds, source, dest);
     if (menu_read_int(cpu, packet + CHOOSER_PACKET_FLAGS) & CHOOSER_PACKET_FIXED) return;
     action.hide_prompt = 1;
     action.action_pc = map_call_entry(CHOOSER_CHOOSE_PLANT);
@@ -271,7 +359,8 @@ static void chooser_capture_bank_focus(void *cpu, game_menu_view *view, bool det
     menu_register_control(view, action, view->surface);
 }
 
-static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
+static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest,
+                                      bool capture_art)
 {
     const uint64_t base = kGuestModules[2].base;
     const uint64_t chooser = map_hud_widget(cpu, "UISeedChooser");
@@ -338,6 +427,12 @@ static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int
             row.bounds = row.action.bounds;
             row.action.hit_bounds = game_menu_clip(row.bounds, view->viewport);
             view->corner_focus = startup.input.coop.secondary || !gameplay_packet_has_focus(cpu, packet);
+            if (capture_art && view->corner_focus) {
+                auto art_bounds = rect;
+                art_bounds.x = truncf(art_bounds.x);
+                art_bounds.y = truncf(art_bounds.y);
+                view->chooser_grid_corners = chooser_packet_corners(cpu, packet, art_bounds, source, dest);
+            }
         }
     }
 
@@ -347,7 +442,7 @@ static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int
     const bool plant_details = !view->chooser_slot_offer && startup.chooser_details.owner == chooser;
     if (!view->chooser_slot_offer && startup.chooser_bank_owner == chooser)
         view->chooser_bank_slot = chooser_bank_card(cpu, chooser, startup.chooser_bank_packet);
-    chooser_capture_bank_focus(cpu, view, plant_details, source, dest);
+    chooser_capture_bank_focus(cpu, view, plant_details, capture_art, source, dest);
     bool found_last = false;
     uint64_t bank;
     const unsigned slots = map_vector_size(cpu, chooser + CHOOSER_BANK, CHOOSER_CARD_SIZE, 32, &bank);
@@ -388,6 +483,7 @@ static bool menu_capture_seed_chooser(void *cpu, game_menu_view *view, const int
     } else {
         chooser_capture_plant_focus(cpu, view, chooser, details_mode, origin, source, dest);
     }
+    if (view->chooser_costume) return true;
     chooser_capture_panel_buttons(cpu, view, chooser, origin, source, dest);
     chooser_capture_hud(cpu, view, source, dest);
     menu_register_control(view, chooser_view_toggle(cpu, view, source, dest), view->surface);
@@ -484,6 +580,8 @@ static void chooser_update_focus_state(const game_menu_view &view)
         chooser_clear_bank_focus();
     if (view.chooser_slot_offer || startup.chooser_details.owner != view.owner)
         chooser_clear_plant_focus();
+    else if (!view.chooser_costume)
+        startup.chooser_details.costume = false;
     if (!view.chooser_slot_offer || !view.focus.selected)
         startup.menu_focus[GAME_MENU_FOCUS_CHOOSER_SLOT] = {};
     if (view.focus.selected)
@@ -517,7 +615,7 @@ static void chooser_enter_plant_details(void *cpu, const game_menu_view &view)
         if (chooser_profile_owns_plant(cpu, unlock_type)) unlock_type = 0;
     }
     const uint64_t selection = in_roster && !view.chooser_bank_slot ? plant : view.preferred_row;
-    startup.chooser_details = {view.owner, plant, selection, unlock_type, (int)view.scroll};
+    startup.chooser_details = {view.owner, plant, selection, unlock_type, (int)view.scroll, false};
     startup.chooser_pending_remove = 0;
     startup.menu_activity = 1;
 }
@@ -565,8 +663,21 @@ static int chooser_update_plant_details(void *cpu, const game_menu_view &view, g
                                         game_menu_selection &selection)
 {
     const bool back = (intent.pressed & CHOOSER_DETAILS_BACK_BUTTONS) != 0;
-    if (back || !view.focus.selected) return chooser_leave_plant_details(cpu, view, selection, back);
+    if (view.chooser_costume && back) {
+        startup.chooser_details.costume = false;
+        startup.menu_focus[GAME_MENU_FOCUS_CHOOSER_PLANT] = {view.owner + 1, CHOOSER_FOCUS_SHIRT};
+        startup.menu_activity = 1;
+        return 1;
+    }
+    if (back || (!view.focus.selected && !view.chooser_costume))
+        return chooser_leave_plant_details(cpu, view, selection, back);
+    if (!view.focus.selected) return 1;
     if (intent.pressed & (1u << GAME_MENU_A)) {
+        if (view.focus.selected == CHOOSER_FOCUS_SHIRT && !view.chooser_costume) {
+            startup.chooser_details.costume = true;
+            startup.menu_activity = 1;
+            return 1;
+        }
         startup.menu_tap_owner = view.input_owner;
         startup.menu_tap_widget = view.focus.nodes[view.focus.selected].target.widget;
         startup.menu_tap_button = GAME_MENU_A;

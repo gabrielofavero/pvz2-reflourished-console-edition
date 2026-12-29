@@ -63,6 +63,15 @@ SVC_MAP_POPUP_WIDTH = 4106
 BOTTOM_HUD_POSITION_STORE = 0x5BD890
 HUD_POSITION_STORE = 0xFD002E60  # str d0, [x19, #0x58]
 SVC_BOTTOM_HUD_POSITION = 4107
+# The event widget calls the sprite renderer directly in AOT builds.
+MAP_PICKER_ICON_DRAW = (0xD1167C, 0x154FEC4, 4108, "map_picker_icon")
+# The sprout bank uses the store feature check to select its plus-free art.
+ZEN_SPROUT_ART_SITE = 0x7D67E8
+ZEN_SPROUT_ART_NATIVE = 0x2A0003F5  # mov w21, w0
+SVC_ZEN_SPROUT_ART = 4109
+ZEN_SPROUT_BOUNDS_SITE = 0x7D6848
+ZEN_SPROUT_BOUNDS_NATIVE = 0x2A1503E4  # mov w4, w21
+SVC_ZEN_SPROUT_BOUNDS = 4110
 AIM_CROSS_DRAW = 0xABA7F4
 AIM_CROSS_CALLS = (0xA25F1C, 0xAB99D8)
 # UpgradesAlmanacButton::Resize scales this width before centering the
@@ -429,19 +438,25 @@ def main(argv):
                            all(off is not None and struct.unpack_from("<I", pvz2_data, off)[0] ==
                                MAP_POPUP_NATIVE_WIDTH for off in map_popup_width_offsets))
     inline_draws = INLINE_DRAWS + (MAP_ALMANAC_DRAW,) if map_popup_supported else INLINE_DRAWS
-    if all((off := file_offset(pvz2["elf"].phdrs, call)) is not None and
-           struct.unpack_from("<I", pvz2_data, off)[0] == (enc_b(call, target) | 0x80000000)
-           for call, target, _, _ in inline_draws):
-        thunks = {}
-        for call, target, imm, name in inline_draws:
-            if name not in thunks:
-                vaddr = CODE_VADDR + len(code)
-                pc = hooks_base + vaddr
-                emit_words([enc_svc(imm), enc_cbnz(pc + 4, 16, pc + 12),
-                            enc_b(pc + 8, pvz2_base + target), enc_ret()])
-                symbols.append((name, vaddr))
-                thunks[name] = pc
-            inline_sites.append((call, target, thunks[name]))
+    if not all((off := file_offset(pvz2["elf"].phdrs, call)) is not None and
+               struct.unpack_from("<I", pvz2_data, off)[0] == (enc_b(call, target) | 0x80000000)
+               for call, target, _, _ in inline_draws):
+        inline_draws = ()
+    icon_call, icon_target, _, _ = MAP_PICKER_ICON_DRAW
+    icon_offset = file_offset(pvz2["elf"].phdrs, icon_call)
+    if (icon_offset is not None and struct.unpack_from("<I", pvz2_data, icon_offset)[0] ==
+            (enc_b(icon_call, icon_target) | 0x80000000)):
+        inline_draws += (MAP_PICKER_ICON_DRAW,)
+    thunks = {}
+    for call, target, imm, name in inline_draws:
+        if name not in thunks:
+            vaddr = CODE_VADDR + len(code)
+            pc = hooks_base + vaddr
+            emit_words([enc_svc(imm), enc_cbnz(pc + 4, 16, pc + 12),
+                        enc_b(pc + 8, pvz2_base + target), enc_ret()])
+            symbols.append((name, vaddr))
+            thunks[name] = pc
+        inline_sites.append((call, target, thunks[name]))
 
     slots_len = (len(baked) + 1) * 8 + 8      # one more slot for the victim, then the miss counter
     elf_bytes, slots_vaddr = build_synthetic_elf(bytes(code), slots_len, symbols)
@@ -483,6 +498,14 @@ def main(argv):
     hud_position = file_offset(pvz2["elf"].phdrs, BOTTOM_HUD_POSITION_STORE)
     if hud_position is not None and struct.unpack_from("<I", pvz2_data, hud_position)[0] == HUD_POSITION_STORE:
         struct.pack_into("<I", pvz2_data, hud_position, enc_svc(SVC_BOTTOM_HUD_POSITION))
+
+    sprout_art = file_offset(pvz2["elf"].phdrs, ZEN_SPROUT_ART_SITE)
+    sprout_bounds = file_offset(pvz2["elf"].phdrs, ZEN_SPROUT_BOUNDS_SITE)
+    if (sprout_art is not None and sprout_bounds is not None and
+            struct.unpack_from("<I", pvz2_data, sprout_art)[0] == ZEN_SPROUT_ART_NATIVE and
+            struct.unpack_from("<I", pvz2_data, sprout_bounds)[0] == ZEN_SPROUT_BOUNDS_NATIVE):
+        struct.pack_into("<I", pvz2_data, sprout_art, enc_svc(SVC_ZEN_SPROUT_ART))
+        struct.pack_into("<I", pvz2_data, sprout_bounds, enc_svc(SVC_ZEN_SPROUT_BOUNDS))
 
     coin_width = file_offset(pvz2["elf"].phdrs, ALMANAC_COIN_WIDTH_SITE)
     if coin_width is not None and struct.unpack_from("<I", pvz2_data, coin_width)[0] == ALMANAC_COIN_NATIVE_WIDTH:

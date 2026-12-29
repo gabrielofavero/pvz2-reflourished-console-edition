@@ -111,9 +111,9 @@ static void map_capture_hud(void *cpu, game_menu_view *view, const int32_t *sour
     static const struct { const char *name; unsigned type, button; } controls[] = {
         {"UIWorldMapBackButton", 0x23c4df0, GAME_MENU_B},
         {"UIWorldMapSettingsButton", 0x23aedb8, GAME_MENU_MENU},
-        {"UIWorldMapAlmanacButton", 0x241b810, GAME_MENU_RB},
+        {"UIWorldMapAlmanacButton", 0x241b810, GAME_MENU_LB},
         {"UIWorldMapMiniGameButton", 0x242bc80, GAME_MENU_LT},
-        {"UIWorldMapZenGardenButton", 0x23927f0, GAME_MENU_LB},
+        {"UIWorldMapZenGardenButton", 0x23927f0, GAME_MENU_RB},
         {"UIWorldMapStoreButton", 0x23be580, GAME_MENU_VIEW},
         {"UIWorldMapQuestButton", MENU_QUEST_SHORTCUT_TYPE, GAME_MENU_X},
     };
