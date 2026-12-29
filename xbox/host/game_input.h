@@ -37,15 +37,17 @@ typedef struct {
 typedef struct {
     game_input_event events[32];
     unsigned count, delivered;
-    struct { int x, y; bool active; } menu_mouse;
+    struct { int x, y; bool active, native; } menu_mouse;
     game_edit_field edit_field;
     game_menu_pad menu_pad;
-    bool retain_controller_prompts, pause_requested;
+    unsigned keyboard_shortcuts;
+    bool retain_controller_prompts, keyboard_prompts, pointer_busy, pause_requested;
 } game_input_queue;
 
-static inline bool game_controller_prompts(const game_input_queue &queue)
+static constexpr bool game_controller_prompts(const game_input_queue &queue)
 {
-    return !queue.menu_pad.mouse_mode && (queue.menu_pad.enabled || queue.retain_controller_prompts);
+    return !queue.keyboard_prompts && !queue.menu_pad.mouse_mode &&
+           (queue.menu_pad.enabled || queue.retain_controller_prompts);
 }
 
 typedef void (*game_input_poll)(void *, game_input_queue *, int *keyboard);

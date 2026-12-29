@@ -63,12 +63,14 @@ struct GameSurface {
     Point pointer_last{}, mouse_position{0.5f, 0.5f};
     uint32_t pointer_id = 0;
     unsigned previous_pad_mask = 0;
+    unsigned keys_held = 0, keys_pressed = 0, keyboard_shortcuts = 0;
     unsigned mouse_speed_index = 2;
     double next_mouse_check = 0, last_pad_mouse_poll = 0;
     bool xbox = false, physical_mouse = false, mouse_check_failed = false;
     bool mouse_presence_known = false;
     bool pad_mouse = false, pad_mouse_down = false, stick_chord_latched = false;
     bool controller_focus = false;
+    bool keyboard_prompts = false;
     bool pointer_down = false, guest_pointer_down = false, pointer_is_mouse = false, mouse_captured = false;
     bool mouse_visible = false, relative_mouse = false, previous_stick_active = false;
     bool system_cursor_hidden = false, cursor_control_failed = false;
@@ -80,7 +82,8 @@ struct GameSurface {
     CoreWindow::PointerExited_revoker pointer_exited;
     CoreWindow::PointerWheelChanged_revoker pointer_wheel;
     MouseDevice::MouseMoved_revoker mouse_moved;
-    CoreWindow::KeyDown_revoker keys;
+    CoreWindow::KeyDown_revoker key_down;
+    CoreWindow::KeyUp_revoker key_up;
     SystemNavigationManager::BackRequested_revoker back_requested;
 };
 
@@ -279,8 +282,13 @@ void refresh_physical_mouse(GameSurface &state, double now)
         if (!state.mouse_presence_known || connected != state.physical_mouse)
             xbox_log("game physical mouse: %s", connected ? "connected" : "disconnected");
         state.mouse_presence_known = true;
-        if (connected != state.physical_mouse) {
-            state.physical_mouse = connected;
+        if (!connected && state.physical_mouse) {
+            if (state.pointer_is_mouse && (state.pointer_down || state.guest_pointer_down)) state.input_reset = true;
+            state.mouse_visible = false;
+            state.relative_mouse = false;
+        }
+        state.physical_mouse = connected;
+        if (connected && state.pad_mouse) {
             state.pad_mouse = false;
             state.input_reset = true;
         }
@@ -290,6 +298,45 @@ void refresh_physical_mouse(GameSurface &state, double now)
         if (!state.mouse_check_failed)
             xbox_log("game mouse detection: 0x%08x", static_cast<unsigned>(error.code().value));
         state.mouse_check_failed = true;
+    }
+}
+
+unsigned navigation_key(game_keyboard::VirtualKey key)
+{
+    using Key = game_keyboard::VirtualKey;
+    switch (key) {
+    case Key::Up: return GAME_MENU_UP;
+    case Key::Down: return GAME_MENU_DOWN;
+    case Key::Left: return GAME_MENU_LEFT;
+    case Key::Right: return GAME_MENU_RIGHT;
+    case Key::Enter: return 1u << GAME_MENU_A;
+    case Key::Escape: return 1u << GAME_MENU_B;
+    default: return 0;
+    }
+}
+
+unsigned gameplay_key(game_keyboard::VirtualKey key)
+{
+    using Key = game_keyboard::VirtualKey;
+    switch (key) {
+    case Key::Number1: return GAME_KEY_SEED_1;
+    case Key::Number2: return GAME_KEY_SEED_2;
+    case Key::Number3: return GAME_KEY_SEED_3;
+    case Key::Number4: return GAME_KEY_SEED_4;
+    case Key::Q: return GAME_KEY_SEED_Q;
+    case Key::W: return GAME_KEY_SEED_W;
+    case Key::E: return GAME_KEY_SEED_E;
+    case Key::R: return GAME_KEY_SEED_R;
+    case Key::Number5: return GAME_KEY_SEED_5;
+    case Key::T: return GAME_KEY_SEED_T;
+    case Key::S: return GAME_KEY_SHOVEL;
+    case Key::Tab: return GAME_KEY_FAST_FORWARD;
+    case Key::F: return GAME_KEY_PLANT_FOOD;
+    case Key::Z: return GAME_KEY_POWER_Z;
+    case Key::X: return GAME_KEY_POWER_X;
+    case Key::C: return GAME_KEY_POWER_C;
+    case Key::Space: return GAME_KEY_COLLECT;
+    default: return GAME_PLAY_KEYS;
     }
 }
 
@@ -360,11 +407,26 @@ void bind_external_input(GameSurface &state, const CoreWindow &window)
         }
     });
     refresh_physical_mouse(state, xbox_now_us() / 1000000.0);
-    state.keys = window.KeyDown(winrt::auto_revoke, [&state](auto const &, auto const &args) {
+    state.key_down = window.KeyDown(winrt::auto_revoke, [&state](auto const &sender, auto const &args) {
         if (!accepts_pointer_input(state)) return;
         const auto key = args.VirtualKey();
-        if (key == game_keyboard::VirtualKey::Escape || key == game_keyboard::VirtualKey::Enter)
-            push_pointer_key(state, key == game_keyboard::VirtualKey::Escape ? GAME_KEY_BACK : GAME_KEY_ENTER);
+        using Key = game_keyboard::VirtualKey;
+        using winrt::Windows::UI::Core::CoreVirtualKeyStates;
+        for (const auto modifier : {Key::Control, Key::Menu, Key::LeftWindows, Key::RightWindows})
+            if ((sender.GetKeyState(modifier) & CoreVirtualKeyStates::Down) == CoreVirtualKeyStates::Down) return;
+        const unsigned navigation = navigation_key(key);
+        const unsigned shortcut = gameplay_key(key);
+        if (!navigation && shortcut == GAME_PLAY_KEYS) return;
+        args.Handled(true);
+        if (args.KeyStatus().WasKeyDown) return;
+        state.keys_held |= navigation;
+        state.keys_pressed |= navigation;
+        if (shortcut != GAME_PLAY_KEYS) state.keyboard_shortcuts |= 1u << shortcut;
+        state.keyboard_prompts = true;
+        state.controller_focus = true;
+    });
+    state.key_up = window.KeyUp(winrt::auto_revoke, [&state](auto const &, auto const &args) {
+        state.keys_held &= ~navigation_key(args.VirtualKey());
     });
     try {
         /* The Xbox shell routes the controller B button through BackRequested.
@@ -506,41 +568,55 @@ void poll_game_input(void *context, game_input_queue *queue, int *keyboard)
         state.stick_chord_latched = false;
         reset = true;
     }
-    if (state.xbox && window_ready)
-        update_pad_mouse(state, pad, mask, now, owns_pointer && !reset && !state.pause_requested);
-    state.input_reset = !forward_external_input(state, *queue, !owns_pointer || reset, now);
     constexpr float stick_deadzone_squared = 0.22f * 0.22f;
     const bool stick_active = pad.lx * pad.lx + pad.ly * pad.ly > stick_deadzone_squared ||
                               pad.rx * pad.rx + pad.ry * pad.ry > stick_deadzone_squared;
-    // USB mouse visibility is independent of which device owns menu hover.
-    if (owns_pointer && !reset && !state.pad_mouse && !state.pointer_down &&
-        (!state.physical_mouse || !queue->count) && ((mask & ~state.previous_pad_mask) ||
-        (stick_active && (state.physical_mouse || !state.previous_stick_active)))) {
+    const bool pad_used = (mask & ~state.previous_pad_mask) || (stick_active && !state.previous_stick_active);
+    const bool keyboard_used = state.keys_pressed || state.keyboard_shortcuts;
+    if (owns_pointer && !reset && pad_used && !keyboard_used && !state.pause_requested) {
+        state.keyboard_prompts = false;
+        state.keys_held = 0;
         state.controller_focus = true;
-        if (!state.physical_mouse) state.mouse_visible = false;
+        if (state.xbox && !state.physical_mouse && !state.pad_mouse) state.mouse_visible = false;
     }
+    if (state.xbox && window_ready)
+        update_pad_mouse(state, pad, mask, now, owns_pointer && !reset && !state.pause_requested &&
+                                                 (!state.keyboard_prompts || state.pad_mouse_down));
+    state.input_reset = !forward_external_input(state, *queue, !owns_pointer || reset, now);
     state.previous_pad_mask = mask;
     state.previous_stick_active = stick_active;
+    const bool mouse_mode = state.pad_mouse && !state.keyboard_prompts;
     queue->menu_mouse = {pointer_pixel(state.mouse_position.X, state.egl.width),
                          pointer_pixel(state.mouse_position.Y, state.egl.height),
-                         owns_pointer && !reset && state.mouse_visible && !state.controller_focus};
+                         owns_pointer && !reset && state.mouse_visible && (mouse_mode || !state.controller_focus),
+                         !mouse_mode};
     // A Guide open/close can occur between polls. Deliver the loss of focus once.
     queue->pause_requested |= state.pause_requested;
     state.pause_requested = false;
-    queue->retain_controller_prompts = state.menu_pad_device && !editing && !m.game_keyboard_visible &&
-                                       !state.pad_mouse && (!window_ready || reset || queue->pause_requested);
-    // Mouse and controller gestures share the guest's single touch stream.
-    const bool pad_enabled = state.menu_pad_device && owns_pointer && !reset && !queue->pause_requested &&
-                             !state.pointer_down && !state.guest_pointer_down;
+    queue->retain_controller_prompts = !editing && !m.game_keyboard_visible;
+    queue->keyboard_prompts = state.keyboard_prompts;
+    queue->pointer_busy = state.pointer_down || state.guest_pointer_down;
+    const bool controls_enabled = owns_pointer && !reset && !queue->pause_requested;
+    if (!controls_enabled) state.keys_held = state.keys_pressed = state.keyboard_shortcuts = 0;
     if (state.stick_chord_latched && !state.physical_mouse)
         mask &= ~((1u << GAME_MENU_LS) | (1u << GAME_MENU_RS));
-    queue->menu_pad = {state.menu_pad_device, mask, pad.ly, now, pad_enabled, pad.lx, pad.ry, state.pad_mouse};
+    // The physical pad keeps its identity across prompt changes. Without a pad,
+    // the keyboard owns a virtual device while it drives the existing navigation.
+    const uint64_t device = state.menu_pad_device ? state.menu_pad_device : state.keyboard_prompts ? UINT64_MAX : 0;
+    const bool pad_enabled = device && controls_enabled;
+    const unsigned keys = state.keys_pressed | state.keys_held;
+    // The controller mouse consumes A/RT before the keyboard buttons are merged.
+    if (state.pad_mouse && !mouse_mode) mask &= ~GAME_MENU_MOUSE_CLICK_BUTTONS;
+    queue->menu_pad = {device, mask | keys, pad.ly, now, pad_enabled, pad.lx, pad.ry, mouse_mode, state.keys_pressed};
+    queue->keyboard_shortcuts = state.keyboard_shortcuts;
+    state.keys_pressed = state.keyboard_shortcuts = 0;
     m.pad_connected = state.menu_pad_device != 0;
     m.pad_buttons = pad.buttons;
     m.pad_buttons_seen |= pad.buttons;
     m.game_pad_device = state.menu_pad_device;
-    m.game_pad_enabled = pad_enabled;
-    set_system_cursor_hidden(state, owns_pointer && !state.cursor_control_failed &&
+    m.game_pad_enabled = state.menu_pad_device && controls_enabled;
+    // Windows supplies absolute coordinates and its own cursor in native mouse mode.
+    set_system_cursor_hidden(state, state.xbox && owns_pointer && !state.cursor_control_failed &&
                                    state.overlay.cursor_ready() && (!state.physical_mouse || state.mouse_device));
     m.game_input_events = queue->delivered;
 }

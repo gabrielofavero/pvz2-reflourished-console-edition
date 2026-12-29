@@ -74,13 +74,15 @@ static inline void gameplay_suspend(game_gameplay_controller &state)
 }
 
 static inline game_gameplay_input gameplay_read_input(game_gameplay_controller &state, const game_gameplay_view &board,
-                                                     const game_menu_pad &pad, unsigned pressed, bool pointer_active)
+                                                     const game_menu_pad &pad, unsigned pressed, bool pointer_active,
+                                                     bool keyboard = false)
 {
     game_gameplay_input input{};
     if (state.board != board.board) {
         state = {};
         state.board = board.board;
         state.aim_x = state.aim_y = 0.5f;
+        state.pointer_active = keyboard;
     }
     state.mouse_mode = pad.mouse_mode;
     if (pointer_active || pad.mouse_mode) state.pointer_active = true;

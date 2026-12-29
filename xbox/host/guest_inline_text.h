@@ -25,7 +25,7 @@ enum {
 static uint64_t startup_menu_frame_selection(const game_menu_view &view)
 {
     const auto &mouse = startup.input.menu_mouse;
-    if (mouse.active) {
+    if (mouse.active && !mouse.native) {
         const unsigned row = game_menu_hover_row(view, mouse.x, mouse.y);
         return row < view.row_count ? view.rows[row].id : 0;
     }
@@ -62,13 +62,16 @@ static void startup_capture_inline_text(void *cpu, const game_menu_view &view, u
     startup.map_popup_inline_target = {};
     startup.map_popup_inline_drawn = {};
     const auto &popup = view.inline_notice;
-    const bool forced_advice = popup.widget && popup.widget == startup.gameplay_forced_advice;
+    const bool forced_advice = !startup.input.keyboard_prompts && popup.widget &&
+                               popup.widget == startup.gameplay_forced_advice;
     if (!startup.menu_layout_supported || !startup.video || !startup.video->inline_glyphs ||
         (!forced_advice && !game_controller_prompts(startup.input)) || startup.keyboard || !view.manager) return;
     const auto *target = menu_inline_target(view, selected);
     const unsigned row = game_menu_row_index(&view, selected);
+    const auto &mouse = startup.input.menu_mouse;
     const auto *profile = view.selection_group == GAME_MENU_LIST_PROFILES && row < view.row_count &&
-                          !startup.input.menu_mouse.active && (startup.video->inline_glyphs & (1u << GAME_MENU_X))
+                          !(mouse.active && !mouse.native) &&
+                          (startup.video->inline_glyphs & (1u << GAME_MENU_X))
         ? &view.rows[row] : nullptr;
     const bool map_popup = popup.inline_glyph == GAME_MENU_INLINE_MAP_ALMANAC &&
                            (startup.video->inline_glyphs & (1u << GAME_MENU_A));
@@ -270,7 +273,7 @@ static void menu_fit_inline_button(void *cpu, uint64_t button, float available_w
 {
     if (!startup.menu_layout_supported || !startup.video ||
         !(startup.video->inline_glyphs & (1u << glyph)) ||
-        !startup.input.menu_pad.enabled || startup.keyboard ||
+        !game_controller_prompts(startup.input) || startup.keyboard ||
         !startup_has_code(kGuestModules[2].base + MENU_WIDGET_RESIZE)) return;
     uint64_t face = button;
     if (menu_has_type(cpu, button, MENU_HOT_BUTTON_TYPE)) {

@@ -11,7 +11,7 @@ enum {
 
 static void gameplay_camel_mouse_hint(void *cpu, uint64_t board)
 {
-    if (!startup.input.menu_pad.device) return;
+    if (!startup.input.menu_pad.device || startup.input.keyboard_prompts) return;
     if (!gameplay_native.camel_mouse_hint_shown) {
         if (menu_read_int(cpu, gameplay_native.camel_module + CAMEL_MODULE_PHASE) != CAMEL_PHASE_PLAY)
             return;

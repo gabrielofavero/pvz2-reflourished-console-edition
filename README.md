@@ -17,14 +17,18 @@ And in case you are wondering how this is being done, it's an adaptation of [Ref
 - The full **Plants vs. Zombies 2: Reflourished** game
 - **Controller-optimized interfaces** so that you can navigate each page with a controller. Some interactions will feel more natural than others, because at the end of the day it's still a mobile game design and I can't simply make drastic design choices to the detriment of the original game design
 - **Controller-friendly gameplay** very much inspired by how Replanted and the Legacy console ports work
+- **Keyboard, controller, and mouse input** in the Xbox and Windows UWP builds. Prompts follow the last keyboard or controller input. Use arrow keys to move focus, Enter to activate the focused control, and Esc to go back or pause. A physical mouse also works with either prompt style.
 - **2-player co-op:** It's a simplified version compared with PvZ1, but a second player can select plants and plant them alongside the main player
 
 ## What is NOT in the port
 
 - **Multilingual support:** I really wanted to have the same supported languages as the base PvZ2, but the Reflourished mod itself only supports EN-US. And it's not as easy as picking the translations from the base game, as from what I could gather there are more than 20,000 new dialogues just for this mod! As a non-native speaker, believe me when I say I'm sorry for that, but it's basically a project on its own and I just cannot commit to it. And yes, I considered porting the base PvZ2 instead just due to this, but Reflourished is, at the end of the day, the best offline experience.
 - **New gameplay modes:** Reflourished already expands the game quite a lot, so I won't be making anything extra in terms of content (sorry, no versus).
-- **Keyboard support:** The goal here is to create a console experience. Keyboard and mouse are already supported by many other solutions; the Darwin project supports them by default, as does [Gardenless](https://pvzge.com/en/). I understand that some PC players would like to use both keyboard and controller and switch between them on the fly, but supporting both would take too much work: I'd need to prevent the control schemes from conflicting, update interface prompts on the fly, and account for co-op.
 - **4K rendering or upscaled textures:** The game's original textures are closer to 2K, and rendering at 4K would add little to no detail to them. I'd rather leave this as is than do some weird AI upscale that might or might not please people.
+
+## Keyboard shortcuts
+
+On the lawn, **1–4**, **Q/W/E/R**, **5**, and **T** select visible seed packets in order. **S** selects the shovel, **F** selects Plant Food, **Tab** toggles Fast Forward, **Z/X/C** select power-ups, and **Space** collects available drops. Yellow labels identify the visible shortcut controls. On Xbox, press both sticks to toggle the controller mouse when a physical mouse is disconnected.
 
 ## How to Install
 

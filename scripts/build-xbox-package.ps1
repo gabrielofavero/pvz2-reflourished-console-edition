@@ -110,7 +110,7 @@ try {
     # Size the supplied artwork for the shell.
     Write-Host "   generating cover tiles"
     Add-Type -AssemblyName System.Drawing
-    function Save-ControllerLabel([string]$name, [string]$label) {
+    function Save-OverlayLabel([string]$name, [string]$label) {
         $font = [System.Drawing.Font]::new('Segoe UI', 64, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
         $scratch = [System.Drawing.Bitmap]::new(1, 1)
         try {
@@ -133,9 +133,13 @@ try {
     }
 
     & (Join-Path $PSScriptRoot 'build-controller-legends.ps1') -AssetsDir (Join-Path $stage 'Assets')
-    Save-ControllerLabel 'AnnouncementsLoading' 'Loading announcements'
-    Save-ControllerLabel 'AnnouncementsUnavailable' 'Announcements unavailable'
-    Save-ControllerLabel 'AlmanacScrollDetails' 'Scroll details'
+    Save-OverlayLabel 'AnnouncementsLoading' 'Loading announcements'
+    Save-OverlayLabel 'AnnouncementsUnavailable' 'Announcements unavailable'
+    Save-OverlayLabel 'AlmanacScrollDetails' 'Scroll details'
+    New-Item -ItemType Directory -Path (Join-Path $stage 'Assets\Keys') | Out-Null
+    foreach ($key in @('1', '2', '3', '4', 'Q', 'W', 'E', 'R', '5', 'T', 'S', 'Tab', 'F', 'Z', 'X', 'C')) {
+        Save-OverlayLabel "Keys\$key" $key
+    }
 
     function Save-ShellImage([System.Drawing.Image]$image, [string]$name, [int]$width, [int]$height = $width, [switch]$Fit) {
         $tile = [System.Drawing.Bitmap]::new($width, $height)

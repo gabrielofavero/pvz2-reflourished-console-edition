@@ -520,6 +520,11 @@ typedef struct {
     int frame_telemetry;
     game_input_queue input;
     game_menu_edges menu_edges;
+    struct {
+        uint64_t owner, device;
+        unsigned pressed, key_pressed, keyboard_shortcuts;
+        int step, adjust;
+    } menu_deferred;
     game_menu_selection menu_selections[GAME_MENU_LISTS];
     game_menu_focus_state menu_focus[GAME_MENU_FOCUS_GROUPS];
     unsigned menu_title_center_slot;
@@ -3478,7 +3483,8 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             if (draw_flag) *draw_flag = 0;
             game_menu_view view = {0};
             startup.gameplay_forced_advice_source = 0;
-            if (video && video->menu_present && (startup.input.menu_pad.device || startup.input.menu_mouse.active))
+            if (video && video->menu_present && (startup.input.menu_pad.device || startup.input.menu_mouse.active ||
+                                                 game_controller_prompts(startup.input)))
                 startup_capture_main_menu(cpu, &view, menu_capture_pass::before_draw);
             const uint64_t draw_selected = startup_menu_frame_selection(view);
             startup_capture_button_focus(cpu, view, draw_selected);
@@ -3486,7 +3492,8 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             startup_capture_inline_text(cpu, view, draw_selected);
             startup_capture_menu_highlight(cpu, view);
             menu_draw_flags hidden_widgets = {};
-            menu_hide_title_buttons(cpu, &hidden_widgets);
+            if (!startup.input.keyboard_prompts || startup.menu_announcements)
+                menu_hide_title_buttons(cpu, &hidden_widgets);
             // Keep the guest controls available to both controller and pointer input.
             // Suppress their native artwork only during this draw.
             for (unsigned i = 0; i < view.hidden_info_count; ++i)
@@ -3510,8 +3517,10 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             PVZ2_AUDIT_FRAME_STAGE("post-draw UI capture");
             if (video->menu_present) {
                 view = {};
-                if (startup.input.menu_pad.device || startup.input.menu_mouse.active || startup.menu_announcements || startup.map_events_owner)
+                if (startup.input.menu_pad.device || startup.input.menu_mouse.active || startup.menu_announcements ||
+                    startup.map_events_owner || game_controller_prompts(startup.input))
                     startup_capture_main_menu(cpu, &view, menu_capture_pass::after_draw);
+                view.keyboard_prompts = startup.input.keyboard_prompts;
                 if (startup.input.menu_pad.mouse_mode) {
                     view.corner_focus = false;
                     view.focus.corners = {};

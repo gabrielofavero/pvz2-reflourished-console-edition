@@ -61,7 +61,7 @@ static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t boar
     view->owner = view->input_owner = board;
     auto &state = startup.gameplay_controller;
     if (view->gameplay.camel_matching) {
-        if (game_controller_prompts(startup.input))
+        if (game_controller_prompts(startup.input) || startup.input.keyboard_prompts)
             gameplay_present_camel(cpu, *view, state, source, dest, after_draw);
     } else {
         gameplay_capture_mowers(cpu, view, source, dest);
@@ -120,6 +120,56 @@ static int gameplay_cancel_preview(void *cpu, game_gameplay_controller &state)
     if (!state.preview_seed) return 1;
     state.preview_seed = 0;
     return gameplay_apply_plant(cpu, state.board, state.seed, state.column, state.row, GAME_PLAY_CANCEL);
+}
+
+static bool gameplay_collect_with_key(void *cpu)
+{
+    const uint64_t move = map_call_entry(GAME_COLLECT_POINTER);
+    if (!move) return true;
+    uint64_t handles[gameplay_max_pickups];
+    unsigned count = 0;
+    if (!gameplay_visit_pickups(cpu, [&](uint64_t object, uint64_t ref) {
+            if (!(menu_read_int(cpu, object + GAME_COLLECT_FLAGS) & GAME_COLLECT_LEVEL_REWARD) &&
+                gameplay_ordinary_pickup(menu_read_pointer(cpu, object) - kGuestModules[2].base))
+                handles[count++] = menu_read_pointer(cpu, ref);
+            return true;
+        })) return false;
+    // Collection can mutate the pool. Resolve each handle after the iterator closes.
+    const float scale = gameplay_native.grid.app_scale;
+    for (unsigned i = 0; i < count; ++i) {
+        const uint64_t object = menu_reflected_object(cpu, startup_guest_ptr(cpu, handles + i));
+        int32_t bounds[4];
+        if (gameplay_pickup_available(cpu, object) && gameplay_pickup_bounds(cpu, object, bounds) &&
+            !gameplay_pointer_event(cpu, move, object, GAME_TOUCH_MOVE,
+                                    (int)((bounds[0] + bounds[2] * 0.5f) * scale),
+                                    (int)((bounds[1] + bounds[3] * 0.5f) * scale))) return false;
+    }
+    return true;
+}
+
+static bool gameplay_keyboard_action(void *cpu, const game_menu_view &view, const game_menu_pad &pad,
+                                     unsigned keys)
+{
+    for (unsigned key = 0; key < GAME_KEY_COLLECT; ++key) {
+        if (!(keys & (1u << key))) continue;
+        const auto bounds = game_play_key_bounds(view, key);
+        if (bounds.w <= 0 || bounds.h <= 0) continue;
+        // Send the same native tap as a mouse or touch selection. A packet or tool
+        // can then remain in hand for the player's next click on the lawn.
+        auto &state = startup.gameplay_controller;
+        gameplay_cancel_touch(pad.time);
+        if (!gameplay_cancel_preview(cpu, state)) return false;
+        state.pointer_active = true;
+        for (const unsigned action : {GAME_TOUCH_DOWN, GAME_TOUCH_UP}) {
+            auto *event = game_input_push(&startup.input, GAME_INPUT_TOUCH, action);
+            event->x = event->previous_x = (int)(bounds.x + bounds.w * 0.5f);
+            event->y = event->previous_y = (int)(bounds.y + bounds.h * 0.5f);
+            event->time = pad.time;
+        }
+        startup.menu_activity = 1;
+        return true;
+    }
+    return !(keys & (1u << GAME_KEY_COLLECT)) || gameplay_collect_with_key(cpu);
 }
 
 static bool gameplay_toss_zombie(void *cpu, uint64_t power, const game_gameplay_controller &state)
@@ -191,7 +241,8 @@ static int gameplay_update_level_reward(void *cpu, const game_menu_view &view, c
     }
     gameplay_leave_camel(state, play);
     if (startup.input.count) state.pointer_active = true;
-    if (pad.mouse_mode || !pad.enabled || startup.input.count || !gameplay_pickup_available(cpu, play.reward)) {
+    if (pad.mouse_mode || !pad.enabled || startup.input.pointer_busy || startup.input.count ||
+        !gameplay_pickup_available(cpu, play.reward)) {
         gameplay_suspend(state);
         return 1;
     }
@@ -218,8 +269,21 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     auto &state = startup.gameplay_controller;
     const auto &board = view.gameplay;
     if (board.level_won) return gameplay_update_level_reward(cpu, view, pad, intent.pressed);
-    const bool pointer_active = startup.input.count != 0;
+    const bool pointer_active = startup.input.pointer_busy || startup.input.count != 0;
     const bool mouse_active = startup.input.menu_mouse.active;
+    if (pad.enabled && !pointer_active && startup.input.keyboard_shortcuts)
+        return gameplay_keyboard_action(cpu, view, pad, startup.input.keyboard_shortcuts);
+    if (pad.key_pressed & (1u << GAME_MENU_B)) {
+        // Escape closes a held native tool or pauses the lawn. Controller B
+        // retains its shovel and tool-cancel actions.
+        if (board.tool_active && pad.enabled && !pointer_active) {
+            const auto cursor = menu_read_pointer(cpu, board.board + PLAY_BOARD_PENDING_CURSOR);
+            const auto cancel = map_call_entry(PLAY_CURSOR_CANCEL);
+            const unsigned long long args[] = {cursor};
+            if (cursor && cancel) return !startup_guest_callback_parallel(cpu, cancel, args, 1);
+        }
+        intent.pressed = (intent.pressed & ~(1u << GAME_MENU_B)) | (1u << GAME_MENU_MENU);
+    }
     if (board.camel_matching) {
         if (state.board != board.board) {
             state = {};
@@ -228,6 +292,7 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
             state.row = board.rows / 2;
             state.aim_x = state.column + 0.5f;
             state.aim_y = state.row + 0.5f;
+            state.pointer_active = startup.input.keyboard_prompts;
         }
         if (mouse_active && !gameplay_collect_near_mouse(cpu, view, state, pad.time)) return 0;
         if (pad.mouse_mode || !pad.enabled || pointer_active) {
@@ -278,10 +343,10 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         gameplay_suspend(state);
         return 1;
     }
-    const auto input = gameplay_read_input(state, board, pad, intent.pressed, pointer_active);
+    const auto input = gameplay_read_input(state, board, pad, intent.pressed, pointer_active, startup.input.keyboard_prompts);
     if (mouse_active && !gameplay_collect_near_mouse(cpu, view, state, pad.time)) return 0;
     if (input.activity) startup.menu_activity = 1;
-    if (!pad.enabled || startup.input.count) {
+    if (!pad.enabled || pointer_active || startup.input.count) {
         gameplay_cancel_touch(pad.time);
         return gameplay_cancel_preview(cpu, state);
     }

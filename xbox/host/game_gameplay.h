@@ -4,10 +4,22 @@
 
 enum { GAME_PLAY_SEEDS = 16, GAME_PLAY_LANES = 8, GAME_PLAY_POWERS = 3 };
 enum { GAME_PLAY_PREVIEW, GAME_PLAY_PLANT, GAME_PLAY_CANCEL, GAME_PLAY_USE_TOOL };
+enum {
+    GAME_KEY_SEED_1, GAME_KEY_SEED_2, GAME_KEY_SEED_3, GAME_KEY_SEED_4,
+    GAME_KEY_SEED_Q, GAME_KEY_SEED_W, GAME_KEY_SEED_E, GAME_KEY_SEED_R, GAME_KEY_SEED_5, GAME_KEY_SEED_T,
+    GAME_KEY_SHOVEL, GAME_KEY_FAST_FORWARD, GAME_KEY_PLANT_FOOD,
+    GAME_KEY_POWER_Z, GAME_KEY_POWER_X, GAME_KEY_POWER_C, GAME_KEY_COLLECT, GAME_PLAY_KEYS,
+};
+
+inline constexpr const wchar_t *game_play_key_labels[GAME_KEY_COLLECT] = {
+    L"1", L"2", L"3", L"4", L"Q", L"W", L"E", L"R", L"5", L"T",
+    L"S", L"Tab", L"F", L"Z", L"X", L"C",
+};
 
 typedef struct {
     uint64_t board, reward, power_toss, power_snowball;
     game_menu_rect lawn, seeds[GAME_PLAY_SEEDS], mowers[GAME_PLAY_LANES];
+    game_menu_rect keyboard_hud[GAME_KEY_COLLECT - GAME_KEY_SHOVEL];
     uint64_t seed_ids[GAME_PLAY_SEEDS];
     unsigned columns, rows, seed_count, seed_ready, mower_lanes, power_index, power_mask;
     unsigned seed_native_focus;

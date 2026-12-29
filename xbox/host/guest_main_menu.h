@@ -335,7 +335,7 @@ static void menu_capture_focus(game_menu_view *view, game_menu_rect clip)
         }
     }
     const auto &mouse = startup.input.menu_mouse;
-    if (mouse.active) {
+    if (mouse.active && !mouse.native) {
         focus.selected = 0;
         for (unsigned slot = 1; slot < GAME_MENU_FOCUS_SLOTS; ++slot) {
             const auto &target = focus.nodes[slot].target;
@@ -1038,7 +1038,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
         view->screen = "keyboard";
         return;
     }
-    view->collect_info_art = pass == menu_capture_pass::before_draw;
+    view->collect_info_art = pass == menu_capture_pass::before_draw && !startup.input.keyboard_prompts;
     __try {
         const uint64_t title = menu_visible_title(cpu);
         const uint64_t app = menu_read_pointer(cpu,
@@ -1461,9 +1461,10 @@ static void startup_capture_menu_highlight(void *cpu, const game_menu_view &view
          startup.menu_selection_group != GAME_MENU_LIST_ARCADE_HUB)) return;
     if (view.selection_group != startup.menu_selection_group) return;
     const auto &mouse = startup.input.menu_mouse;
-    const unsigned row = mouse.active ? game_menu_hover_row(view, mouse.x, mouse.y) :
+    const bool hover_focus = mouse.active && !mouse.native;
+    const unsigned row = hover_focus ? game_menu_hover_row(view, mouse.x, mouse.y) :
         game_menu_row_index(&view, startup.menu_selections[view.selection_group].selected);
-    if (view.selection_group == GAME_MENU_LIST_ARCADE_HUB && mouse.active) {
+    if (view.selection_group == GAME_MENU_LIST_ARCADE_HUB && hover_focus) {
         arcade_show_focus(cpu, view, row);
         return;
     }
@@ -1531,12 +1532,14 @@ static int startup_update_main_menu(void *cpu)
     startup.input.pause_requested = false;
     startup.menu_activity = 0;
     startup.menu_announcement_step = startup.menu_announcement_select = 0;
-    const game_menu_pad *pad = &startup.input.menu_pad;
+    game_menu_pad frame_pad = startup.input.menu_pad;
+    const game_menu_pad *pad = &frame_pad;
     if (!pause_requested && !pad->device && !startup.input.menu_mouse.active && !startup.menu_touch.widget &&
         !startup.menu_announcements && !startup.map_events_owner &&
         !startup.gameplay_controller.input_active &&
         !startup.gameplay_controller.preview_seed && !startup.gameplay_power_touch) {
         startup.menu_edges.device = 0;
+        startup.menu_deferred = {};
         startup.level_map_owner = 0;
         startup.chooser_pending_remove = 0;
         chooser_clear_plant_focus();
@@ -1545,23 +1548,57 @@ static int startup_update_main_menu(void *cpu)
         return 1;
     }
     const auto &mouse = startup.input.menu_mouse;
-    if (mouse.active && startup.chooser_bank_owner) {
+    const bool hover_focus = mouse.active && !mouse.native;
+    if (hover_focus && startup.chooser_bank_owner) {
         chooser_clear_bank_focus();
         startup.chooser_pending_remove = 0;
     }
     game_menu_view view;
     startup_capture_main_menu(cpu, &view);
-    if (mouse.active) {
+    if (hover_focus) {
         const unsigned row = game_menu_hover_row(view, mouse.x, mouse.y);
         startup.menu_selection_group = view.selection_group;
         if (row < view.row_count)
             startup.menu_selections[view.selection_group] = {view.scroll_widget, view.rows[row].id, view.scroll};
     }
-    const game_menu_intent intent = game_menu_read_pad(&startup.menu_edges, pad, view.input_owner);
+    game_menu_intent intent = game_menu_read_pad(&startup.menu_edges, pad, view.input_owner);
     // Only the live lawn's Pause control can handle a focus loss. Menu also resumes
     // from the pause dialog, so never inject it into the controller button mask.
     const auto *pause = pause_requested && view.gameplay.board && !view.gameplay.level_won && !view.modal
         ? menu_target(&view, 0, 1u << GAME_MENU_MENU) : nullptr;
+    auto &deferred = startup.menu_deferred;
+    if (!pad->enabled || deferred.owner != view.input_owner || deferred.device != pad->device)
+        deferred = {};
+    if (pad->enabled && view.input_owner && !view.map_events.open && !view.announcements) {
+        // The guest has one touch stream. Let a physical gesture finish before
+        // dispatching new shortcuts, and discard them if its release changes screens.
+        if (startup.input.pointer_busy || startup.input.count) {
+            deferred.owner = view.input_owner;
+            deferred.device = pad->device;
+            deferred.pressed |= intent.pressed;
+            deferred.key_pressed |= pad->key_pressed & ((1u << GAME_MENU_BUTTONS) - 1);
+            deferred.keyboard_shortcuts |= startup.input.keyboard_shortcuts;
+            if (intent.step) deferred.step = intent.step;
+            if (intent.adjust) deferred.adjust = intent.adjust;
+        } else {
+            intent.pressed |= deferred.pressed;
+            frame_pad.buttons |= deferred.key_pressed;
+            frame_pad.key_pressed |= deferred.key_pressed;
+            startup.input.keyboard_shortcuts |= deferred.keyboard_shortcuts;
+            unsigned directions = 0;
+            if (!intent.step && deferred.step) {
+                intent.step = deferred.step;
+                directions |= deferred.step < 0 ? GAME_MENU_UP : GAME_MENU_DOWN;
+            }
+            if (!intent.adjust && deferred.adjust) {
+                intent.adjust = deferred.adjust;
+                directions |= deferred.adjust < 0 ? GAME_MENU_LEFT : GAME_MENU_RIGHT;
+            }
+            frame_pad.buttons |= directions;
+            frame_pad.key_pressed |= directions;
+            deferred = {};
+        }
+    }
     auto &touch = startup.menu_touch;
     if (touch.widget) {
         if (pause && touch.widget == pause->widget && touch.owner == view.input_owner)
@@ -1613,7 +1650,7 @@ static int startup_update_main_menu(void *cpu)
         if (!menu_update_gameplay(cpu, view, *pad, intent)) return 0;
         if (pause) {
             // Drain any cancelled lawn gesture before starting the native tap.
-            if (startup.input.count) {
+            if (startup.input.pointer_busy || startup.input.count) {
                 startup.input.pause_requested = true;
             } else {
                 startup.menu_tap_owner = view.input_owner;
@@ -1629,14 +1666,22 @@ static int startup_update_main_menu(void *cpu)
     gameplay_suspend(startup.gameplay_controller);
     if (!gameplay_cancel_preview(cpu, startup.gameplay_controller)) return 0;
     if (!view.modal || view.selection_group == GAME_MENU_LIST_CHOOSER) startup.gameplay_controller = {};
-    if (!pad->mouse_mode && view.zen.scene && (!view.modal || view.zen.shop)) {
+    if (!pad->mouse_mode && !startup.input.pointer_busy && view.zen.scene && (!view.modal || view.zen.shop)) {
         const unsigned shortcuts = intent.pressed & ~(1u << GAME_MENU_A);
         if (menu_update_zen(cpu, view, *pad, shortcuts ? shortcuts : intent.pressed)) return 1;
     } else {
         startup.zen_cursor.input_active = startup.zen_shop_cursor.input_active = false;
         if (!view.zen.scene && !view.modal) startup.zen_scene = startup.zen_shop = 0;
     }
-    if (startup.input.count || !view.owner || !pad->enabled || (mouse.active && !pad->mouse_mode)) return 1;
+    if (startup.input.pointer_busy || startup.input.count || !pad->enabled) return 1;
+    if (!view.owner || (!view.target_count && !view.row_count && !view.focus.selected && !view.map)) {
+        const unsigned keys = frame_pad.key_pressed;
+        if (keys & ((1u << GAME_MENU_A) | (1u << GAME_MENU_B))) {
+            const unsigned key = keys & (1u << GAME_MENU_B) ? GAME_KEY_BACK : GAME_KEY_ENTER;
+            if (auto *event = game_input_push(&startup.input, GAME_INPUT_KEY, key)) event->time = pad->time;
+        }
+        return 1;
+    }
     if (view.map_popup && (intent.pressed & (1u << GAME_MENU_B))) {
         map_dismiss_popup(cpu, view.map_popup);
         return 1;
@@ -1722,7 +1767,7 @@ static int startup_update_main_menu(void *cpu)
     float delta = 0;
     if (view.free_scroll) {
         delta = intent.scroll * 650;
-        if (view.scroll_with_dpad && !delta) delta = intent.step * 60.0f;
+        if ((view.scroll_with_dpad || startup.input.keyboard_prompts) && !delta) delta = intent.step * 60.0f;
     } else if (view.selection_group) {
         const uint64_t next = game_menu_step(&view, selected, intent.step);
         const unsigned row = game_menu_row_index(&view, next);

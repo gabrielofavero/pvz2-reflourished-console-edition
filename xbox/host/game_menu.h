@@ -165,7 +165,7 @@ typedef struct {
     game_menu_focus focus;
     unsigned target_count, row_count;
     unsigned hidden_info_count;
-    bool collect_info_art;
+    bool collect_info_art, keyboard_prompts;
     game_menu_rect viewport, scrollbar;
     game_menu_target chooser_header_hint;
     uint64_t chooser_bank_slot;
@@ -198,6 +198,7 @@ typedef struct {
     float x;
     float right_y;
     bool mouse_mode;
+    unsigned key_pressed;
 } game_menu_pad;
 
 typedef struct {
@@ -242,6 +243,14 @@ static inline bool game_menu_hit(game_menu_rect bounds, int x, int y)
            x < bounds.x + bounds.w && y < bounds.y + bounds.h;
 }
 
+static inline game_menu_rect game_play_key_bounds(const game_menu_view &view, unsigned key)
+{
+    const auto &board = view.gameplay;
+    if (key < GAME_KEY_SHOVEL)
+        return key < board.seed_count ? game_menu_clip(view.surface, board.seeds[key]) : game_menu_rect{};
+    return key < GAME_KEY_COLLECT ? board.keyboard_hud[key - GAME_KEY_SHOVEL] : game_menu_rect{};
+}
+
 static inline unsigned game_menu_hover_row(const game_menu_view &view, int x, int y)
 {
     for (unsigned i = view.row_count; i > 0; --i)
@@ -249,7 +258,7 @@ static inline unsigned game_menu_hover_row(const game_menu_view &view, int x, in
     return view.row_count;
 }
 
-static inline int game_menu_repeat(int direction, int reset, double now, int *previous, double *repeat_at)
+static constexpr int game_menu_repeat(int direction, int reset, double now, int *previous, double *repeat_at)
 {
     int step = 0;
     if (reset || !direction) {
@@ -262,8 +271,8 @@ static inline int game_menu_repeat(int direction, int reset, double now, int *pr
     return step;
 }
 
-static inline game_menu_intent game_menu_read_pad(game_menu_edges *edges, const game_menu_pad *pad,
-                                                  uint64_t owner)
+static constexpr game_menu_intent game_menu_read_pad(game_menu_edges *edges, const game_menu_pad *pad,
+                                                     uint64_t owner)
 {
     const float deadzone = 0.30f;
     const float axis = pad->y > deadzone ? (pad->y - deadzone) / (1 - deadzone) :
@@ -297,6 +306,20 @@ static inline game_menu_intent game_menu_read_pad(game_menu_edges *edges, const 
             if (edges->stick_armed) intent.scroll = -elapsed * axis;
             if (edges->right_stick_armed) intent.right_scroll = -elapsed * right_axis;
         }
+    }
+    if (owner && pad->enabled && !pad->mouse_mode) {
+        // Fresh keyboard presses also work on the first frame of a screen or
+        // without a connected pad. Only the held state survives into later frames.
+        const unsigned keys = pad->key_pressed;
+        if (keys & (GAME_MENU_UP | GAME_MENU_DOWN)) {
+            intent.step = down - up;
+            edges->repeat_at = pad->time + 0.36;
+        }
+        if (keys & (GAME_MENU_LEFT | GAME_MENU_RIGHT)) {
+            intent.adjust = right - left;
+            edges->horizontal_repeat_at = pad->time + 0.36;
+        }
+        intent.pressed |= keys & ((1u << GAME_MENU_BUTTONS) - 1);
     }
     edges->owner = pad->enabled ? owner : 0;
     edges->device = pad->device;

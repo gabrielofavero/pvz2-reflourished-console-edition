@@ -76,6 +76,7 @@ class GameSurfaceOverlay {
     Image mouse_{}, corner_{}, lawn_arrow_{}, buttons_[GAME_MENU_BUTTONS]{};
     Image footer_[3]{}, events_label_{}, events_stick_{}, loading_{}, unavailable_{}, rail_label_{};
     Image almanac_scroll_label_{}, right_stick_press_{}, dpad_left_{}, dpad_right_{};
+    Image keyboard_labels_[GAME_KEY_COLLECT]{};
     AnnouncementDownload announcement_download_;
     std::vector<Banner> banners_;
     unsigned banner_ = 0;
@@ -185,7 +186,7 @@ class GameSurfaceOverlay {
         quad({x, y, h * image.width / image.height, h}, width, height);
     }
 
-    void draw_announcements(const game_menu_rect &surface, int width, int height) const
+    void draw_announcements(const game_menu_rect &surface, bool keyboard, int width, int height) const
     {
         glUniform1i(mode_, fill);
         glUniform4f(tint_, 0, 0, 0, 0.68f);
@@ -229,6 +230,7 @@ class GameSurfaceOverlay {
 
         glUniform1i(mode_, sprite);
         glUniform4f(tint_, 1, 1, 1, 1);
+        if (keyboard) return;
         const float glyph = surface.h * 0.039f;
         const float y = surface.y + surface.h * 0.938f;
         for (unsigned i = 0; i < _countof(game_announcement_footer); ++i) {
@@ -242,7 +244,7 @@ class GameSurfaceOverlay {
 
     void prompt(const game_menu_view &view, const game_menu_target &target, int width, int height) const
     {
-        if (!target.enabled || target.hide_prompt || target.button >= GAME_MENU_BUTTONS) return;
+        if (view.keyboard_prompts || !target.enabled || target.hide_prompt || target.button >= GAME_MENU_BUTTONS) return;
         const auto &line = view.inline_label;
         if (line.kind && line.kind == target.inline_glyph && line.widget == target.widget &&
             line.button == target.button) return;
@@ -472,14 +474,15 @@ class GameSurfaceOverlay {
             quad({x, y, d, d}, width, height);
             const float glyph = d * 0.57f;
             glUniform4f(tint_, 1, 1, 1, 1);
-            draw_glyph_ink(GAME_MENU_B, {x + (d - glyph) * 0.5f, y + (d - glyph) * 0.5f, glyph, glyph},
-                           view.surface, width, height);
+            if (!view.keyboard_prompts)
+                draw_glyph_ink(GAME_MENU_B, {x + (d - glyph) * 0.5f, y + (d - glyph) * 0.5f, glyph, glyph},
+                               view.surface, width, height);
             glUniform1i(mode_, sprite);
         } else if (board.show_cursor) {
             draw_lawn_arrow(board, width, height);
         }
 
-        if (board.rail_hint || board.seed_count) {
+        if (!view.keyboard_prompts && (board.rail_hint || board.seed_count)) {
             const auto &surface = view.surface;
             const float glyph = surface.h * 0.029f;
             const float x = surface.x + glyph * 0.58f;
@@ -495,6 +498,26 @@ class GameSurfaceOverlay {
                 label(rail_label_, x + glyph * 1.08f, rail_y + glyph * 0.13f, glyph * 0.74f, width, height);
             }
         }
+    }
+
+    void draw_keyboard_labels(const game_menu_view &view, int width, int height) const
+    {
+        for (unsigned key = 0; key < GAME_KEY_COLLECT; ++key) {
+            const auto &image = keyboard_labels_[key];
+            const auto bounds = game_play_key_bounds(view, key);
+            if (!image.texture || bounds.w <= 0 || bounds.h <= 0) continue;
+            const float h = std::min(bounds.h * 0.52f, bounds.w * image.height / image.width);
+            const float w = h * image.width / image.height;
+            const float inset = std::min(bounds.h * 0.08f, bounds.w - w);
+            const float x = key == GAME_KEY_PLANT_FOOD ? bounds.x : bounds.x + bounds.w - w - inset;
+            const float y = bounds.y + (key == GAME_KEY_SHOVEL || key == GAME_KEY_PLANT_FOOD ? bounds.h - h : 0);
+            const float shadow = std::max(1.0f, h * 0.045f);
+            glUniform4f(tint_, 0.08f, 0.06f, 0.02f, 1);
+            label(image, x + shadow, y + shadow, h, width, height);
+            glUniform4f(tint_, 1, 0.89f, 0.20f, 1);
+            label(image, x, y, h, width, height);
+        }
+        glUniform4f(tint_, 1, 1, 1, 1);
     }
 
 public:
@@ -610,6 +633,10 @@ public:
         right_stick_press_ = load(L"Assets\\Buttons\\20 Right Stick Press.png");
         dpad_left_ = load(L"Assets\\Buttons\\06 D-pad Left.png");
         dpad_right_ = load(L"Assets\\Buttons\\07 D-pad Right.png");
+        for (unsigned key = 0; key < GAME_KEY_COLLECT; ++key) {
+            const auto path = std::wstring(L"Assets\\Keys\\") + game_play_key_labels[key] + L".png";
+            keyboard_labels_[key] = load(path.c_str());
+        }
         events_label_ = load(L"Assets\\MapEvents.png");
         almanac_scroll_label_ = load(L"Assets\\AlmanacScrollDetails.png");
         loading_ = load(L"Assets\\AnnouncementsLoading.png");
@@ -689,7 +716,8 @@ public:
                         !view.inline_label.kind && !view.profile_pencil_label.kind &&
                         !view.map_popup_label.kind && !view.narration_glyphs.actor &&
                         !view.gameplay.show_cursor && !view.gameplay.food_holding && !view.gameplay.shovel_holding &&
-                        !view.zen.show_cursor && !view.chooser_header_hint.enabled)) return;
+                        !view.zen.show_cursor && !view.chooser_header_hint.enabled &&
+                        !(view.keyboard_prompts && view.gameplay.board))) return;
         int previous_framebuffer, previous_viewport[4], previous_program, previous_vertices;
         int previous_active_texture, previous_texture, factors[4], equations[2];
         unsigned char mask[4];
@@ -726,11 +754,12 @@ public:
         glBindVertexArrayOES(vertices_);
         glUniform1i(mode_, sprite);
         glUniform4f(tint_, 1, 1, 1, 1);
-        if (view.announcements) draw_announcements(view.surface, width, height);
+        if (view.announcements) draw_announcements(view.surface, view.keyboard_prompts, width, height);
         if (view.map_events.open) draw_map_events(view, width, height);
-        else if (view.map) draw_map_legend(view, width, height);
-        if (view.almanac.scroll_details) draw_almanac_legend(view.surface, width, height);
+        else if (view.map && !view.keyboard_prompts) draw_map_legend(view, width, height);
+        if (view.almanac.scroll_details && !view.keyboard_prompts) draw_almanac_legend(view.surface, width, height);
         if (view.gameplay.board) draw_gameplay(view, time, width, height);
+        if (view.gameplay.board && view.keyboard_prompts) draw_keyboard_labels(view, width, height);
         if (view.zen.show_cursor) {
             game_menu_row focus{};
             focus.bounds = view.zen.cell;
@@ -767,7 +796,7 @@ public:
         for (const auto &glyph : view.narration_glyphs.lines)
             if (glyph.kind) draw_glyph_ink(glyph.button, glyph.bounds, glyph.clip, width, height);
         const auto &header_hint = view.chooser_header_hint;
-        if (header_hint.enabled)
+        if (header_hint.enabled && !view.keyboard_prompts)
             draw_glyph_ink(header_hint.button, header_hint.bounds, header_hint.hit_bounds, width, height);
         if (cursor) {
             const float size = 40.0f * height / 1080.0f;

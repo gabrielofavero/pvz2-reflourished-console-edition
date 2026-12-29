@@ -83,7 +83,9 @@ static void startup_capture_button_focus(void *cpu, const game_menu_view &view, 
     startup.menu_empty_heart_widget = 0;
     startup.menu_pause_volume_label = 0;
     const auto &mouse = startup.input.menu_mouse;
-    if (!startup.menu_native_button_draw || (!startup.input.menu_pad.enabled && !mouse.active) || startup.keyboard) return;
+    const bool hover_focus = mouse.active && !mouse.native;
+    if (!startup.menu_native_button_draw ||
+        (!startup.input.menu_pad.enabled && !game_controller_prompts(startup.input) && !hover_focus) || startup.keyboard) return;
 
     const auto &focus = view.focus;
     if (focus.group == GAME_MENU_FOCUS_PAUSE && focus.nodes[focus.selected].slider) {
@@ -109,14 +111,14 @@ static void startup_capture_button_focus(void *cpu, const game_menu_view &view, 
 
     const game_menu_target *target = nullptr;
     for (unsigned i = 0; i < view.target_count; ++i) {
-        if (view.targets[i].enabled && (mouse.active ?
+        if (view.targets[i].enabled && (hover_focus ?
             game_menu_hit(view.targets[i].hit_bounds, mouse.x, mouse.y) : view.targets[i].selected_face)) {
             target = &view.targets[i];
             break;
         }
     }
     if (!target) {
-        const unsigned row = mouse.active && view.selection_group == GAME_MENU_LIST_PROFILES ?
+        const unsigned row = hover_focus && view.selection_group == GAME_MENU_LIST_PROFILES ?
             game_menu_hover_row(view, mouse.x, mouse.y) : game_menu_row_index(&view, selected);
         if (row < view.row_count && view.rows[row].action.enabled && view.rows[row].action.selected_face)
             target = &view.rows[row].action;

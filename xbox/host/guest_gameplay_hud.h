@@ -115,6 +115,8 @@ static void gameplay_capture_food(void *cpu, game_menu_view *view, const int32_t
         auto target = gameplay_hud_target(food, GAME_MENU_Y, menu_surface_bounds(leaf, source, dest));
         target.anchor = GAME_MENU_SHOVEL_PROMPT;
         menu_register_control(view, target, view->surface);
+        view->gameplay.keyboard_hud[GAME_KEY_PLANT_FOOD - GAME_KEY_SHOVEL] =
+            game_menu_clip(view->surface, target.bounds);
     }
 
     game_menu_rect buy;
@@ -160,6 +162,10 @@ static void gameplay_capture_powers(void *cpu, game_menu_view *view, const int32
     auto &board = view->gameplay;
     board.power_mask = (1u << size) - 1;
     board.power_index = selected < size ? selected : 0;
+    for (unsigned i = 0; i < size; ++i)
+        if (!menu_flag(cpu, actions[i].widget, GAME_HUD_POWER_DISABLED))
+            board.keyboard_hud[GAME_KEY_POWER_Z - GAME_KEY_SHOVEL + i] =
+                game_menu_clip(view->surface, actions[i].bounds);
     const auto &action = actions[board.power_index];
     // During Last Stand preparation the visible start button owns X.
     if (!gameplay_hud_shortcut(*view, 1u << GAME_MENU_X) &&
@@ -206,7 +212,14 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
         if (control.button == GAME_MENU_MENU || control.button == GAME_MENU_VIEW)
             target.anchor = GAME_MENU_BOARD_CORNER;
         menu_register_control(view, target, view->surface);
-        if (control.button == GAME_MENU_B) view->gameplay.shovel_enabled = target.enabled;
+        if (control.button == GAME_MENU_B) {
+            view->gameplay.shovel_enabled = target.enabled;
+            view->gameplay.keyboard_hud[GAME_KEY_SHOVEL - GAME_KEY_SHOVEL] =
+                game_menu_clip(view->surface, target.bounds);
+        }
+        if (control.button == GAME_MENU_VIEW)
+            view->gameplay.keyboard_hud[GAME_KEY_FAST_FORWARD - GAME_KEY_SHOVEL] =
+                game_menu_clip(view->surface, target.bounds);
     }
     if (view->gameplay.camel_matching) return;
     gameplay_capture_food(cpu, view, source, dest);
@@ -218,7 +231,8 @@ static void gameplay_capture_hud(void *cpu, game_menu_view *view, const int32_t 
         menu_has_type(cpu, cursor, GAME_HUD_LAUNCHER_CURSOR) ||
         menu_has_type(cpu, cursor, GAME_HUD_ESCAPE_ROOT_CURSOR);
     view->gameplay.tool_active = view->gameplay.aiming_plant || menu_has_type(cpu, cursor, GAME_HUD_SHOVEL_CURSOR) ||
-                                 menu_has_type(cpu, cursor, GAME_HUD_FOOD_CURSOR);
+                                 menu_has_type(cpu, cursor, GAME_HUD_FOOD_CURSOR) ||
+                                 menu_has_type(cpu, cursor, PLAY_CURSOR_PLANT);
     if (board) {
         const unsigned long long board_args[] = {board};
         const uint64_t module = menu_query(cpu, GAME_HUD_BOARD_POWER_MODULE, board_args, 1);
