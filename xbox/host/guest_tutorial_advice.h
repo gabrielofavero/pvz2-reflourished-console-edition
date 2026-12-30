@@ -8,6 +8,7 @@ enum {
     PLAY_ADVICE_CREATE = 0x142eaac, PLAY_ADVICE_DESTROY = 0x142eaec, PLAY_ADVICE_SET = 0x142ec4c,
     PLAY_ADVICE_UPDATE = 0x142f4e4, PLAY_ADVICE_DRAW = 0x142f610,
     PLAY_BOARD_ADVICE_DRAW_RETURN = 0xab9bf8, PLAY_ADVICE_LABEL_RETURN = 0x142fd74,
+    PLAY_ADVICE_TRANSLATE_RETURN = 0x142ecd4,
     PLAY_ADVICE_BOTTOM_FIVE_SECONDS = 9, PLAY_ADVICE_CAMEL_READY = 25, PLAY_ADVICE_CAMEL_MATCH = 27,
 };
 
@@ -18,10 +19,9 @@ static constexpr gameplay_advice_instruction tutorial1_plant_seed = {
     U"Drag a seed packet to the grass!", true,
 };
 static constexpr gameplay_advice_instruction tutorial1_drag_seed = {
-    U"[ADVICE_PLANTED_PEASHOOTER]", U"Nicely Done! You can also press {button} + {button} to toggle mouse,\n"
-    U"{button} or {button} to click and {button} {button} to change the sensibility",
+    U"[ADVICE_PLANTED_PEASHOOTER]", U"Nicely done! You can also press {button} + {button} to toggle mouse mode.",
     GAME_MENU_LS, U"Nicely done! You can also plant by tapping\r\nthe seed packet and then the lawn.", true,
-    {GAME_MENU_RS, GAME_MENU_A, GAME_MENU_RT, GAME_MENU_DPAD_LEFT_GLYPH, GAME_MENU_DPAD_RIGHT_GLYPH},
+    {GAME_MENU_RS},
 };
 
 static const gameplay_advice_instruction *gameplay_tutorial1_planting_instruction(std::u32string_view text)
@@ -34,11 +34,9 @@ static const gameplay_advice_instruction *gameplay_tutorial1_planting_instructio
 }
 
 static constexpr gameplay_advice_instruction camel_mouse_hint = {
-    {}, U"You can also press {button} + {button} to toggle mouse mode,\n"
-    U"{button} or {button} to click and {button} {button} to change the sensibility",
-    GAME_MENU_LS, U"You can also press LS + RS to toggle mouse mode,\r\n"
-    U"A or RT to click and D-pad left/right to change the sensibility", true,
-    {GAME_MENU_RS, GAME_MENU_A, GAME_MENU_RT, GAME_MENU_DPAD_LEFT_GLYPH, GAME_MENU_DPAD_RIGHT_GLYPH},
+    {}, U"Press {button} + {button} to toggle mouse mode.",
+    GAME_MENU_LS, U"Press LS + RS to toggle mouse mode.", true,
+    {GAME_MENU_RS},
 };
 
 static bool gameplay_advice_countdown_visible(void *cpu, uint64_t advice)

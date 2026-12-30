@@ -24,8 +24,9 @@ struct game_gameplay_controller : game_grid_cursor {
     unsigned seed, power;
     int preview_column, preview_row;
     int gesture_column, gesture_row;
+    unsigned gesture_button = GAME_MENU_BUTTONS;
     double hold_start, collect_at, shovel_start, food_start;
-    bool holding_mower, preview_ready, holding_food, mouse_mode, gesture_waiting;
+    bool holding_mower, preview_ready, holding_food, mouse_mode;
     float hold_progress, shovel_progress, food_progress;
 };
 
@@ -70,7 +71,7 @@ static inline void gameplay_suspend(game_gameplay_controller &state)
     gameplay_cancel_shovel(state);
     state.holding_food = false;
     state.food_progress = 0;
-    state.gesture_waiting = false;
+    state.gesture_button = GAME_MENU_BUTTONS;
     state.rail_direction = 0;
     state.rail_repeat_at = 0;
 }

@@ -146,13 +146,16 @@ static gameplay_coop_intent gameplay_coop_read(void *cpu, const game_menu_view &
     action.column = state.column;
     action.row = state.row;
     if (!pad.enabled || pad.mouse_mode || state.pointer_active) return action;
-    if (state.gesture_waiting && (state.column != state.gesture_column || state.row != state.gesture_row))
-        state.gesture_waiting = false;
-    if (board.power_active || board.tool_active) state.gesture_waiting = false;
-    else if ((pressed & (1u << GAME_MENU_RS)) && !startup.coop_touch[player].down && state.column >= 0) {
-        state.gesture_waiting = true;
-        state.gesture_column = state.column;
-        state.gesture_row = state.row;
+    if (board.power_active || board.tool_active ||
+        state.column != state.gesture_column || state.row != state.gesture_row)
+        state.gesture_button = GAME_MENU_BUTTONS;
+    if (!board.power_active && !board.tool_active && !startup.coop_touch[player].down) {
+        const unsigned button = gameplay_lawn_gesture_button(cpu, state.column, state.row, pressed);
+        if (button != GAME_MENU_BUTTONS) {
+            state.gesture_button = button;
+            state.gesture_column = state.column;
+            state.gesture_row = state.row;
+        }
     }
     if (board.seed_count) action.packet = board.seed_ids[state.seed];
     if (board.power_active || (board.tool_active && !other_tool) || action.column < 0) return action;
@@ -183,7 +186,7 @@ static gameplay_coop_intent gameplay_coop_read(void *cpu, const game_menu_view &
 }
 
 static bool gameplay_coop_gesture(void *cpu, const game_menu_view &view, const gameplay_coop_intent &action,
-                                  unsigned button)
+                                  unsigned button, bool power = false)
 {
     const unsigned player = action.player;
     const auto &pad = action.pad;
@@ -191,7 +194,7 @@ static bool gameplay_coop_gesture(void *cpu, const game_menu_view &view, const g
     auto &contact = startup.coop_touch[player];
     const auto &state = gameplay_coop_player(player);
     const bool own = contact.down && contact.board == board.board && contact.device == pad.device;
-    if (contact.down && (!own || contact.button != button || contact.cancel)) {
+    if (contact.down && (!own || contact.button != button || contact.power != power || contact.cancel)) {
         gameplay_coop_cancel_contact(player, pad.time);
         return true;
     }
@@ -199,7 +202,6 @@ static bool gameplay_coop_gesture(void *cpu, const game_menu_view &view, const g
         gameplay_coop_contact(player, GAME_TOUCH_UP, contact.x, contact.y, pad.time);
         return true;
     }
-    const bool power = button == GAME_MENU_A;
     const float col = game_grid_clamp(power ? state.aim_x : state.column + 0.5f, 0.05f, board.columns - 0.05f);
     const float row = game_grid_clamp(power ? state.aim_y : state.row + 0.5f, 0.05f, board.rows - 0.05f);
     const int x = (int)(board.lawn.x + col * board.lawn.w / board.columns);
@@ -223,6 +225,7 @@ static bool gameplay_coop_gesture(void *cpu, const game_menu_view &view, const g
         contact.device = pad.device;
         contact.board = board.board;
         contact.button = button;
+        contact.power = power;
         contact.started = pad.time;
         if (power && board.power_snowball)
             contact.snowball_time = menu_read_float(cpu, board.power_snowball + snowball_next_launch);
@@ -326,6 +329,9 @@ static bool gameplay_coop_commit(void *cpu, const game_menu_view &view, const ga
         return gameplay_collect_camel_drops(cpu, state, pad.time, token);
     }
     const auto pending = menu_read_pointer(cpu, board.board + PLAY_BOARD_PENDING_CURSOR);
+    const auto &contact = startup.coop_touch[action.player];
+    if (contact.down && !contact.power && !board.power_active)
+        return gameplay_coop_gesture(cpu, view, action, contact.button);
     if (pending && (board.tool_active || pending == coop.tool_cursor) &&
         (coop.tool_owner ? coop.tool_owner == pad.device : action.player == 0)) {
         if (action.pressed & (1u << GAME_MENU_B)) return gameplay_cancel_native_cursor(cpu, pending);
@@ -336,7 +342,7 @@ static bool gameplay_coop_commit(void *cpu, const game_menu_view &view, const ga
         if (coop.power_owner && coop.power_owner != pad.device) return true;
         if (board.power_toss)
             return action.column < 0 || !action.input.confirm || gameplay_toss_zombie(cpu, board.power_toss, state, token);
-        if (action.column >= 0) return gameplay_coop_gesture(cpu, view, action, GAME_MENU_A);
+        if (action.column >= 0) return gameplay_coop_gesture(cpu, view, action, GAME_MENU_A, true);
         gameplay_coop_cancel_contact(action.player, pad.time);
         return true;
     }
@@ -373,16 +379,19 @@ static bool gameplay_coop_commit(void *cpu, const game_menu_view &view, const ga
         done.rail = action.rail;
         return gameplay_move_rail_cart(cpu, board, state, action.rail, action.rail_step, token);
     }
-    const auto &contact = startup.coop_touch[action.player];
-    if (contact.down)
-        return gameplay_coop_gesture(cpu, view, action, GAME_MENU_RS);
-    // A right-stick gesture can open the singleton native tool. Let the
+    if (contact.down) {
+        gameplay_coop_cancel_contact(action.player, pad.time);
+        return true;
+    }
+    // A lawn gesture can open the singleton native tool. Let the
     // first contact resolve before sending the next player's queued press.
-    if (state.gesture_waiting && !pending && (!coop.tool_owner || coop.tool_owner == pad.device)) {
-        auto start = action;
-        start.pressed |= 1u << GAME_MENU_RS;
-        if (!gameplay_coop_gesture(cpu, view, start, GAME_MENU_RS)) return false;
-        if (contact.down) state.gesture_waiting = false;
+    if (state.gesture_button != GAME_MENU_BUTTONS) {
+        if (!pending && (!coop.tool_owner || coop.tool_owner == pad.device)) {
+            auto start = action;
+            start.pressed |= 1u << state.gesture_button;
+            if (!gameplay_coop_gesture(cpu, view, start, state.gesture_button)) return false;
+            if (contact.down) state.gesture_button = GAME_MENU_BUTTONS;
+        }
         return true;
     }
     if (!state.pointer_active && !gameplay_collect_near_aim(cpu, state, pad.time, state.aim_x, state.aim_y, token))

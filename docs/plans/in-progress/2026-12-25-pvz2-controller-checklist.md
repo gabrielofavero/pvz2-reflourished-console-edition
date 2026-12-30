@@ -49,3 +49,18 @@ Checked items cover controller input reviewed against the Reflourished 1.5.0 gue
 - [ ] Audit the complete Reflourished v1.5.0 roster for additional interactive plants and mod-specific behavior.
 
 > Scope: working checklist based on the discussed plants and mechanics, not an independently verified exhaustive Reflourished v1.5.0 audit. Verify version-specific behavior before implementation.
+
+## Touch wording audit
+
+Reviewed 200 gesture-word matches in the 30,509-entry shipped English catalog. The Pirate Seas Day 3 cannon lesson uses the native advice string lookup, and plant-card tooltips have a separate draw path. The controller copy covers the cannon lesson, the manual mower narration, and the Banana Launcher, Boom Balloon Flower, Coconut Cannon, Gatling Pea, Great Zucchini, Holly Barrier and Magnifying Grass cards. The earlier [tutorial coverage plan](../done/2026-12-17-controller-tutorial-coverage.md) lists the existing lesson routes and capture requirements.
+
+| Hint or mechanic | Controller coverage gap |
+| --- | --- |
+| Power Pinch | The controller lawn gesture supplies one contact. A controller action for the native pinch gesture still needs implementation. |
+| Solar Pea, Meteor Flower and Magic-shroom | Solar Pea switches firing modes, Meteor Flower arms and targets a tile, and Magic-shroom releases a charged tarot card. The dedicated A activation path does not identify these plants, and Meteor Flower's targeting cursor has no verified controller route. The generic right-stick touch remains available for investigation. |
+| Instant Recharge | The lawn's Y path applies Plant Food to plants. Spending it on a seed packet to refresh it has no dedicated controller action. The existing upgrade text explains the perk without assigning a button. |
+| N3XTUNIVERSE 31 rapid swipe | The existing hint refers to Power Toss, but this encounter's required swipe and outcome need verification on a controller. |
+| Avatar selection and Arena disconnect notices | The catalog contains “Tap to select” and touch-worded Exit instructions. The specific avatar selection and disconnect routes still need controller verification before assigning glyphs. |
+| Almanac usage and promotional descriptions | Their native rich-text surfaces still contain some touch wording. The inline substitutions in this pass cover the plant cards and tutorial paths. |
+
+Xbox gameplay and 1080p/4K captures for the changed hints remain open. Replay Pirate Seas Day 3 in controller and pointer modes, inspect the plant cards and mower narration, and compare the adjacent Pause, Fast Forward, shovel, Plant Food and narration-advance prompts with the accepted layouts.

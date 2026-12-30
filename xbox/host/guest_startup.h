@@ -564,7 +564,7 @@ typedef struct {
         unsigned button;
         double started;
         float snowball_time;
-        bool down, cancel, release;
+        bool down, cancel, release, power;
     } coop_touch[2];
     game_grid_cursor zen_cursor, zen_shop_cursor;
     uint64_t zen_scene, zen_shop, zen_sprout_bank_draw;
@@ -575,6 +575,7 @@ typedef struct {
     unsigned map_event_pointer;
     bool map_events_down;
     bool gameplay_power_touch;
+    bool gameplay_lawn_touch;
     int gameplay_touch_x, gameplay_touch_y;
     unsigned gameplay_touch_button;
     float snowball_launch_time;

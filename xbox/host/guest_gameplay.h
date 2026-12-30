@@ -62,6 +62,8 @@ static void menu_capture_gameplay(void *cpu, game_menu_view *view, uint64_t boar
     view->owner = view->input_owner = board;
     auto &state = startup.gameplay_controller;
     auto &play = view->gameplay;
+    const auto &pad = startup.input.menu_pad;
+    play.mouse_legend = pad.enabled && pad.mouse_mode && !view->modal;
     play.coop = startup.input.coop.secondary != 0;
     const auto &second = startup.gameplay_second;
     if (play.camel_matching) {
@@ -195,7 +197,16 @@ static bool gameplay_toss_zombie(void *cpu, uint64_t power, const game_gameplay_
                                   x + (int)(32 * scale), y - (int)(32 * scale), token);
 }
 
-static void gameplay_update_touch_at(const game_menu_pad &pad, unsigned button, bool pressed, bool down, int x, int y)
+static unsigned gameplay_lawn_gesture_button(void *cpu, int column, int row, unsigned pressed)
+{
+    constexpr unsigned buttons = (1u << GAME_MENU_A) | (1u << GAME_MENU_RS);
+    if (!(pressed & buttons) || column < 0 || row < 0) return GAME_MENU_BUTTONS;
+    const unsigned button = gameplay_manual_plant_at_cell(cpu, column, row) ? GAME_MENU_A : GAME_MENU_RS;
+    return pressed & (1u << button) ? button : GAME_MENU_BUTTONS;
+}
+
+static void gameplay_update_touch_at(const game_menu_pad &pad, unsigned button, bool pressed, bool down,
+                                     int x, int y, bool power = false)
 {
     if (startup.gameplay_power_touch) {
         if (!down) gameplay_touch(GAME_TOUCH_UP, x, y, pad.time);
@@ -203,17 +214,18 @@ static void gameplay_update_touch_at(const game_menu_pad &pad, unsigned button, 
             gameplay_touch(GAME_TOUCH_MOVE, x, y, pad.time);
     } else if (pressed && gameplay_touch(GAME_TOUCH_DOWN, x, y, pad.time)) {
         startup.gameplay_touch_button = button;
+        startup.gameplay_lawn_touch = !power;
     }
 }
 
 static void gameplay_update_board_touch(void *cpu, const game_gameplay_view &view, const game_menu_pad &pad,
-                                        unsigned button, bool pressed)
+                                        unsigned button, bool pressed, bool power = false)
 {
     bool down = (pad.buttons & (1u << button)) != 0;
     // Snowballs fire on the next guest update after touch-down. A quick tap
     // must survive that update, including the native delay between shots.
     constexpr unsigned next_launch_time = 0xf0;
-    if (button == GAME_MENU_A && view.power_snowball) {
+    if (power && view.power_snowball) {
         const float next = menu_read_float(cpu, view.power_snowball + next_launch_time);
         if (pressed && !startup.gameplay_power_touch) {
             startup.snowball_launch_time = next;
@@ -224,13 +236,13 @@ static void gameplay_update_board_touch(void *cpu, const game_gameplay_view &vie
         }
     }
     const auto &state = startup.gameplay_controller;
-    const float col = game_grid_clamp(button == GAME_MENU_A ? state.aim_x : state.column + 0.5f,
+    const float col = game_grid_clamp(power ? state.aim_x : state.column + 0.5f,
                                     0.05f, view.columns - 0.05f);
-    const float row = game_grid_clamp(button == GAME_MENU_A ? state.aim_y : state.row + 0.5f,
+    const float row = game_grid_clamp(power ? state.aim_y : state.row + 0.5f,
                                     0.05f, view.rows - 0.05f);
     const int x = (int)(view.lawn.x + col * view.lawn.w / view.columns);
     const int y = (int)(view.lawn.y + row * view.lawn.h / view.rows);
-    gameplay_update_touch_at(pad, button, pressed, down, x, y);
+    gameplay_update_touch_at(pad, button, pressed, down, x, y, power);
 }
 
 static int gameplay_update_level_reward(void *cpu, const game_menu_view &view, const game_menu_pad &pad,
@@ -373,13 +385,14 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         gameplay_rail_tile(cpu, board, state.column, state.row);
     const int direction = rail_available ? (intent.right_scroll > 0) - (intent.right_scroll < 0) : 0;
     const int rail_step = game_grid_repeat(direction, false, pad.time, state.rail_direction, state.rail_repeat_at);
-    if (startup.gameplay_power_touch && startup.gameplay_touch_button == GAME_MENU_RS) {
+    if (startup.gameplay_power_touch && startup.gameplay_lawn_touch) {
+        const unsigned button = startup.gameplay_touch_button;
         const auto &mouse = startup.input.menu_mouse;
         if (pad.mouse_mode)
-            gameplay_update_touch_at(pad, GAME_MENU_RS, false, (pad.buttons & (1u << GAME_MENU_RS)) != 0,
+            gameplay_update_touch_at(pad, button, false, (pad.buttons & (1u << button)) != 0,
                                      mouse.x, mouse.y);
         else
-            gameplay_update_board_touch(cpu, board, pad, GAME_MENU_RS, false);
+            gameplay_update_board_touch(cpu, board, pad, button, false);
         return 1;
     }
     if (input.feed && !board.power_active && !board.tool_active &&
@@ -418,7 +431,7 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
             gameplay_cancel_touch(pad.time);
             return !input.confirm || gameplay_toss_zombie(cpu, board.power_toss, state);
         }
-        gameplay_update_board_touch(cpu, board, pad, GAME_MENU_A, input.confirm);
+        gameplay_update_board_touch(cpu, board, pad, GAME_MENU_A, input.confirm, true);
         return 1;
     }
     gameplay_cancel_touch(pad.time);
@@ -450,16 +463,17 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
     if (board.tool_active)
         return !input.confirm || gameplay_apply_plant(cpu, board.board, state.seed, state.column, state.row, GAME_PLAY_USE_TOOL);
 
-    // The board handles right-stick taps and drags on usable plants and props.
-    if (intent.pressed & (1u << GAME_MENU_RS)) {
+    // A activates manual plants before the selected seed packet can claim the press.
+    const unsigned gesture = gameplay_lawn_gesture_button(cpu, column, row, intent.pressed & ~pad.key_pressed);
+    if (gesture != GAME_MENU_BUTTONS) {
         gameplay_cancel_shovel(state);
         if (!gameplay_cancel_preview(cpu, state)) return 0;
         if (pad.mouse_mode) {
             const auto &mouse = startup.input.menu_mouse;
             state.device = pad.device;
-            gameplay_update_touch_at(pad, GAME_MENU_RS, true, true, mouse.x, mouse.y);
+            gameplay_update_touch_at(pad, gesture, true, true, mouse.x, mouse.y);
         } else {
-            gameplay_update_board_touch(cpu, board, pad, GAME_MENU_RS, true);
+            gameplay_update_board_touch(cpu, board, pad, gesture, true);
         }
         return 1;
     }

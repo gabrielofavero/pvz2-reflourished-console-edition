@@ -72,6 +72,10 @@ SVC_ZEN_SPROUT_ART = 4109
 ZEN_SPROUT_BOUNDS_SITE = 0x7D6848
 ZEN_SPROUT_BOUNDS_NATIVE = 0x2A1503E4  # mov w4, w21
 SVC_ZEN_SPROUT_BOUNDS = 4110
+CONTROLLER_HINT_CALLS = (
+    (0x90DDFC, 0xA3CE34, 4111, "inline_plant_card"),
+    (0x142ECD0, 0x14A2E4C, 4112, "controller_advice_lookup"),
+)
 AIM_CROSS_DRAW = 0xABA7F4
 AIM_CROSS_CALLS = (0xA25F1C, 0xAB99D8)
 # UpgradesAlmanacButton::Resize scales this width before centering the
@@ -442,11 +446,12 @@ def main(argv):
                struct.unpack_from("<I", pvz2_data, off)[0] == (enc_b(call, target) | 0x80000000)
                for call, target, _, _ in inline_draws):
         inline_draws = ()
-    icon_call, icon_target, _, _ = MAP_PICKER_ICON_DRAW
-    icon_offset = file_offset(pvz2["elf"].phdrs, icon_call)
-    if (icon_offset is not None and struct.unpack_from("<I", pvz2_data, icon_offset)[0] ==
-            (enc_b(icon_call, icon_target) | 0x80000000)):
-        inline_draws += (MAP_PICKER_ICON_DRAW,)
+    for site in (MAP_PICKER_ICON_DRAW,) + CONTROLLER_HINT_CALLS:
+        call, target, _, _ = site
+        off = file_offset(pvz2["elf"].phdrs, call)
+        if (off is not None and struct.unpack_from("<I", pvz2_data, off)[0] ==
+                (enc_b(call, target) | 0x80000000)):
+            inline_draws += (site,)
     thunks = {}
     for call, target, imm, name in inline_draws:
         if name not in thunks:

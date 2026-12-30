@@ -21,6 +21,8 @@ enum {
     INLINE_VERTEX_STRIDE = 0x20, INLINE_GRAPHICS_TRANSLATION = 0x10, INLINE_GRAPHICS_CLIP = 0x28,
     INLINE_GRAPHICS_RENDER_DEVICE = 0x60, INLINE_ANDROID_RENDER_DEVICE_TYPE = 0x24ea0f8,
     INLINE_FLUSH_UI_BATCH = 0x1760ecc,
+    INLINE_PLANT_CARD_SVC = 4111, INLINE_ADVICE_LOOKUP_SVC = 4112,
+    INLINE_PLANT_CARD_TEXT_RETURN = 0x90de00,
     INLINE_ART_WIDTH = 139, INLINE_ART_HEIGHT = 147,
 };
 
@@ -54,6 +56,17 @@ static const game_menu_target *menu_inline_target(const game_menu_view &view, ui
     return action.enabled && action.inline_glyph && game_menu_contains(view.viewport, action.bounds) ? &action : nullptr;
 }
 
+static bool menu_inline_capture_transform(void *cpu, uint64_t manager)
+{
+    int32_t source[4], dest[4];
+    memcpy(source, startup_host_ptr(cpu, manager + MENU_MANAGER_UI_RECT), sizeof source);
+    menu_read_surface_rect(cpu, manager, dest);
+    if (source[2] <= 0 || source[3] <= 0 || dest[2] <= 0 || dest[3] <= 0) return false;
+    const float sx = (float)dest[2] / source[2], sy = (float)dest[3] / source[3];
+    startup.menu_inline_transform = {dest[0] - source[0] * sx, dest[1] - source[1] * sy, sx, sy};
+    return true;
+}
+
 static void startup_capture_inline_text(void *cpu, const game_menu_view &view, uint64_t selected)
 {
     startup.menu_inline_drawn = {};
@@ -84,12 +97,7 @@ static void startup_capture_inline_text(void *cpu, const game_menu_view &view, u
     const bool can_draw_layout = startup_has_code(base + INLINE_LAYOUT_DRAW) &&
         startup_has_code(base + INLINE_LAYOUT_DESTROY) && startup_has_code(base + INLINE_LAYOUT_FREE);
 
-    int32_t source[4], dest[4];
-    memcpy(source, startup_host_ptr(cpu, view.manager + MENU_MANAGER_UI_RECT), sizeof source);
-    menu_read_surface_rect(cpu, view.manager, dest);
-    if (source[2] <= 0 || source[3] <= 0 || dest[2] <= 0 || dest[3] <= 0) return;
-    const float sx = (float)dest[2] / source[2], sy = (float)dest[3] / source[3];
-    startup.menu_inline_transform = {dest[0] - source[0] * sx, dest[1] - source[1] * sy, sx, sy};
+    if (!menu_inline_capture_transform(cpu, view.manager)) return;
     if (profile && profile->action.enabled) {
         startup.menu_profile_pencil = profile->action;
         startup.menu_profile_pencil.hit_bounds = game_menu_clip(view.viewport, profile->bounds);
@@ -604,7 +612,8 @@ static void menu_inline_draw_in_scene(void *cpu, uint64_t graphics, game_menu_in
     for (unsigned i = 0; i < count; ++i) art[i].drawn_in_scene = true;
 }
 
-static bool menu_inline_publish_lines(void *cpu, uint64_t graphics, const menu_inline_line *lines, unsigned count)
+static bool menu_inline_publish_lines(void *cpu, uint64_t graphics, const menu_inline_line *lines,
+                                      unsigned count, bool scene_only = false)
 {
     game_menu_inline_glyph art[GAME_MENU_INLINE_GLYPHS] = {};
     unsigned glyphs = 0;
@@ -627,8 +636,10 @@ static bool menu_inline_publish_lines(void *cpu, uint64_t graphics, const menu_i
     if (drawn) {
         if (art[0].kind == GAME_MENU_INLINE_NARRATION || art[0].kind == GAME_MENU_INLINE_TUTORIAL_ADVICE)
             menu_inline_draw_in_scene(cpu, graphics, art, glyphs);
-        startup.menu_inline_drawn = art[0];
-        memcpy(startup.menu_inline_extra, art + 1, sizeof startup.menu_inline_extra);
+        if (!scene_only) {
+            startup.menu_inline_drawn = art[0];
+            memcpy(startup.menu_inline_extra, art + 1, sizeof startup.menu_inline_extra);
+        }
     }
     return drawn;
 }
@@ -659,7 +670,7 @@ static const gameplay_advice_instruction *menu_narration_body_instruction(std::u
 {
     static constexpr gameplay_advice_instruction escape_root = {
         {}, U"Press {button} on Escape Root.\nPress {button} on another plant to swap.\nPress {button} to cancel.",
-        GAME_MENU_RS, {}, true, {GAME_MENU_A, GAME_MENU_B},
+        GAME_MENU_A, {}, true, {GAME_MENU_A, GAME_MENU_B},
     };
     if (message == escape_root_lesson) return &escape_root;
     for (const auto &instruction : controller_tutorial_instructions) {
@@ -753,7 +764,8 @@ static bool menu_inline_font_line(void *cpu, uint64_t font, uint64_t graphics, u
 }
 
 static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
-                                    game_menu_rect line, const gameplay_advice_instruction &instruction)
+                                    game_menu_rect line, const gameplay_advice_instruction &instruction,
+                                    bool scene_only = false)
 {
     const float baseline = line.y + line.h * 0.5f;
     const size_t count = controller_tutorial_button_count(instruction);
@@ -763,10 +775,11 @@ static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics,
         const std::u32string_view text = instruction.text;
         const auto line_break = text.find(U'\n');
         if (line_break == text.npos) {
+            const auto alignment = scene_only ? menu_inline_line_alignment::fitted_row :
+                                                menu_inline_line_alignment::native_rect;
             const auto prepared = menu_inline_prepare_line(cpu, font, graphics, color, line, baseline,
-                                                           text, menu_inline_line_alignment::native_rect,
-                                                           buttons, count);
-            return menu_inline_publish_lines(cpu, graphics, &prepared, 1);
+                                                           text, alignment, buttons, count);
+            return menu_inline_publish_lines(cpu, graphics, &prepared, 1, scene_only);
         }
 
         const auto first = text.substr(0, line_break);
@@ -785,7 +798,7 @@ static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics,
                                      text.substr(line_break + 1), menu_inline_line_alignment::fitted_row,
                                      buttons + first_count, count - first_count),
         };
-        return menu_inline_publish_lines(cpu, graphics, prepared, _countof(prepared));
+        return menu_inline_publish_lines(cpu, graphics, prepared, _countof(prepared), scene_only);
     }
 
     const uint64_t layout = menu_inline_make_run(cpu, font, color, instruction.text, baseline, &line);
@@ -856,6 +869,41 @@ static void menu_draw_board_advice(void *cpu, unsigned long long pc)
     ((void (*)(void *, unsigned long long))startup.gameplay_native_advice_draw)(cpu, pc);
 }
 
+static bool menu_inline_plant_card_text(void *cpu)
+{
+    const auto *x = cpu_x(cpu);
+    const auto base = kGuestModules[2].base;
+    if (x[30] != base + INLINE_PLANT_CARD_TEXT_RETURN ||
+        !game_controller_prompts(startup.input) || startup.keyboard ||
+        startup_current_thread(cpu) != &startup.main_thread ||
+        !startup.video || !startup.video->draw_inline ||
+        !menu_has_type(cpu, menu_read_pointer(cpu, x[0] + INLINE_GRAPHICS_RENDER_DEVICE),
+                       INLINE_ANDROID_RENDER_DEVICE_TYPE)) return false;
+
+    const auto *hint = controller_plant_card_hint(menu_narration_guest_text(cpu, x[1]));
+    if (!hint) return false;
+    const auto app = gameplay_lawn_app(cpu);
+    const auto manager = app ? menu_read_pointer(cpu, app + MAP_APP_MANAGER) : 0;
+    if (!menu_has_type(cpu, manager, MENU_MANAGER_TYPE)) return false;
+
+    int32_t rect[4];
+    memcpy(rect, startup_host_ptr(cpu, x[2]), sizeof rect);
+    const game_menu_rect line{(float)rect[0], (float)rect[1], (float)rect[2], (float)rect[3]};
+    const auto saved_transform = startup.menu_inline_transform;
+    if (!menu_inline_capture_transform(cpu, manager)) return false;
+    const auto saved_target = startup.menu_inline_target;
+    const auto saved_clip = startup.menu_inline_clip;
+    startup.menu_inline_target = {};
+    startup.menu_inline_target.widget = x[20]; // PVZ2UIGameObjectCard at this call site.
+    startup.menu_inline_target.inline_glyph = GAME_MENU_INLINE_TUTORIAL_ADVICE;
+    startup.menu_inline_clip = {0, 0, (float)startup.surface.width, (float)startup.surface.height};
+    const bool drawn = menu_inline_advice_text(cpu, x[3], x[0], x[4], line, *hint, true);
+    startup.menu_inline_transform = saved_transform;
+    startup.menu_inline_target = saved_target;
+    startup.menu_inline_clip = saved_clip;
+    return drawn;
+}
+
 static void startup_set_tutorial_advice_drawing(void *cpu, bool install)
 {
     if (!startup.menu_layout_supported) return;
@@ -874,32 +922,46 @@ static void startup_set_tutorial_advice_drawing(void *cpu, bool install)
 // Replace at localization time as well as drawing time. Native banners, dialogue,
 // help popups and the no-glyph fallback then all receive controller instructions.
 // Keep the original resource key and narrative control tags intact.
+static bool menu_return_tutorial_translation(void *cpu, std::u32string_view key)
+{
+    const auto *x = cpu_x(cpu);
+    const auto *instruction = controller_tutorial_instruction(key);
+    if (!x[8] || !instruction || instruction->inline_only) return false;
+    const auto text = controller_tutorial_plain_text(*instruction);
+    // Match the guest's owned libc++ UTF-32 string and malloc/free heap.
+    const size_t capacity = (text.size() + 2) & ~size_t(1);
+    auto *data = static_cast<char32_t *>(HeapAlloc(startup.heap, 0, capacity * sizeof(char32_t)));
+    if (!data) return false;
+    memcpy(data, text.c_str(), (text.size() + 1) * sizeof(char32_t));
+    const uint64_t result[] = {capacity | 1u, text.size(), startup_guest_ptr(cpu, data)};
+    memcpy(startup_host_ptr(cpu, x[8]), result, sizeof result);
+    return true;
+}
+
 static void menu_translate_tutorial(void *cpu, unsigned long long pc)
 {
-    auto *x = cpu_x(cpu);
+    const auto *x = cpu_x(cpu);
     if (x[0] && x[8]) {
         const auto *key = static_cast<const char32_t *>(startup_host_ptr(cpu, x[0]));
         if (*key == U'[') {
             size_t length = 0;
             while (length < 128 && key[length]) ++length;
-            const auto *instruction = length < 128 ? controller_tutorial_instruction({key, length}) : nullptr;
-            if (instruction && !instruction->inline_only) {
-                const auto text = controller_tutorial_plain_text(*instruction);
-                // This is the same libc++ UTF-32 string ABI used by the native
-                // translator and the same heap used by guest malloc/free.
-                const size_t capacity = (text.size() + 2) & ~size_t(1);
-                auto *data = static_cast<char32_t *>(HeapAlloc(startup.heap, 0, capacity * sizeof(char32_t)));
-                if (data) {
-                    memcpy(data, text.c_str(), (text.size() + 1) * sizeof(char32_t));
-                    const uint64_t result[] = {capacity | 1u, text.size(), startup_guest_ptr(cpu, data)};
-                    memcpy(startup_host_ptr(cpu, x[8]), result, sizeof result);
-                    cpu_u64(cpu, SNX_CPU_PC, x[30]);
-                    return;
-                }
+            if (length < 128 && menu_return_tutorial_translation(cpu, {key, length})) {
+                cpu_u64(cpu, SNX_CPU_PC, x[30]);
+                return;
             }
         }
     }
     ((void (*)(void *, unsigned long long))startup.menu_native_tutorial_translate)(cpu, pc);
+}
+
+static bool menu_translate_tutorial_advice(void *cpu)
+{
+    const auto *x = cpu_x(cpu);
+    // Advice::Set takes a guest std::u32string, including the Pirate Seas cannon lesson.
+    return x[30] == kGuestModules[2].base + PLAY_ADVICE_TRANSLATE_RETURN &&
+           game_controller_prompts(startup.input) &&
+           menu_return_tutorial_translation(cpu, menu_narration_guest_text(cpu, x[0]));
 }
 
 static void startup_set_tutorial_localization(bool install)
@@ -948,6 +1010,12 @@ static bool menu_inline_map_almanac(void *cpu)
 
 static bool startup_inline_draw_svc(void *cpu, uint32_t imm)
 {
+    if (imm == INLINE_PLANT_CARD_SVC || imm == INLINE_ADVICE_LOOKUP_SVC) {
+        const bool handled = startup.menu_layout_supported &&
+            (imm == INLINE_PLANT_CARD_SVC ? menu_inline_plant_card_text(cpu) : menu_translate_tutorial_advice(cpu));
+        cpu_x(cpu)[16] = handled;
+        return true;
+    }
     if (imm < INLINE_WORLD_DETAILS_SVC || imm > INLINE_MAP_ALMANAC_WIDTH_SVC) return false;
     if (imm == INLINE_MAP_ALMANAC_WIDTH_SVC) {
         // The native draw projects this width through the UI scale for the

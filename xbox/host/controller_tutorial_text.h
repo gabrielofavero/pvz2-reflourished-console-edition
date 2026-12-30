@@ -16,7 +16,7 @@ struct gameplay_advice_instruction {
 };
 
 // The narrator strips its speaker tags before handing the body to the font renderer.
-#define ESCAPE_ROOT_LESSON U"Press the right stick on Escape Root. Press A on another plant to swap. Press B to cancel."
+#define ESCAPE_ROOT_LESSON U"Press A on Escape Root. Press A on another plant to swap. Press B to cancel."
 static constexpr std::u32string_view escape_root_lesson = ESCAPE_ROOT_LESSON;
 
 static constexpr gameplay_advice_instruction controller_tutorial_instructions[] = {
@@ -51,13 +51,13 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
      U"Use Plant Food to take out those zombies!"},
     {U"[CAULDRON_TUTORIAL_1]", U"Press {button} on the Cauldron to feed it Plant Food", GAME_MENU_Y,
      U"Feed Plant Food into the Cauldron."},
-    {U"[ADVICE_USE_MAGNIFYING_GRASS]", U"Press {button} on Magnifying Grass to spend sun and fire", GAME_MENU_RS,
+    {U"[ADVICE_USE_MAGNIFYING_GRASS]", U"Press {button} on Magnifying Grass to spend sun and fire", GAME_MENU_A,
      U"Tap to spend sun on attack"},
     {U"[ADVICE_BUY_PLANTFOOD]", U"Hold {button} to spend those coins on Plant Food!", GAME_MENU_Y,
      U"Spend those coins on more Plant Food!"},
-    {U"[CANNON_TUTORIAL_1]", U"Move to the cannon and press {button} to fire", GAME_MENU_RS,
+    {U"[CANNON_TUTORIAL_1]", U"Press {button} on the cannon to fire", GAME_MENU_A,
      U"Tap on the coconut cannon to make it fire"},
-    {U"[ADVICE_BANANA_TUTORIAL_SELECT]", U"Move to the launcher and press {button} to aim", GAME_MENU_RS,
+    {U"[ADVICE_BANANA_TUTORIAL_SELECT]", U"Move to the launcher and press {button} to aim", GAME_MENU_A,
      U"Tap on the banana to select it."},
     {U"[ADVICE_BANANA_TUTORIAL_SHOOT]", U"Move to the target and press {button} to fire", GAME_MENU_A,
      U"Tap to pick target tile for attack."},
@@ -202,33 +202,59 @@ static constexpr gameplay_advice_instruction controller_tutorial_instructions[] 
     {U"[POWERUP_IZOMBIE_POTION_DESCRIPTION]", U"Press A on a zombie to boost its health in I, Zombie!", GAME_MENU_BUTTONS},
     {U"[NARRATIVE_BUY_POWERUPS_2]", U"{LONG}Choose a Power Up with {button} or {button},\nthen press {button} and you're in business!", GAME_MENU_LT,
      U"{LONG}Just tap on that doohickey down there and you're in business!", false, {GAME_MENU_RT, GAME_MENU_X}},
+    {U"[NARRATIVE_FUTURE_MANUAL_MOWERS_2]", U"{EXCITED:winnie}Move to a mower and hold {button} to launch it.", GAME_MENU_A,
+     U"{EXCITED:winnie}Just press and hold a mower when the time is right."},
     {U"[NARRATIVE_ESCAPEROOT_LOD_1]", U"{NPC_ENTER:winnie}{SAY:winnie}" ESCAPE_ROOT_LESSON, GAME_MENU_BUTTONS},
-    {U"[NARRATIVE_HOLLY_INTRO_1]", U"{NPC_ENTER:winnie}Press {button} on Holly Barrier,\nthen press {button} on the target to launch a barrier leaf.", GAME_MENU_RS,
+    {U"[NARRATIVE_HOLLY_INTRO_1]", U"{NPC_ENTER:winnie}Press {button} on Holly Barrier,\nthen press {button} on the target to launch a barrier leaf.", GAME_MENU_A,
      U"{NPC_ENTER:winnie}Tap Holly Barrier, then tap the target to launch barrier leaf.", false, {GAME_MENU_A}},
-    {U"[NARRATIVE_JACKOLANTERN_LOD_1]", U"{NPC_ENTER:winnie}{SAY:winnie}Press {button} on Jack O' Lantern for a burst of flame.", GAME_MENU_RS,
+    {U"[NARRATIVE_JACKOLANTERN_LOD_1]", U"{NPC_ENTER:winnie}{SAY:winnie}Press {button} on Jack O' Lantern for a burst of flame.", GAME_MENU_A,
      U"{NPC_ENTER:winnie}{SAY:winnie}Tap Jack O' Lantern for a burst of flame."},
-    {U"[NARRATIVE_JACKOLANTERN_LOD_2]", U"{SAY:winnie}Hold {button} for a longer, stronger burst!", GAME_MENU_RS,
+    {U"[NARRATIVE_JACKOLANTERN_LOD_2]", U"{SAY:winnie}Hold {button} for a longer, stronger burst!", GAME_MENU_A,
      U"{SAY:winnie}Tap and HOLD for an extended burst that does increasing damage!"},
-    {U"[NARRATIVE_MISSILETOE_LOD_1]", U"{NPC_ENTER:Winnie}{SAY:Winnie}Press {button} on Missile Toe to arm her,\nthen press {button} on the target to fire.", GAME_MENU_RS,
+    {U"[NARRATIVE_MISSILETOE_LOD_1]", U"{NPC_ENTER:Winnie}{SAY:Winnie}Press {button} on Missile Toe to arm her,\nthen press {button} on the target to fire.", GAME_MENU_A,
      U"{NPC_ENTER:Winnie}{SAY:Winnie}Tap Missile Toe to arm her, then tap the target to fire.", false, {GAME_MENU_A}},
     {U"[NARRATIVE_MODERN_19_INTRO_2]", U"{SAY:winnie}" ESCAPE_ROOT_LESSON, GAME_MENU_BUTTONS},
     {U"[NARRATIVE_RIFT_UNLOCK_1]", U"{NPC_ENTER:winnieicon}{SAY}Select a Thymed Event icon and press {button} to return to it!", GAME_MENU_A,
      U"{NPC_ENTER:winnieicon}{SAY}You can return to a Thymed Event whenever by tapping its icon!"},
     {U"[NARRATIVE_RIFT_UNLOCK_2]", U"{SAY:winnieicon}For now, let's return to Adventure.", GAME_MENU_BUTTONS},
-    {U"[NARRATIVE_STRAWBURST_LOD_1]", U"{NPC_ENTER:winnie}{SAY:winnie}Press {button} on Strawburst to fire.", GAME_MENU_RS,
+    {U"[NARRATIVE_STRAWBURST_LOD_1]", U"{NPC_ENTER:winnie}{SAY:winnie}Press {button} on Strawburst to fire.", GAME_MENU_A,
      U"{NPC_ENTER:winnie}{SAY:winnie}Tap the Strawburst to fire."},
-    {U"[NARRATIVE_EPIC_REALM_SKYCITY_18_INTRO_5]", U"{SAY:winnie}Press {button} on a charged Gatling Pea to fire a large pea.", GAME_MENU_RS,
+    {U"[NARRATIVE_EPIC_REALM_SKYCITY_18_INTRO_5]", U"{SAY:winnie}Press {button} on a charged Gatling Pea to fire a large pea.", GAME_MENU_A,
      U"{SAY:winnie}When ready, you can tap Gatling Pea and it will fire a large pea that does more damage."},
-    {U"[NARRATIVE_CARNIVAL_10_INTRO_1]", U"{NPC_ENTER:winnie}{SAY:winnie}Press {button} on Boom Balloon Flower,\nthen press {button} on a tile to place a balloon.", GAME_MENU_RS,
+    {U"[NARRATIVE_CARNIVAL_10_INTRO_1]", U"{NPC_ENTER:winnie}{SAY:winnie}Press {button} on Boom Balloon Flower,\nthen press {button} on a tile to place a balloon.", GAME_MENU_A,
      U"{NPC_ENTER:winnie}{SAY:winnie}Tap Boom Balloon Flower to place explosive balloons.", false, {GAME_MENU_A}},
-    {U"[NARRATIVE_CARNIVAL_26_INTRO_9]", U"{SAY:winnie}Press {button} on The Great Zucchini while he's awake to fire.", GAME_MENU_RS,
+    {U"[NARRATIVE_CARNIVAL_26_INTRO_9]", U"{SAY:winnie}Press {button} on The Great Zucchini while he's awake to fire.", GAME_MENU_A,
      U"{SAY:winnie}To fire the magic projectile, simply tap The Great Zucchini while he's not sleeping."},
-    {U"[NARRATIVE_HOLIDAY_31_INTRO_12]", U"{SAY:winnie}Press {button} on Strawburst to fire an explosive projectile.", GAME_MENU_RS,
+    {U"[NARRATIVE_HOLIDAY_31_INTRO_12]", U"{SAY:winnie}Press {button} on Strawburst to fire an explosive projectile.", GAME_MENU_A,
      U"{SAY:winnie}Tap Strawbursts to fire an explosive projectile."},
     {U"[NARRATIVE_N3XTUNIVERSE_31_INTRO_537]", U"{SAY:missinfo}Hold {button} and move across him rapidly, as with Power Toss.", GAME_MENU_A,
      U"{SAY:missinfo}In order to destroy him, the player must swipe him away with their finger rapidly in a similar fashion to Power Toss."},
 };
 #undef ESCAPE_ROOT_LESSON
+
+static constexpr gameplay_advice_instruction controller_plant_card_hints[] = {
+    {U"[BANANA_TOOLTIP]", U"Press {button} to aim\n{button} on a tile to fire", GAME_MENU_A,
+     U"Tap on banana, then a tile, to launch explosive banana", true, {GAME_MENU_A}},
+    {U"[BOOMFLOWER_TOOLTIP]", U"Press {button} to aim\n{button} stacks mines on a tile", GAME_MENU_A,
+     U"Tap to place a mine, mines can be stacked for more damage", true, {GAME_MENU_A}},
+    {U"[COCONUTCANNON_TOOLTIP]", U"{button} fires explosive coconuts", GAME_MENU_A,
+     U"Tap on the cannon to fire an explosive coconut", true},
+    {U"[GATLING_TOOLTIP]", U"{button} fires a charged giant pea", GAME_MENU_A,
+     U"Tap on Gatling Pea when charged to fire a giant pea", true},
+    {U"[GREATZUCCHINI_TOOLTIP]", U"{button} transforms zombies when charged", GAME_MENU_A,
+     U"Tap when charged to transform zombies into basics", true},
+    {U"[HOLLYKNIGHT_TOOLTIP]", U"Press {button} to aim\n{button} on a tile to launch", GAME_MENU_A,
+     U"Damages attacking zombies, tap to launch barriers", true, {GAME_MENU_A}},
+    {U"[MAGNIFYINGGRASS_TOOLTIP]", U"Press {button} to spend sun and fire", GAME_MENU_A,
+     U"Tap to spend sun for a powerful attack", true},
+};
+
+static const gameplay_advice_instruction *controller_plant_card_hint(std::u32string_view text)
+{
+    for (const auto &hint : controller_plant_card_hints)
+        if (text == hint.native_text) return &hint;
+    return nullptr;
+}
 
 static const gameplay_advice_instruction *controller_tutorial_instruction(std::u32string_view key)
 {

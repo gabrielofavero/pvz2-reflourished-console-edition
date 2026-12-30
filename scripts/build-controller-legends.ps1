@@ -25,6 +25,12 @@ try {
         ChooserJoinPress = 'Press'
         ChooserJoinToJoin = 'to join'
     }
+    $mouseLegend = [ordered]@{
+        MouseClick = 'Click'
+        MouseSensitivity = 'Change sensitivity'
+        MouseExit = 'Exit mouse mode'
+        MouseChordPlus = '+'
+    }
     $reconnectPrompt = [ordered]@{
         ReconnectPlayer1 = 'Player 1, reconnect and press'
         ReconnectPlayer2 = 'Player 2, reconnect and press'
@@ -51,13 +57,13 @@ try {
             $joinReference.AddString($wording, $family, $regular, $emSize, $origin, $format)
         }
         $joinLine = $joinReference.GetBounds()
-        foreach ($item in ($legends + $joinPrompt + $reconnectPrompt).GetEnumerator()) {
+        foreach ($item in ($legends + $joinPrompt + $mouseLegend + $reconnectPrompt).GetEnumerator()) {
             $path = [System.Drawing.Drawing2D.GraphicsPath]::new()
             try {
                 $path.AddString($item.Value, $family, $regular, $emSize, $origin, $format)
                 $bounds = $path.GetBounds()
                 $line = if ($joinPrompt.Contains($item.Key)) { $joinLine }
-                    elseif ($reconnectPrompt.Contains($item.Key)) { $bounds }
+                    elseif ($reconnectPrompt.Contains($item.Key) -or $mouseLegend.Contains($item.Key)) { $bounds }
                     else { $footerLine }
                 $height = [int][Math]::Ceiling($line.Height + 2 * $padding)
                 $width = [int][Math]::Ceiling($bounds.Width + 2 * $padding)

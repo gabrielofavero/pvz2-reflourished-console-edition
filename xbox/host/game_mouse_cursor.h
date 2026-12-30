@@ -76,6 +76,7 @@ class GameSurfaceOverlay {
     Image mouse_{}, corner_{}, lawn_arrow_{}, corner_p2_{}, lawn_arrow_p2_{}, buttons_[GAME_MENU_BUTTONS]{};
     Image footer_[3]{}, events_label_{}, events_stick_{}, loading_{}, unavailable_{}, rail_label_{};
     Image almanac_scroll_label_{}, right_stick_press_{}, dpad_left_{}, dpad_right_{};
+    Image mouse_click_label_{}, mouse_sensitivity_label_{}, mouse_exit_label_{}, mouse_chord_plus_{};
     Image chooser_join_player_{}, chooser_join_press_{}, chooser_join_to_join_{};
     Image reconnect_labels_[2]{};
     Image keyboard_labels_[GAME_KEY_COLLECT]{};
@@ -557,6 +558,58 @@ class GameSurfaceOverlay {
         draw(p2, 1);
     }
 
+    void draw_mouse_legend(const game_menu_view &view, int width, int height) const
+    {
+        const auto &surface = view.surface;
+        const auto &board = view.gameplay;
+        const auto &a = buttons_[GAME_MENU_A];
+        const auto &rt = buttons_[GAME_MENU_RT];
+        if (!a.texture || !rt.texture || !dpad_left_.texture || !dpad_right_.texture ||
+            !mouse_click_label_.texture || !mouse_sensitivity_label_.texture) return;
+
+        const auto aspect = [](const Image &art) { return static_cast<float>(art.width) / art.height; };
+        constexpr float gap = 0.14f, text_height = 0.74f, plus_height = 0.43f;
+        const float click_width = aspect(a) + aspect(rt) + 2 * gap + text_height * aspect(mouse_click_label_);
+        const float speed_width = aspect(dpad_left_) + aspect(dpad_right_) + 2 * gap +
+                                  text_height * aspect(mouse_sensitivity_label_);
+        const float glyph = std::min(surface.h * 0.029f, surface.w / (std::max(click_width, speed_width) + 1.16f));
+        if (glyph <= 0) return;
+        const float x = surface.x + glyph * 0.58f;
+        const float y = surface.y + surface.h - glyph * 1.32f;
+        const float line_step = glyph * 1.12f;
+        const auto draw_row = [&](float row_y, const Image &first, const Image &second, const Image &copy,
+                                  const Image *plus = nullptr) {
+            float left = x;
+            const auto draw = [&](const Image &art, float scale) {
+                const float h = glyph * scale;
+                label(art, left, row_y + (glyph - h) * 0.5f, h, width, height);
+                left += h * aspect(art) + glyph * gap;
+            };
+            draw(first, 1);
+            if (plus) draw(*plus, plus_height);
+            draw(second, 1);
+            draw(copy, text_height);
+        };
+
+        if (events_stick_.texture && right_stick_press_.texture && mouse_chord_plus_.texture && mouse_exit_label_.texture) {
+            const float exit_width = glyph * (aspect(events_stick_) + aspect(right_stick_press_) +
+                plus_height * aspect(mouse_chord_plus_) + 3 * gap + text_height * aspect(mouse_exit_label_));
+            const game_menu_rect exit_row{x, y - 2 * line_step, exit_width, glyph};
+            const auto overlaps = [&](game_menu_rect bounds) {
+                const auto intersection = game_menu_clip(exit_row, bounds);
+                return intersection.w > 0 && intersection.h > 0;
+            };
+            bool fits = game_menu_contains(surface, exit_row) && !overlaps(board.lawn) && !overlaps(board.food_buy);
+            for (const auto &mower : board.mowers) fits = fits && !overlaps(mower);
+            for (unsigned i = 0; i < view.target_count && fits; ++i)
+                fits = !overlaps(view.targets[i].bounds);
+            if (fits)
+                draw_row(exit_row.y, events_stick_, right_stick_press_, mouse_exit_label_, &mouse_chord_plus_);
+        }
+        draw_row(y - line_step, a, rt, mouse_click_label_);
+        draw_row(y, dpad_left_, dpad_right_, mouse_sensitivity_label_);
+    }
+
     void draw_gameplay(const game_menu_view &view, double time, int width, int height) const
     {
         const auto &board = view.gameplay;
@@ -628,7 +681,7 @@ class GameSurfaceOverlay {
             draw_lawn_arrow(board, board, width, height);
         }
 
-        if (!view.keyboard_prompts && (board.rail_hint || board.seed_count)) {
+        if (!board.mouse_legend && !view.keyboard_prompts && (board.rail_hint || board.seed_count)) {
             const auto &surface = view.surface;
             const float glyph = surface.h * 0.029f;
             const float x = surface.x + glyph * 0.58f;
@@ -789,6 +842,10 @@ public:
         right_stick_press_ = load(L"Assets\\Buttons\\20 Right Stick Press.png");
         dpad_left_ = load(L"Assets\\Buttons\\06 D-pad Left.png");
         dpad_right_ = load(L"Assets\\Buttons\\07 D-pad Right.png");
+        mouse_click_label_ = load(L"Assets\\MouseClick.png");
+        mouse_sensitivity_label_ = load(L"Assets\\MouseSensitivity.png");
+        mouse_exit_label_ = load(L"Assets\\MouseExit.png");
+        mouse_chord_plus_ = load(L"Assets\\MouseChordPlus.png");
         for (unsigned key = 0; key < GAME_KEY_COLLECT; ++key) {
             const auto path = std::wstring(L"Assets\\Keys\\") + game_play_key_labels[key] + L".png";
             keyboard_labels_[key] = load(path.c_str());
@@ -883,6 +940,7 @@ public:
                         !view.inline_label.kind && !view.profile_pencil_label.kind &&
                         !view.map_popup_label.kind && !view.narration_glyphs.actor &&
                         !view.gameplay.show_cursor && !view.gameplay.food_holding && !view.gameplay.shovel_holding &&
+                        !view.gameplay.mouse_legend &&
                         !view.zen.show_cursor && !view.chooser_header_hint.enabled && !view.chooser_join_anchor.w &&
                         !view.reconnect_player && !(view.keyboard_prompts && view.gameplay.board))) return;
         draw_pass(width, height, false, [&] { draw_menu(view, selected, cursor, x, y, time, width, height); });
@@ -954,6 +1012,7 @@ private:
         else if (view.map && !view.keyboard_prompts) draw_map_legend(view, width, height);
         if (view.almanac.scroll_details && !view.keyboard_prompts) draw_almanac_legend(view.surface, width, height);
         if (view.gameplay.board) draw_gameplay(view, time, width, height);
+        if (view.gameplay.mouse_legend) draw_mouse_legend(view, width, height);
         if (view.gameplay.board && view.keyboard_prompts) draw_keyboard_labels(view, width, height);
         if (view.zen.show_cursor) {
             game_menu_row focus{};

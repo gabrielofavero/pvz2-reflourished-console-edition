@@ -8,6 +8,8 @@ enum {
     PLAY_BOARD_DIMENSIONS = 0xd8, PLAY_BOARD_PHASE = 0xe0, PLAY_BOARD_LEVEL = 0xe8,
     PLAY_BOARD_FOOD_COUNT = 0x140, PLAY_PLANT_AT_CELL = 0x9b9c18, PLAY_APPLY_FOOD_AT_POSITION = 0xc34e8c,
     PLAY_PLANT_MANAGER = 0x256ad20,
+    PLAY_PLANT_GROUP_MEMBERS = 0x88, PLAY_PLANT_FRAMEWORK = 0x80,
+    PLAY_PLANT_TYPE_HANDLE = 0x110, PLAY_PLANT_TYPE_NAME = 0x08,
     PLAY_BOARD_ACTIVE_CURSORS = 0x3f0, PLAY_BOARD_PENDING_CURSOR = 0x408,
     PLAY_BOARD_CAMERA = 0x460, PLAY_BOARD_PAUSE_REGISTRY = 0x6c8,
     PLAY_BOARD_MODULE_MANAGER = 0x3e0, PLAY_FIND_LEVEL_MODULE = 0xa84a1c,
@@ -435,6 +437,40 @@ static uint64_t gameplay_plant_at_cell(void *cpu, unsigned column, unsigned row)
     const unsigned long long args[] = {menu_read_pointer(cpu, kGuestModules[2].base + PLAY_PLANT_MANAGER),
                                        startup_guest_ptr(cpu, cell)};
     return menu_query(cpu, PLAY_PLANT_AT_CELL, args, 2);
+}
+
+static bool gameplay_manual_plant_at_cell(void *cpu, int column, int row)
+{
+    const auto group = gameplay_plant_at_cell(cpu, column, row);
+    if (!group) return false;
+    uint64_t members;
+    const unsigned count = map_vector_size(cpu, group + PLAY_PLANT_GROUP_MEMBERS, sizeof(uint64_t), 32, &members);
+    const auto base = kGuestModules[2].base;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto plant = menu_reflected_object(cpu, members + i * sizeof(uint64_t));
+        if (!plant) continue;
+        const auto framework = menu_read_pointer(cpu, plant + PLAY_PLANT_FRAMEWORK);
+        switch (menu_read_pointer(cpu, framework) - base) {
+        case 0x2437fb0: // PlantBanana
+        case 0x243ae48: // PlantMagnifyingGrass
+        case 0x243fd70: // PlantMissileToe
+        case 0x245ce88: // PlantCoconutCannon
+        case 0x24668a8: // PlantStrawburst
+        case 0x2468708: // PlantJackOLantern
+        case 0x246a268: // PlantEscapeRoot
+        case 0x246fa58: // PlantHollyKnight
+        case 0x2481fa8: // PlantBoomFlower
+            return true;
+        }
+        // Reflourished's custom plants can share frameworks with ordinary plants.
+        const auto type = menu_reflected_object(cpu, plant + PLAY_PLANT_TYPE_HANDLE);
+        if (!type) continue;
+        const auto *name = static_cast<const uint8_t *>(startup_host_ptr(cpu, type + PLAY_PLANT_TYPE_NAME));
+        if (name[0] & 1) continue; // Both aliases fit in the short string.
+        const std::string_view alias(reinterpret_cast<const char *>(name + 1), name[0] >> 1);
+        if (alias == "gatling" || alias == "greatzucchini") return true;
+    }
+    return false;
 }
 
 static bool gameplay_can_feed_cell(void *cpu, uint64_t board, int column, int row)
