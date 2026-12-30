@@ -80,7 +80,7 @@ static int map_hud_bounds(void *cpu, uint64_t widget, game_menu_rect *bounds, un
 
 static void map_register_hud(game_menu_view *view, uint64_t widget, unsigned button,
                              game_menu_rect bounds, const int32_t *source, const int32_t *dest,
-                             unsigned inline_glyph)
+                             unsigned inline_glyph, bool inline_in_mouse_mode = false)
 {
     if (bounds.w > source[2] || bounds.h > source[3]) return;
     game_menu_target target = {0};
@@ -89,6 +89,7 @@ static void map_register_hud(game_menu_view *view, uint64_t widget, unsigned but
     target.button = button;
     target.enabled = 1;
     target.inline_glyph = inline_glyph;
+    target.inline_in_mouse_mode = inline_in_mouse_mode;
     menu_register_control(view, target, view->surface);
 }
 
@@ -203,6 +204,11 @@ static bool map_label_matches(void *cpu, uint64_t button, unsigned key, map_labe
 static void menu_fit_inline_button(void *cpu, uint64_t button, float available_width,
                                    unsigned glyph, bool keep_right);
 
+static bool menu_inline_mouse_mode()
+{
+    return startup.input.menu_pad.mouse_mode && !startup.input.keyboard_prompts;
+}
+
 static void map_capture_play_event(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
 {
     const uint64_t bar = map_hud_widget(cpu, "UIWorldMapEventBar");
@@ -213,7 +219,7 @@ static void map_capture_play_event(void *cpu, game_menu_view *view, const int32_
     game_menu_rect origin;
     if (!map_hud_bounds(cpu, bar, &origin)) return;
     const bool resume = map_label_matches(cpu, button, MAP_RESUME_EVENT_KEY, map_labels.resume);
-    if (resume) {
+    if (resume && (game_controller_prompts(startup.input) || menu_inline_mouse_mode())) {
         // Keep the right edge clear of the event title and description.
         const int x = menu_read_int(cpu, button + MENU_WIDGET_BOUNDS);
         const int width = menu_read_int(cpu, button + MENU_WIDGET_BOUNDS + 8);
@@ -229,7 +235,7 @@ static void map_capture_play_event(void *cpu, game_menu_view *view, const int32_
                       map_label_matches(cpu, button, MAP_PLAY_NOW_KEY, map_labels.play);
     const unsigned placement = (resume || play) ?
         GAME_MENU_INLINE_BUTTON : GAME_MENU_INLINE_NONE;
-    map_register_hud(view, button, GAME_MENU_Y, bounds, source, dest, placement);
+    map_register_hud(view, button, GAME_MENU_Y, bounds, source, dest, placement, resume || play);
 }
 
 static void map_dismiss_popup(void *cpu, uint64_t popup)

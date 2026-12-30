@@ -81,15 +81,18 @@ static void startup_capture_inline_text(void *cpu, const game_menu_view &view, u
     const bool forced_advice = !startup.input.keyboard_prompts && popup.widget &&
                                popup.widget == startup.gameplay_forced_advice;
     if (!startup.menu_layout_supported || !startup.video || !startup.video->inline_glyphs ||
-        (!forced_advice && !game_controller_prompts(startup.input)) || startup.keyboard || !view.manager) return;
+        startup.keyboard || !view.manager) return;
     const auto *target = menu_inline_target(view, selected);
+    const bool show_inline_prompts = forced_advice || game_controller_prompts(startup.input);
+    if (!show_inline_prompts &&
+        !(target && target->inline_in_mouse_mode && menu_inline_mouse_mode())) return;
     const unsigned row = game_menu_row_index(&view, selected);
     const auto &mouse = startup.input.menu_mouse;
-    const auto *profile = view.selection_group == GAME_MENU_LIST_PROFILES && row < view.row_count &&
+    const auto *profile = show_inline_prompts && view.selection_group == GAME_MENU_LIST_PROFILES && row < view.row_count &&
                           !(mouse.active && !mouse.native) &&
                           (startup.video->inline_glyphs & (1u << GAME_MENU_X))
         ? &view.rows[row] : nullptr;
-    const bool map_popup = popup.inline_glyph == GAME_MENU_INLINE_MAP_ALMANAC &&
+    const bool map_popup = show_inline_prompts && popup.inline_glyph == GAME_MENU_INLINE_MAP_ALMANAC &&
                            (startup.video->inline_glyphs & (1u << GAME_MENU_A));
     if (!target && !map_popup && !profile) return;
     const uint64_t base = kGuestModules[2].base;
@@ -293,7 +296,7 @@ static void menu_fit_inline_button(void *cpu, uint64_t button, float available_w
 {
     if (!startup.menu_layout_supported || !startup.video ||
         !(startup.video->inline_glyphs & (1u << glyph)) ||
-        !game_controller_prompts(startup.input) || startup.keyboard ||
+        startup.keyboard ||
         !startup_has_code(kGuestModules[2].base + MENU_WIDGET_RESIZE)) return;
     uint64_t face = button;
     if (menu_has_type(cpu, button, MENU_HOT_BUTTON_TYPE)) {
@@ -336,7 +339,8 @@ static void menu_fit_inline_button(void *cpu, uint64_t button, float available_w
 
 static void menu_fit_dialog_button(void *cpu, uint64_t button, float available_width)
 {
-    menu_fit_inline_button(cpu, button, available_width, GAME_MENU_A, false);
+    if (game_controller_prompts(startup.input))
+        menu_fit_inline_button(cpu, button, available_width, GAME_MENU_A, false);
 }
 
 static game_menu_rect menu_inline_to_surface(game_menu_rect rect)

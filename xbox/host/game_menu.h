@@ -96,6 +96,7 @@ typedef struct {
     float face_left_fraction;
     unsigned button, anchor, inline_glyph;
     int enabled, hide_prompt, compact_prompt, selected_face;
+    bool inline_in_mouse_mode;
 } game_menu_target;
 
 struct game_menu_inline_glyph {
