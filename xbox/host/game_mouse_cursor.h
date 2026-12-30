@@ -403,10 +403,6 @@ class GameSurfaceOverlay {
         action.anchor = GAME_MENU_DIALOG_CLOSE;
         action.button = GAME_MENU_B;
         prompt(view, action, width, height);
-        action.bounds = row.bounds;
-        action.anchor = GAME_MENU_OVERLAP;
-        action.button = GAME_MENU_A;
-        prompt(view, action, width, height);
     }
 
     void draw_almanac_legend(const game_menu_rect &surface, int width, int height) const
