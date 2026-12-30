@@ -14,6 +14,7 @@ enum {
     PLAY_BOARD_CAMERA = 0x460, PLAY_BOARD_PAUSE_REGISTRY = 0x6c8,
     PLAY_BOARD_MODULE_MANAGER = 0x3e0, PLAY_FIND_LEVEL_MODULE = 0xa84a1c,
     PLAY_CAMEL_MODULE_CLASS = 0x256f3f8, PLAY_CAMEL_MODULE_TYPE = 0x2394a58,
+    PLAY_CANNON_MODULE_CLASS = 0x2573110, PLAY_CANNON_MODULE_TYPE = 0x23ac8a0,
     PLAY_CAMPAIGN_INTRO = 4, PLAY_PLAYING_LEVEL = 5, PLAY_LEVEL_WON = 7,
     PLAY_BOARD_ANY_PAUSED = 0x7dec64,
     PLAY_APP_SCALE = 0x980,
@@ -52,7 +53,7 @@ typedef struct {
 } gameplay_seed_slot;
 
 static struct {
-    uint64_t board, cursor, packet, bank, camel_module;
+    uint64_t board, cursor, packet, bank, camel_module, cannon_module;
     gameplay_grid grid;
     uint64_t seeds[GAME_PLAY_SEEDS];
     uint64_t slot_handles[GAME_PLAY_SEEDS], slot_packets[GAME_PLAY_SEEDS];
@@ -214,13 +215,13 @@ static std::string_view gameplay_board_level(void *cpu, uint64_t board)
 
 static bool gameplay_hud_visible(void *cpu, uint64_t widget);
 
-static uint64_t gameplay_camel_module(void *cpu, uint64_t board)
+static uint64_t gameplay_level_module(void *cpu, uint64_t board, unsigned class_slot, unsigned vtable)
 {
     const auto manager = menu_read_pointer(cpu, board + PLAY_BOARD_MODULE_MANAGER);
-    const auto type = menu_read_pointer(cpu, kGuestModules[2].base + PLAY_CAMEL_MODULE_CLASS);
+    const auto type = menu_read_pointer(cpu, kGuestModules[2].base + class_slot);
     const unsigned long long args[] = {manager, type};
     const auto module = manager && type ? menu_query(cpu, PLAY_FIND_LEVEL_MODULE, args, 2) : 0;
-    return menu_has_type(cpu, module, PLAY_CAMEL_MODULE_TYPE) ? module : 0;
+    return menu_has_type(cpu, module, vtable) ? module : 0;
 }
 
 static bool gameplay_board_paused(void *cpu, uint64_t board)
@@ -241,7 +242,7 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
     }
     const int phase = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
     if (phase != PLAY_CAMPAIGN_INTRO && phase != PLAY_PLAYING_LEVEL) return false;
-    gameplay_native.camel_module = gameplay_camel_module(cpu, board);
+    gameplay_native.camel_module = gameplay_level_module(cpu, board, PLAY_CAMEL_MODULE_CLASS, PLAY_CAMEL_MODULE_TYPE);
     const bool camel_matching = gameplay_native.camel_module != 0;
     if (phase == PLAY_CAMPAIGN_INTRO && !camel_matching) {
         const auto level = gameplay_board_level(cpu, board);
@@ -318,6 +319,10 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
         if (slot.ready) play->seed_ready |= 1u << i;
         if (gameplay_packet_has_focus(cpu, slot.packet)) play->seed_native_focus |= 1u << i;
     }
+    if (!play->seed_count && !gameplay_native.cannon_module)
+        gameplay_native.cannon_module = gameplay_level_module(cpu, board, PLAY_CANNON_MODULE_CLASS,
+                                                             PLAY_CANNON_MODULE_TYPE);
+    play->cannon_minigame = !play->seed_count && gameplay_native.cannon_module;
     gameplay_native.seed_count = play->seed_count;
     gameplay_native.seed_ready = play->seed_ready;
     gameplay_update_plant_shadow(cpu, board);
@@ -462,13 +467,18 @@ static bool gameplay_manual_plant_at_cell(void *cpu, int column, int row)
         case 0x2481fa8: // PlantBoomFlower
             return true;
         }
-        // Reflourished's custom plants can share frameworks with ordinary plants.
+        // Check plant types as well as frameworks, which custom variants can replace or share.
         const auto type = menu_reflected_object(cpu, plant + PLAY_PLANT_TYPE_HANDLE);
         if (!type) continue;
-        const auto *name = static_cast<const uint8_t *>(startup_host_ptr(cpu, type + PLAY_PLANT_TYPE_NAME));
-        if (name[0] & 1) continue; // Both aliases fit in the short string.
-        const std::string_view alias(reinterpret_cast<const char *>(name + 1), name[0] >> 1);
-        if (alias == "gatling" || alias == "greatzucchini") return true;
+        const auto name = type + PLAY_PLANT_TYPE_NAME;
+        const auto tag = *static_cast<const uint8_t *>(startup_host_ptr(cpu, name));
+        const bool heap = tag & 1;
+        const auto length = heap ? menu_read_pointer(cpu, name + 8) : tag >> 1;
+        const auto chars = heap ? menu_read_pointer(cpu, name + 16) : name + 1;
+        if (!chars || length > 32 || (!heap && length > 22)) continue;
+        const std::string_view alias(static_cast<const char *>(startup_host_ptr(cpu, chars)), (size_t)length);
+        if (alias == "coconutcannon" || alias == "carnie_minigame_coconutcannon" ||
+            alias == "gatling" || alias == "greatzucchini") return true;
     }
     return false;
 }

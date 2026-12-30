@@ -112,6 +112,11 @@ static const gameplay_advice_instruction *gameplay_tutorial_instruction(void *cp
         ? key_instruction : nullptr;
 }
 
+static bool gameplay_cannon_fire_advice(const gameplay_advice_instruction *instruction)
+{
+    return instruction && instruction->key == U"[CANNON_TUTORIAL_1]";
+}
+
 static void gameplay_capture_tutorial_advice(void *cpu, game_menu_view *view, uint64_t board)
 {
     const uint64_t advice = menu_read_pointer(cpu, board + PLAY_BOARD_ADVICE);
@@ -123,7 +128,7 @@ static void gameplay_capture_tutorial_advice(void *cpu, game_menu_view *view, ui
     const auto &state = startup.gameplay_controller;
     if (!game_controller_prompts(startup.input) || (state.board == board && state.pointer_active)) return;
     const auto *instruction = gameplay_tutorial_instruction(cpu, advice);
-    if (!instruction) return;
+    if (!instruction || gameplay_cannon_fire_advice(instruction)) return;
 
     view->inline_notice = gameplay_hud_target(advice, instruction->button, view->surface);
     view->inline_notice.inline_glyph = GAME_MENU_INLINE_TUTORIAL_ADVICE;

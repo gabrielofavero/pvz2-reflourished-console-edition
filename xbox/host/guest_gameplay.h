@@ -197,11 +197,14 @@ static bool gameplay_toss_zombie(void *cpu, uint64_t power, const game_gameplay_
                                   x + (int)(32 * scale), y - (int)(32 * scale), token);
 }
 
-static unsigned gameplay_lawn_gesture_button(void *cpu, int column, int row, unsigned pressed)
+static unsigned gameplay_lawn_gesture_button(void *cpu, const game_gameplay_view &board,
+                                             int column, int row, unsigned pressed)
 {
     constexpr unsigned buttons = (1u << GAME_MENU_A) | (1u << GAME_MENU_RS);
     if (!(pressed & buttons) || column < 0 || row < 0) return GAME_MENU_BUTTONS;
-    const unsigned button = gameplay_manual_plant_at_cell(cpu, column, row) ? GAME_MENU_A : GAME_MENU_RS;
+    // The seedless cannon challenge owns lawn taps, including its pre-placed cannons.
+    const bool activate = board.cannon_minigame || gameplay_manual_plant_at_cell(cpu, column, row);
+    const unsigned button = activate ? GAME_MENU_A : GAME_MENU_RS;
     return pressed & (1u << button) ? button : GAME_MENU_BUTTONS;
 }
 
@@ -464,7 +467,8 @@ static int menu_update_gameplay(void *cpu, const game_menu_view &view, const gam
         return !input.confirm || gameplay_apply_plant(cpu, board.board, state.seed, state.column, state.row, GAME_PLAY_USE_TOOL);
 
     // A activates manual plants before the selected seed packet can claim the press.
-    const unsigned gesture = gameplay_lawn_gesture_button(cpu, column, row, intent.pressed & ~pad.key_pressed);
+    const unsigned gesture = gameplay_lawn_gesture_button(cpu, board, column, row,
+                                                          intent.pressed & ~pad.key_pressed);
     if (gesture != GAME_MENU_BUTTONS) {
         gameplay_cancel_shovel(state);
         if (!gameplay_cancel_preview(cpu, state)) return 0;

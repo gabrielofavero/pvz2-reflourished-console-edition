@@ -150,7 +150,7 @@ static gameplay_coop_intent gameplay_coop_read(void *cpu, const game_menu_view &
         state.column != state.gesture_column || state.row != state.gesture_row)
         state.gesture_button = GAME_MENU_BUTTONS;
     if (!board.power_active && !board.tool_active && !startup.coop_touch[player].down) {
-        const unsigned button = gameplay_lawn_gesture_button(cpu, state.column, state.row, pressed);
+        const unsigned button = gameplay_lawn_gesture_button(cpu, board, state.column, state.row, pressed);
         if (button != GAME_MENU_BUTTONS) {
             state.gesture_button = button;
             state.gesture_column = state.column;

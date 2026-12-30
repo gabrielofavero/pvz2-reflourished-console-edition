@@ -116,21 +116,21 @@
     "profile": "pirate3",
     "screen": "Pirate Seas 3 • Coconut Cannon",
     "controller": "Use a checkpoint with the cannon as the first occupied tile. Verify the native firing acknowledgment.",
-    "steps": "title:a:gameplay/pirate3,gameplay/pirate3:seek-plant:gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1:rs:gameplay/pirate3?message=CANNON_TUTORIAL_2"
+    "steps": "title:a:gameplay/pirate3,gameplay/pirate3:seek-plant:gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1:ignore=rs:gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1:a:gameplay/pirate3?message=CANNON_TUTORIAL_2"
   },
   {
     "id": "cannon-11",
     "profile": "pirate11",
     "screen": "Pirate Seas 11 • Coconut Cannon",
     "controller": "Use a checkpoint with the cannon as the first occupied tile. Verify the native firing acknowledgment.",
-    "steps": "title:a:gameplay/pirate11,gameplay/pirate11:seek-plant:gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1:rs:gameplay/pirate11?message=CANNON_TUTORIAL_2"
+    "steps": "title:a:gameplay/pirate11,gameplay/pirate11:seek-plant:gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1:ignore=rs:gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1:a:gameplay/pirate11?message=CANNON_TUTORIAL_2"
   },
   {
     "id": "cannon-20",
     "profile": "pirate20",
     "screen": "Pirate Seas 20 • Coconut Cannon",
     "controller": "Use a checkpoint with the cannon as the first occupied tile. Verify the native firing acknowledgment.",
-    "steps": "title:a:gameplay/pirate20,gameplay/pirate20:seek-plant:gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1:rs:gameplay/pirate20?message=CANNON_TUTORIAL_2"
+    "steps": "title:a:gameplay/pirate20,gameplay/pirate20:seek-plant:gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1:ignore=rs:gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1:a:gameplay/pirate20?message=CANNON_TUTORIAL_2"
   },
   {
     "id": "magnifying-grass",

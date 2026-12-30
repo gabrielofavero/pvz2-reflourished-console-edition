@@ -34,7 +34,7 @@ struct game_gameplay_view : game_gameplay_cursor_view {
     unsigned seed_native_focus;
     bool conveyor, mower_enabled, shovel_enabled, tool_active, power_active, aiming_plant;
 
-    bool level_won, rail_hint, camel_matching, mouse_legend;
+    bool level_won, rail_hint, camel_matching, cannon_minigame, mouse_legend;
     bool coop;
     game_gameplay_cursor_view second;
     uint64_t food_widget;

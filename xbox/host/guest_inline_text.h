@@ -524,7 +524,7 @@ static float menu_inline_glyph_width(unsigned button, float height)
     return height * INLINE_ART_WIDTH / INLINE_ART_HEIGHT;
 }
 
-enum class menu_inline_line_alignment { baseline, native_rect, fitted_row };
+enum class menu_inline_line_alignment { baseline, native_rect, fitted_row, native_ink };
 
 static menu_inline_line menu_inline_prepare_line(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
                                                  game_menu_rect line, float baseline, std::u32string_view text,
@@ -576,8 +576,13 @@ static menu_inline_line menu_inline_prepare_line(void *cpu, uint64_t font, uint6
         // Leave room above and below the visible ink, including the glyph artwork.
         scale = fminf(scale, line.h * 0.85f / glyph_h);
         shift_y = (baseline - (upper + lower) * 0.5f) * scale;
+    } else if (alignment == menu_inline_line_alignment::native_ink) {
+        // PrimeTextWidget may scale the native layout beyond the font's base size.
+        scale = line.h / glyph_h;
+        if (width * scale > line.w) return prepared;
+        shift_y = (baseline - (upper + lower) * 0.5f) * scale;
     }
-    if (scale < 0.75f) return prepared;
+    if (alignment != menu_inline_line_alignment::native_ink && scale < 0.75f) return prepared;
     float x = line.x + (line.w - width * scale) * 0.5f;
     game_menu_inline_glyph art[GAME_MENU_INLINE_GLYPHS] = {};
     for (size_t i = 0; i <= count; ++i) {
@@ -765,7 +770,8 @@ static bool menu_inline_font_line(void *cpu, uint64_t font, uint64_t graphics, u
 
 static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics, uint64_t color,
                                     game_menu_rect line, const gameplay_advice_instruction &instruction,
-                                    bool scene_only = false)
+                                    bool scene_only = false,
+                                    menu_inline_line_alignment alignment = menu_inline_line_alignment::native_rect)
 {
     const float baseline = line.y + line.h * 0.5f;
     const size_t count = controller_tutorial_button_count(instruction);
@@ -775,8 +781,6 @@ static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics,
         const std::u32string_view text = instruction.text;
         const auto line_break = text.find(U'\n');
         if (line_break == text.npos) {
-            const auto alignment = scene_only ? menu_inline_line_alignment::fitted_row :
-                                                menu_inline_line_alignment::native_rect;
             const auto prepared = menu_inline_prepare_line(cpu, font, graphics, color, line, baseline,
                                                            text, alignment, buttons, count);
             return menu_inline_publish_lines(cpu, graphics, &prepared, 1, scene_only);
@@ -816,11 +820,68 @@ static bool menu_inline_advice_text(void *cpu, uint64_t font, uint64_t graphics,
     return drawn;
 }
 
+static bool menu_inline_scene_advice(void *cpu, uint64_t widget, uint64_t font, uint64_t graphics, uint64_t color,
+                                     game_menu_rect line, const gameplay_advice_instruction &instruction,
+                                     menu_inline_line_alignment alignment)
+{
+    if (!font || !game_controller_prompts(startup.input) || startup.keyboard ||
+        startup_current_thread(cpu) != &startup.main_thread ||
+        !startup.video || !startup.video->draw_inline ||
+        !menu_has_type(cpu, menu_read_pointer(cpu, graphics + INLINE_GRAPHICS_RENDER_DEVICE),
+                       INLINE_ANDROID_RENDER_DEVICE_TYPE)) return false;
+    const auto app = gameplay_lawn_app(cpu);
+    const auto manager = app ? menu_read_pointer(cpu, app + MAP_APP_MANAGER) : 0;
+    if (!menu_has_type(cpu, manager, MENU_MANAGER_TYPE)) return false;
+    const auto saved_transform = startup.menu_inline_transform;
+    if (!menu_inline_capture_transform(cpu, manager)) return false;
+    const auto saved_target = startup.menu_inline_target;
+    const auto saved_clip = startup.menu_inline_clip;
+    startup.menu_inline_target = {};
+    startup.menu_inline_target.widget = widget;
+    startup.menu_inline_target.inline_glyph = GAME_MENU_INLINE_TUTORIAL_ADVICE;
+    startup.menu_inline_clip = {0, 0, (float)startup.surface.width, (float)startup.surface.height};
+    const bool drawn = menu_inline_advice_text(cpu, font, graphics, color, line, instruction, true, alignment);
+    startup.menu_inline_transform = saved_transform;
+    startup.menu_inline_target = saved_target;
+    startup.menu_inline_clip = saved_clip;
+    return drawn;
+}
+
+static bool menu_inline_cannon_advice(void *cpu, uint64_t advice, uint64_t label, uint64_t graphics,
+                                      const gameplay_advice_instruction &instruction)
+{
+    const uint64_t description = menu_read_pointer(cpu, label + INLINE_TEXT_DESCRIPTION);
+    const unsigned long long args[] = {label};
+    if (!description || !menu_inline_call(cpu, INLINE_TEXT_ENSURE_LAYOUT, args, 1)) return false;
+    const auto layout = menu_inline_measure_layout(cpu, menu_read_pointer(cpu, label + INLINE_TEXT_CACHE));
+    if (!layout.address || layout.ink.h <= 0) return false;
+    const auto &ink = layout.ink;
+    // The cannon banner spans the lawn. Leave room for artwork wider than the native letter A.
+    const float width = fmaxf(ink.w + 2 * ink.h, (float)menu_read_int(cpu, description + INLINE_TEXT_RECT_WIDTH));
+    const game_menu_rect line{ink.x + (ink.w - width) * 0.5f, ink.y, width, ink.h};
+    const uint64_t font = menu_read_pointer(cpu, description + INLINE_TEXT_DESCRIPTION_FONT);
+    return menu_inline_scene_advice(cpu, advice, font, graphics, description + INLINE_TEXT_COLOR, line, instruction,
+                                     menu_inline_line_alignment::native_ink);
+}
+
 static void menu_draw_tutorial_advice(void *cpu, unsigned long long pc)
 {
     const auto *x = cpu_x(cpu);
-    const uint64_t advice = startup.menu_inline_target.widget;
     const uint64_t label = x[0];
+    if (x[30] == kGuestModules[2].base + PLAY_ADVICE_LABEL_RETURN &&
+        game_controller_prompts(startup.input) && startup_current_thread(cpu) == &startup.main_thread) {
+        // Advice::Draw already has the correct live label while the intro is closing or Pause is opening.
+        const uint64_t advice = x[20];
+        if (advice && label == menu_read_pointer(cpu, advice + PLAY_ADVICE_LABEL)) {
+            const auto *instruction = gameplay_tutorial_instruction(cpu, advice);
+            if (gameplay_cannon_fire_advice(instruction) &&
+                menu_inline_cannon_advice(cpu, advice, label, x[1], *instruction)) {
+                cpu_u64(cpu, SNX_CPU_PC, x[30]);
+                return;
+            }
+        }
+    }
+    const uint64_t advice = startup.menu_inline_target.widget;
     if (x[30] == kGuestModules[2].base + PLAY_ADVICE_LABEL_RETURN &&
         menu_inline_matches(cpu, GAME_MENU_INLINE_TUTORIAL_ADVICE, advice) &&
         label == menu_read_pointer(cpu, advice + PLAY_ADVICE_LABEL)) {
@@ -873,35 +934,15 @@ static bool menu_inline_plant_card_text(void *cpu)
 {
     const auto *x = cpu_x(cpu);
     const auto base = kGuestModules[2].base;
-    if (x[30] != base + INLINE_PLANT_CARD_TEXT_RETURN ||
-        !game_controller_prompts(startup.input) || startup.keyboard ||
-        startup_current_thread(cpu) != &startup.main_thread ||
-        !startup.video || !startup.video->draw_inline ||
-        !menu_has_type(cpu, menu_read_pointer(cpu, x[0] + INLINE_GRAPHICS_RENDER_DEVICE),
-                       INLINE_ANDROID_RENDER_DEVICE_TYPE)) return false;
+    if (x[30] != base + INLINE_PLANT_CARD_TEXT_RETURN) return false;
 
     const auto *hint = controller_plant_card_hint(menu_narration_guest_text(cpu, x[1]));
     if (!hint) return false;
-    const auto app = gameplay_lawn_app(cpu);
-    const auto manager = app ? menu_read_pointer(cpu, app + MAP_APP_MANAGER) : 0;
-    if (!menu_has_type(cpu, manager, MENU_MANAGER_TYPE)) return false;
-
     int32_t rect[4];
     memcpy(rect, startup_host_ptr(cpu, x[2]), sizeof rect);
     const game_menu_rect line{(float)rect[0], (float)rect[1], (float)rect[2], (float)rect[3]};
-    const auto saved_transform = startup.menu_inline_transform;
-    if (!menu_inline_capture_transform(cpu, manager)) return false;
-    const auto saved_target = startup.menu_inline_target;
-    const auto saved_clip = startup.menu_inline_clip;
-    startup.menu_inline_target = {};
-    startup.menu_inline_target.widget = x[20]; // PVZ2UIGameObjectCard at this call site.
-    startup.menu_inline_target.inline_glyph = GAME_MENU_INLINE_TUTORIAL_ADVICE;
-    startup.menu_inline_clip = {0, 0, (float)startup.surface.width, (float)startup.surface.height};
-    const bool drawn = menu_inline_advice_text(cpu, x[3], x[0], x[4], line, *hint, true);
-    startup.menu_inline_transform = saved_transform;
-    startup.menu_inline_target = saved_target;
-    startup.menu_inline_clip = saved_clip;
-    return drawn;
+    return menu_inline_scene_advice(cpu, x[20], x[3], x[0], x[4], line, *hint,
+                                     menu_inline_line_alignment::fitted_row);
 }
 
 static void startup_set_tutorial_advice_drawing(void *cpu, bool install)

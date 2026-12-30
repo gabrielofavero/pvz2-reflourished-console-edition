@@ -178,6 +178,14 @@ int main()
     require_tutorial(cannon && cannon->button == GAME_MENU_A &&
                      controller_tutorial_plain_text(*cannon) == U"Press A on the cannon to fire",
                      "Coconut Cannon advice uses inline A and a matching fallback");
+    require_tutorial(gameplay_cannon_fire_advice(cannon) && !gameplay_cannon_fire_advice(food),
+                     "cannon advice uses the live label path without changing Plant Food");
+    game_gameplay_view cannon_challenge{};
+    cannon_challenge.cannon_minigame = true;
+    require_tutorial(gameplay_lawn_gesture_button(cpu, cannon_challenge, 1, 2, 1u << GAME_MENU_A) == GAME_MENU_A &&
+                     gameplay_lawn_gesture_button(cpu, cannon_challenge, 1, 2, 1u << GAME_MENU_RS) == GAME_MENU_BUTTONS &&
+                     gameplay_lawn_gesture_button(cpu, cannon_challenge, -1, 2, 1u << GAME_MENU_A) == GAME_MENU_BUTTONS,
+                     "the seedless cannon challenge uses A even when no plant lookup is available");
     for (const auto &hint : controller_plant_card_hints) {
         const std::u32string_view text = hint.text;
         const auto first = text.find(U"{button}");
