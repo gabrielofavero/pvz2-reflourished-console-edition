@@ -1,8 +1,9 @@
 /* Lightweight ARM64 to x64 block compiler for missing ScarletNX dispatch entries.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include <intrin.h>
 #include <initializer_list>
 #include "guest_jit.h"
 #include "snx_offsets.h"
@@ -12,6 +13,8 @@ namespace {
 static_assert(SNX_CPU_ABI == 18 && SNX_CPU_PC == 256 && SNX_CPU_MEM == 848);
 constexpr unsigned n = SNX_CPU_PC + 8, z = n + 4, carry = z + 4, overflow = carry + 4;
 static_assert(overflow + 4 == SNX_CPU_V);
+constexpr unsigned fpcr_offset = SNX_CPU_V + 32 * 16, fpsr_offset = fpcr_offset + 4;
+static_assert(fpsr_offset + 4 == SNX_CPU_TPIDR);
 
 enum class Exit { branch, call, ret };
 using BlockFn = uint64_t (*)(void *);
@@ -22,6 +25,7 @@ struct Block {
     BlockFn execute;
     Exit exit;
     uint64_t resume;
+    uint32_t signed_to_single;
 };
 
 struct Cache {
@@ -54,6 +58,44 @@ int64_t sign_extend(uint64_t value, unsigned bits)
 {
     const uint64_t sign = 1ull << (bits - 1);
     return static_cast<int64_t>((value ^ sign) - sign);
+}
+
+void convert_signed_to_single(void *cpu, uint32_t instruction)
+{
+    auto *state = static_cast<uint8_t *>(cpu);
+    const unsigned source = (instruction >> 5) & 31, destination = instruction & 31;
+    uint32_t value = 0;
+    if (source != 31) memcpy(&value, state + source * 8, sizeof value);
+    const bool negative = (value >> 31) != 0;
+    const uint32_t magnitude = negative ? 0u - value : value;
+    uint64_t vector[2]{};
+    unsigned long exponent;
+    if (_BitScanReverse(&exponent, magnitude)) {
+        // Round the integer significand in the guest's FP mode, independently of MXCSR.
+        uint32_t significand;
+        if (exponent <= 23) {
+            significand = magnitude << (23 - exponent);
+        } else {
+            const unsigned shift = exponent - 23;
+            significand = magnitude >> shift;
+            const uint32_t remainder = magnitude & ((1u << shift) - 1);
+            if (remainder) {
+                uint32_t fpcr, fpsr;
+                memcpy(&fpcr, state + fpcr_offset, sizeof fpcr);
+                memcpy(&fpsr, state + fpsr_offset, sizeof fpsr);
+                const unsigned rounding = (fpcr >> 22) & 3;
+                const uint32_t halfway = 1u << (shift - 1);
+                const bool nearest_up = remainder > halfway || (remainder == halfway && (significand & 1));
+                significand += (rounding == 0 && nearest_up) || (rounding == 1 && !negative) ||
+                               (rounding == 2 && negative);
+                fpsr |= 1u << 4; // IXC is sticky.
+                memcpy(state + fpsr_offset, &fpsr, sizeof fpsr);
+            }
+        }
+        // Adding the leading 1 advances the biased exponent, as does a rounding carry.
+        vector[0] = (value & 0x80000000u) | (((exponent + 126u) << 23) + significand);
+    }
+    memcpy(state + SNX_CPU_V + destination * sizeof vector, vector, sizeof vector);
 }
 
 // Windows x64 leaf functions. RCX holds CPU*, RAX and RDX are operands,
@@ -261,10 +303,53 @@ bool move(Code &code, uint32_t w)
     return true;
 }
 
+bool conditional_select(Code &code, uint32_t w)
+{
+    if ((w & 0x3fe00800) != 0x1a800000) return false; // CSEL, CSINC, CSINV, CSNEG
+    const bool wide = w >> 31;
+    const bool invert = (w & (1u << 30)) != 0;
+    const bool increment = (w & (1u << 10)) != 0;
+
+    code.condition((w >> 12) & 15);
+    code.emit({0x41, 0x89, 0xc0}); // mov r8d, eax
+    code.load((w >> 16) & 31);
+    // Apply the operation only to the operand selected when the condition is false.
+    if (invert || increment) {
+        if (wide) code.emit({0x48});
+        if (invert) code.emit({0xf7, uint8_t(increment ? 0xd8 : 0xd0)}); // neg / not
+        else code.emit({0xff, 0xc0}); // inc
+    } else if (!wide) {
+        code.emit({0x89, 0xc0}); // Zero-extend the W register result.
+    }
+    code.load((w >> 5) & 31, true);
+    code.emit({0x45, 0x85, 0xc0}); // test r8d, r8d
+    if (wide) code.emit({0x48});
+    code.emit({0x0f, 0x45, 0xc2}); // cmovnz EAX/RAX, EDX/RDX
+    code.store(w & 31);
+    return true;
+}
+
 bool memory(Code &code, uint32_t w)
 {
     const unsigned rt = w & 31, rn = (w >> 5) & 31;
     const bool read = (w & (1 << 22)) != 0;
+    if ((w & 0xff800000) == 0xfd000000) { // LDR/STR Dt, [Xn|SP, #imm]
+        code.address(rn, int(((w >> 10) & 4095) * 8));
+        const unsigned lane = SNX_CPU_V + rt * 16;
+        if (read) {
+            code.emit({0x49, 0x8b, 0x00}); // mov rax, [r8]
+            code.emit({0x48, 0x89, 0x81}); // mov [rcx + lane], rax
+            code.word(lane);
+            code.emit({0x48, 0xc7, 0x81}); // clear the upper 64 bits
+            code.word(lane + 8);
+            code.word(0);
+        } else {
+            code.emit({0x48, 0x8b, 0x81}); // mov rax, [rcx + lane]
+            code.word(lane);
+            code.emit({0x49, 0x89, 0x00}); // mov [r8], rax
+        }
+        return true;
+    }
     if ((w & 0x3fa00c00) == 0x38200800) {
         // Register-offset transfers. UXTW, LSL, SXTW and SXTX are the
         // valid index extensions for this addressing mode.
@@ -404,11 +489,20 @@ bool compile(Block &block, uint64_t pc, jit_failure &failure)
             ++instructions;
             break;
         }
+        if ((w & 0xfffffc00) == 0x1e220000) { // SCVTF Sd, Wn
+            // Finish in the dispatcher so the generated function stays a leaf.
+            block.signed_to_single = w;
+            block.resume = pc + 4;
+            code.constant(block.resume);
+            ++instructions;
+            break;
+        }
         if ((w & 0x1f000000) == 0x10000000) {
             const int64_t delta = sign_extend(((w >> 5) & 0x7ffff) * 4 + ((w >> 29) & 3), 21);
             code.constant(w >> 31 ? (pc & ~4095ull) + delta * 4096 : pc + delta);
             code.store(w & 31);
-        } else if (w != 0xd503201f && !arithmetic(code, w) && !move(code, w) && !memory(code, w)) {
+        } else if (w != 0xd503201f && !arithmetic(code, w) && !move(code, w) &&
+                   !conditional_select(code, w) && !memory(code, w)) {
             failure = {pc, "unsupported instruction", w, 0};
             return false;
         }
@@ -471,6 +565,7 @@ bool run(void *cpu, uint64_t pc, jit_failure &failure, unsigned depth)
         const Block *block = resolve(pc, failure);
         if (!block) return false;
         const uint64_t next = block->execute(cpu);
+        if (block->signed_to_single) convert_signed_to_single(cpu, block->signed_to_single);
         current = next;
         if (block->exit == Exit::ret) return true;
         if (block->exit == Exit::call) {

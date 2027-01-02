@@ -1,6 +1,6 @@
 # Gameplay controller cursor
 
-Reference for the future lawn-controls work in [Playable level and lifecycle](../plans/to-do/playable-level-and-lifecycle.md). Match the feel of Replanted on the lawn using the supplied green artwork for Reflourished.
+Reference for the future lawn-controls work in [Playable level and lifecycle](../plans/done/2026-12-14-playable-level-and-lifecycle.md). Match the feel of Replanted on the lawn using the supplied green artwork for Reflourished.
 
 ## What to match
 

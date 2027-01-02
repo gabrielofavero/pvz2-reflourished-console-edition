@@ -1,10 +1,10 @@
 # build output
 out/
-/.env
 
 # bootstrapped dependencies (large upstream clones, see deps/README.md);
 # recreate with scripts/bootstrap-deps.ps1
 deps/reflourished-darwin/
+deps/reflourished-darwin-llvm/
 deps/angle/
 
 # game files belong to the player and are never committed
@@ -34,3 +34,6 @@ work/
 .vs/
 __pycache__/
 *.pyc
+
+# Local notification configuration
+/.env

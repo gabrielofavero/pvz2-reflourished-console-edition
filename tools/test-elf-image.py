@@ -1,5 +1,5 @@
 """Regression tests for AArch64 switch discovery."""
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 from pathlib import Path
 import runpy
 import struct
@@ -218,6 +218,55 @@ class JumpTableTests(unittest.TestCase):
                          0xD61F0100)  # br x8
         struct.pack_into("<3i", image, 0xA00, 0x60 - 0xA00, 0x68 - 0xA00, 0x90 - 0xA00)
         self.assertEqual(relative_jump_tables(image, 0, [(0, 0x900)]), {0x58: [0x60, 0x68, 0x90]})
+
+    def test_hoisted_word_table_with_normalized_selector(self):
+        # Gameplay switch at libPVZ2.so+0xecf398, with case values starting at 4.
+        image = bytearray(0x1000)
+        words = (0x90000017,  # adrp x23, table page
+                 0xfd416108,  # ldr d8, [x8, #0x2c0]
+                 0x912802f7,  # add x23, x23, #0xa00
+                 0x9100435b,  # add x27, x26, #0x10
+                 0x51001308,  # sub w8, w24, #4
+                 0x7100091f,  # cmp w8, #2
+                 0x54000348,  # b.hi default
+                 0xb8a87ae8,  # ldrsw x8, [x23, x8, lsl #2]
+                 0x8b170108,  # add x8, x8, x23
+                 0xd61f0100)  # br x8
+        struct.pack_into("<10I", image, 0x40, *words)
+        targets = [0x70, 0x98, 0xc0]
+        struct.pack_into("<3i", image, 0xa00, *(target - 0xa00 for target in targets))
+        ranges = [(0, 0x900)]
+        self.assertEqual(relative_jump_tables(image, 0, ranges), {0x64: targets})
+        for normalize in (0xd1001308, 0x51001309):  # SUB X8 or a write to W9
+            with self.subTest(normalize=hex(normalize)):
+                struct.pack_into("<I", image, 0x50, normalize)
+                self.assertEqual(relative_jump_tables(image, 0, ranges), {})
+
+    def test_hoisted_word_table_across_scalar_float_setup(self):
+        # libPVZ2.so+0x785e10, with the table relocated into the fixture.
+        image = bytearray(0x1000)
+        struct.pack_into("<14I", image, 0x40,
+                         0x90000017,  # adrp x23, table page
+                         0x91018274,  # add x20, x19, #0x60
+                         0x912802f7,  # add x23, x23, #0xa00
+                         0x1e2f1008,  # fmov s8, #1.5
+                         0x90000018,  # adrp x24, unrelated page
+                         0x321f03fa,  # orr w26, wzr, #2
+                         0x1e2c1017,  # fmov s23, #0.5 (shares the table register number)
+                         0x1e2e100b,  # fmov s11, #1.0
+                         0x5280013c,  # mov w28, #9
+                         0x51000768,  # sub w8, w27, #1
+                         0x71001d1f,  # cmp w8, #7
+                         0x540004a8,  # b.hi 0x100
+                         0xb8a87ae8,  # ldrsw x8, [x23, x8, lsl #2]
+                         0x8b170108)  # add x8, x8, x23
+        struct.pack_into("<I", image, 0x78, 0xd61f0100)  # br x8
+        cases = (0x7c, 0x100, 0x100, 0x100, 0x100, 0x90, 0xa0, 0xb0)
+        struct.pack_into("<8i", image, 0xa00, *(target - 0xa00 for target in cases))
+        ranges = [(0, 0x900)]
+        self.assertEqual(relative_jump_tables(image, 0, ranges), {0x78: sorted(set(cases))})
+        struct.pack_into("<I", image, 0x58, 0x1e260117)  # fmov w23, s8 clobbers the table base
+        self.assertEqual(relative_jump_tables(image, 0, ranges), {})
 
     def relative_word_image_with_immediate(self, immediate=0x320003E0):
         # libPVZ2.so+0x71d720: a size_t switch with a scheduled return-value initialization.

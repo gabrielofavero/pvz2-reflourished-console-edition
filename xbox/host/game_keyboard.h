@@ -1,4 +1,4 @@
-/* CoreWindow text editing for the Android game. SPDX-License-Identifier: MIT */
+/* CoreWindow text editing for the Android game. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_KEYBOARD_H
 #define PVZ2_GAME_KEYBOARD_H
 
@@ -37,24 +37,23 @@ public:
             return;
         }
         try {
-            if (scope_ && target_ && target_ != queue.edit_field.widget) {
+            const bool profile_name = request == GAME_KEYBOARD_TEXT && queue.edit_field.profile_name;
+            if (pane_ && target_ && target_ != queue.edit_field.widget) {
                 close();
                 if (!queue.edit_field.widget) {
                     request = GAME_KEYBOARD_HIDDEN;
                     return;
                 }
             }
-            auto scope = CoreTextInputScope::Text;
-            if (request == GAME_KEYBOARD_NUMERIC) scope = CoreTextInputScope::Number;
-            // This scope keeps the standard keyboard layout and disables word prediction and correction.
-            else if (queue.edit_field.profile_name) scope = CoreTextInputScope::SearchIncremental;
-            if (!scope_) open(scope, queue.edit_field);
+            if (pane_ && profile_name != profile_name_active()) close();
+            const auto scope = request == GAME_KEYBOARD_NUMERIC ? CoreTextInputScope::Number : CoreTextInputScope::Text;
+            if (!pane_) open(scope, queue.edit_field, profile_name);
             if (pane_control_) {
                 const bool shown = pane_control_.Visible();
                 if (control_visible_ && !shown) dismiss();
                 control_visible_ = shown;
             }
-            if (scope_ != scope) {
+            if (edit_ && scope_ != scope) {
                 edit_.InputScope(scope);
                 scope_ = scope;
             }
@@ -86,6 +85,7 @@ public:
     }
 
     void dismiss() { dismissed_ = true; }
+    bool profile_name_active() const { return pane_ && !edit_; }
     bool visible() const { return visible_ || control_visible_; }
 
 private:
@@ -101,6 +101,7 @@ private:
     CoreTextEditContext::FocusRemoved_revoker focus_removed_;
     CoreTextEditContext::LayoutRequested_revoker layout_requested_;
     CoreWindow::KeyDown_revoker key_down_;
+    CoreWindow::CharacterReceived_revoker character_received_;
     InputPane::Showing_revoker showing_;
     InputPane::Hiding_revoker hiding_;
     winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> paste_{nullptr};
@@ -126,7 +127,7 @@ private:
                at_character_boundary(range.StartCaretPosition) && at_character_boundary(range.EndCaretPosition);
     }
 
-    void open(CoreTextInputScope scope, const game_edit_field &field)
+    void open(CoreTextInputScope scope, const game_edit_field &field, bool profile_name)
     {
         target_ = field.widget;
         max_chars_ = target_ ? field.limit : 0;
@@ -134,8 +135,49 @@ private:
         const auto length = static_cast<int32_t>(draft_.size());
         selection_ = {length, length};
         auto window = CoreWindow::GetForCurrentThread();
-        edit_ = CoreTextServicesManager::GetForCurrentView().CreateEditContext();
         pane_ = InputPane::GetForCurrentView();
+        key_down_ = window.KeyDown(winrt::auto_revoke, [this](auto const &sender, auto const &args) {
+            const bool control = (sender.GetKeyState(VirtualKey::Control) & CoreVirtualKeyStates::Down) ==
+                                 CoreVirtualKeyStates::Down;
+            if (handle_key(args.VirtualKey(), control)) args.Handled(true);
+        });
+        showing_ = pane_.Showing(winrt::auto_revoke, [this](auto const &, auto const &) { visible_ = true; });
+        hiding_ = pane_.Hiding(winrt::auto_revoke, [this](auto const &, auto const &) {
+            visible_ = false;
+            dismiss();
+        });
+        if (profile_name) {
+            // Like Blitz's UWP prompt, show the pane without a CoreText context
+            // and take committed characters directly from CoreWindow.
+            character_received_ = window.CharacterReceived(winrt::auto_revoke, [this](auto const &, auto const &args) {
+                insert_character(args.KeyCode());
+                args.Handled(true);
+            });
+        } else {
+            open_core_text(scope);
+            pane_control_ = pane_.try_as<IInputPaneControl>();
+            if (pane_control_) {
+                try {
+                    pane_control_.Visible(true);
+                    control_visible_ = pane_control_.Visible();
+                    if (visible()) return;
+                } catch (const winrt::hresult_error &) {
+                    pane_control_ = nullptr;
+                }
+            }
+        }
+        try {
+            xbox_log("game keyboard: input pane request accepted=%d", pane_.TryShow());
+        } catch (const winrt::hresult_error &error) {
+            if (!profile_name) throw;
+            // A physical keyboard can still edit the name if the pane is unavailable.
+            xbox_log("game keyboard: profile input pane error 0x%08x", static_cast<unsigned>(error.code().value));
+        }
+    }
+
+    void open_core_text(CoreTextInputScope scope)
+    {
+        edit_ = CoreTextServicesManager::GetForCurrentView().CreateEditContext();
         edit_.InputPaneDisplayPolicy(CoreTextInputPaneDisplayPolicy::Manual);
         edit_.InputScope(scope);
         text_requested_ = edit_.TextRequested(winrt::auto_revoke, [this](auto const &, auto const &args) {
@@ -195,29 +237,8 @@ private:
             layout.ControlBounds(bounds);
             layout.TextBounds(bounds);
         });
-        key_down_ = window.KeyDown(winrt::auto_revoke, [this](auto const &sender, auto const &args) {
-            const bool control = (sender.GetKeyState(VirtualKey::Control) & CoreVirtualKeyStates::Down) ==
-                                 CoreVirtualKeyStates::Down;
-            if (handle_key(args.VirtualKey(), control)) args.Handled(true);
-        });
-        showing_ = pane_.Showing(winrt::auto_revoke, [this](auto const &, auto const &) { visible_ = true; });
-        hiding_ = pane_.Hiding(winrt::auto_revoke, [this](auto const &, auto const &) {
-            visible_ = false;
-            dismiss();
-        });
         scope_ = scope;
         edit_.NotifyFocusEnter();
-        pane_control_ = pane_.try_as<IInputPaneControl>();
-        if (pane_control_) {
-            try {
-                pane_control_.Visible(true);
-                control_visible_ = pane_control_.Visible();
-                if (visible()) return;
-            } catch (const winrt::hresult_error &) {
-                pane_control_ = nullptr;
-            }
-        }
-        xbox_log("game keyboard: input pane request accepted=%d", pane_.TryShow());
     }
 
     static bool low_surrogate(wchar_t unit) { return unit >= 0xdc00 && unit <= 0xdfff; }
@@ -255,7 +276,7 @@ private:
         else draft_.replace(range.StartCaretPosition, replaced, text);
         ++revision_;
         selection_ = {caret, caret};
-        edit_.NotifyTextChanged(range, length, selection_);
+        if (edit_) edit_.NotifyTextChanged(range, length, selection_);
     }
 
     void replace_draft(std::wstring_view text)
@@ -292,6 +313,22 @@ private:
         return text;
     }
 
+    void insert_character(uint32_t scalar)
+    {
+        if (scalar < 0x20 || (scalar >= 0x7f && scalar <= 0x9f) ||
+            (scalar >= 0xd800 && scalar <= 0xdfff) || scalar > 0x10ffff) return;
+        wchar_t units[] = {static_cast<wchar_t>(scalar), 0};
+        size_t length = 1;
+        if (scalar >= 0x10000) {
+            scalar -= 0x10000;
+            units[0] = static_cast<wchar_t>(0xd800 + (scalar >> 10));
+            units[1] = static_cast<wchar_t>(0xdc00 + (scalar & 0x3ff));
+            length = 2;
+        }
+        const auto text = limited_insert(selection_, std::wstring_view(units, length));
+        if (!text.empty()) replace_range(selection_, text);
+    }
+
     bool handle_key(VirtualKey key, bool control)
     {
         if (key == VirtualKey::Enter || key == VirtualKey::Escape) {
@@ -317,7 +354,7 @@ private:
         if (!control) return false;
         if (key == VirtualKey::A) {
             selection_ = {0, static_cast<int32_t>(draft_.size())};
-            edit_.NotifySelectionChanged(selection_);
+            if (edit_) edit_.NotifySelectionChanged(selection_);
             return true;
         }
         if (key != VirtualKey::C && key != VirtualKey::X && key != VirtualKey::V) return false;
@@ -406,10 +443,11 @@ private:
 
     void close() noexcept
     {
-        if (!edit_) { dismissed_ = false; return; }
+        if (!pane_) { dismissed_ = false; return; }
         showing_.revoke();
         hiding_.revoke();
         key_down_.revoke();
+        character_received_.revoke();
         focus_removed_.revoke();
         paste_ = nullptr;
         deferred_insert_.reset();

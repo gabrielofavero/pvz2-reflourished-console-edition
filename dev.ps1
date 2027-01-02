@@ -20,56 +20,17 @@ $pvz2Dev.XboxOut = Join-Path $pvz2Dev.Root 'out\dev-xbox'
 $pvz2Dev.PcUwpOut = Join-Path $pvz2Dev.Root 'out\dev-pc-uwp'
 . (Join-Path $pvz2Dev.Root 'scripts\xbox-package-identity.ps1')
 
-function audit-game {
+function run-audit {
     [CmdletBinding()]
     param(
-        [ValidateSet('Start','Status','Report','Cancel','Resume','Triage','Gate')][string]$Action = 'Start',
-        [string]$RunId,
-        [ValidateSet('smoke','inventory','scenario','all-level-load','all-level-play','mechanics','full','xbox','self-test')][string]$Suite = 'smoke',
-        [string[]]$Case,
-        [switch]$PlanOnly,
-        [switch]$SkipIfBusy,
-        [ValidateSet('aot','jit')][string]$Backend = 'aot',
-        [int[]]$Seed = @(0),
-        [ValidateRange(0,2147483647)][int]$ExplorationSeed = 0,
-        [ValidateRange(0,64)][int]$GeneratedCases = 8,
-        [ValidateRange(0,16)][int]$ExplorationCases = 4,
-        [ValidateSet('640x360','1280x720','1920x1080','3840x2160')][string]$Surface = '1280x720',
-        [ValidateSet('normal','unpaced')][string]$Pacing = 'normal',
-        [ValidateSet('normal','maximum')][string]$GameplaySpeed = 'normal',
-        [ValidateRange(0,1048576)][int]$CaseMemoryBudgetMB = 0,
-        [ValidateRange(1,32)][int]$Workers = 1,
-        [ValidateRange(1,86400)][int]$CaseTimeoutSeconds = 120,
-        [ValidateRange(1,86400)][int]$StageTimeoutSeconds = 60,
-        [ValidateRange(1,86400)][int]$DiscoveryTimeoutSeconds = 1800,
-        [ValidateRange(1,86400)][int]$GameplayIdleTimeoutSeconds = 180,
-        [ValidateRange(1,604800)][int]$TotalTimeoutSeconds = 600,
-        [ValidateRange(16,1048576)][int]$ArtifactBudgetMB = 2048,
-        [string]$RoutesFile,
         [string]$ProfileRoot,
-        [string]$Obb,
-        [string]$StartupCdnArchive,
-        [string]$Probe,
-        [string]$GuestDir,
-        [string]$JitDir,
-        [string]$AotIdentity,
-        [string]$AngleDir,
-        [string]$InventoryDependencies,
         [string]$InventoryFile,
-        [string]$XboxPackage,
-        [string]$ConsoleIp,
-        [string]$XboxObservations,
-        [string]$AfterRunId,
-        [string]$ParentRunId,
-        [string]$BaselineRunId,
-        [string]$RerunManifest,
-        [ValidateRange(1,86400)][int]$GateMaxSeconds
+        [ValidateRange(1,60)][int]$ZombieSeconds = 3
     )
     $arguments = @{}
     foreach ($key in $PSBoundParameters.Keys) { $arguments[$key] = $PSBoundParameters[$key] }
-    $arguments.WorkRoot = $pvz2Dev.WorkRoot
-    $arguments.Msys2Root = $pvz2Dev.Msys2Root
-    & (Join-Path $pvz2Dev.Root 'scripts\compatibility-audit.ps1') @arguments
+    & (Join-Path $pvz2Dev.Root 'scripts\compatibility-audit.ps1') -Action Interactive -Suite content-smoke `
+        -WorkRoot $pvz2Dev.WorkRoot -Msys2Root $pvz2Dev.Msys2Root @arguments
 }
 
 function run-pc {
@@ -102,38 +63,47 @@ function build-pc {
     param([string]$Apk)
 
     $ErrorActionPreference = 'Stop'
-    $settings = Get-DevEnv $pvz2Dev.Root
-    $zipEnabled = $false
-    if ($settings.BUILD_WINDOWS_PORTABLE_ZIP -and
-        -not [bool]::TryParse($settings.BUILD_WINDOWS_PORTABLE_ZIP, [ref]$zipEnabled)) {
-        throw 'Set BUILD_WINDOWS_PORTABLE_ZIP to true or false in .env.'
-    }
-    $portableDir = Split-Path -Parent $pvz2Dev.PcExe
-    $zipPath = $null
-    if ($zipEnabled) {
-        $zipPath = $portableDir
-        if ($settings.WINDOWS_PORTABLE_ZIP_PATH) {
-            $zipPath = Resolve-DevEnvPath $pvz2Dev.Root $settings.WINDOWS_PORTABLE_ZIP_PATH
+    $pvz2BuildInProgress = $true
+    try {
+        $settings = Get-DevEnv $pvz2Dev.Root
+        $zipEnabled = $false
+        if ($settings.BUILD_WINDOWS_PORTABLE_ZIP -and
+            -not [bool]::TryParse($settings.BUILD_WINDOWS_PORTABLE_ZIP, [ref]$zipEnabled)) {
+            throw 'Set BUILD_WINDOWS_PORTABLE_ZIP to true or false in .env.'
         }
-        if ([IO.Path]::GetExtension($zipPath) -ine '.zip' -or [IO.Directory]::Exists($zipPath)) {
-            $zipPath = [IO.Path]::Combine($zipPath, 'PvZ2Reflourished-x64-portable.zip')
+        $portableDir = Split-Path -Parent $pvz2Dev.PcExe
+        $zipPath = $null
+        if ($zipEnabled) {
+            $zipPath = $portableDir
+            if ($settings.WINDOWS_PORTABLE_ZIP_PATH) {
+                $zipPath = Resolve-DevEnvPath $pvz2Dev.Root $settings.WINDOWS_PORTABLE_ZIP_PATH
+            }
+            if ([IO.Path]::GetExtension($zipPath) -ine '.zip' -or [IO.Directory]::Exists($zipPath)) {
+                $zipPath = [IO.Path]::Combine($zipPath, 'PvZ2Reflourished-x64-portable.zip')
+            }
         }
-    }
-    $stagedApk = Join-Path $portableDir 'Game\pvz2.apk'
-    if ($Apk) {
-        $apkFile = Get-Item -LiteralPath $Apk
-        if ($apkFile.PSIsContainer) { throw "Supply an APK file: $Apk" }
-        $Apk = $apkFile.FullName
-        if ($Apk -eq $stagedApk) { $Apk = '' }
-    } elseif (-not (Test-Path -LiteralPath $stagedApk -PathType Leaf)) {
-        throw 'Supply the Reflourished 1.5.0 APK with build-pc -Apk <path>.'
-    }
+        $stagedApk = Join-Path $portableDir 'Game\pvz2.apk'
+        if ($Apk) {
+            $apkFile = Get-Item -LiteralPath $Apk
+            if ($apkFile.PSIsContainer) { throw "Supply an APK file: $Apk" }
+            $Apk = $apkFile.FullName
+            if ($Apk -eq $stagedApk) { $Apk = '' }
+        } elseif (-not (Test-Path -LiteralPath $stagedApk -PathType Leaf)) {
+            throw 'Supply the Reflourished 1.5.0 APK with build-pc -Apk <path>.'
+        }
 
-    & (Join-Path $pvz2Dev.Root 'scripts\build-desktop-host.ps1') `
-        -Msys2Root $pvz2Dev.Msys2Root -WorkRoot $pvz2Dev.WorkRoot -Apk $Apk
-    $exe = Get-Item -LiteralPath $pvz2Dev.PcExe
-    Write-Host "PC executable: $($exe.FullName)"
-    if ($zipPath) { Write-DevPortableZip $exe $zipPath }
+        & (Join-Path $pvz2Dev.Root 'scripts\build-desktop-host.ps1') `
+            -Msys2Root $pvz2Dev.Msys2Root -WorkRoot $pvz2Dev.WorkRoot -Apk $Apk
+        $exe = Get-Item -LiteralPath $pvz2Dev.PcExe
+        Write-Host "PC executable: $($exe.FullName)"
+        if ($zipPath) { Write-DevPortableZip $exe $zipPath }
+    } catch {
+        & (Join-Path $PSScriptRoot 'scripts\send-ntfy.ps1') -Title 'Desktop host build failed' `
+            -Message 'PvZ2 Reflourished desktop host build failed. See the build output for details.'
+        throw
+    }
+    & (Join-Path $PSScriptRoot 'scripts\send-ntfy.ps1') -Title 'Desktop host build completed' `
+        -Message "Built the PvZ2 Reflourished desktop host. Executable: $($exe.FullName)"
 }
 
 function Write-DevPortableZip([IO.FileInfo]$Executable, [string]$Destination) {
@@ -357,10 +327,12 @@ function build-xbox {
         [switch]$PackageOnly
     )
 
-    Build-DevUwp @PSBoundParameters
+    Build-DevUwp @PSBoundParameters -Jit
 }
 
-function build-xbox-jit {
+Set-Alias -Name build-xbox-jit -Value build-xbox
+
+function build-xbox-aot {
     [CmdletBinding()]
     param(
         [version]$Version,
@@ -374,10 +346,26 @@ function build-xbox-jit {
         [switch]$PackageOnly
     )
 
-    Build-DevUwp @PSBoundParameters -Jit
+    Build-DevUwp @PSBoundParameters
 }
 
 function build-pc-uwp {
+    [CmdletBinding()]
+    param(
+        [version]$Version,
+        [string]$Layout,
+        [string]$AngleDir,
+        [string]$Obb,
+        [string]$StartupCdnArchive,
+        [string]$SmokeRunId,
+        [ValidateRange(1,86400)][int]$SmokeMaxSeconds,
+        [switch]$PackageOnly
+    )
+
+    Build-DevUwp @PSBoundParameters -PcUwp -Jit
+}
+
+function build-pc-uwp-aot {
     [CmdletBinding()]
     param(
         [version]$Version,
@@ -410,95 +398,154 @@ function Build-DevUwp {
     )
 
     $ErrorActionPreference = 'Stop'
-    if ([bool]$SmokeRunId -ne [bool]$SmokeMaxSeconds) { throw 'Supply both SmokeRunId and SmokeMaxSeconds to enable the measured smoke gate.' }
-    $settings = Get-DevEnv $pvz2Dev.Root
-    $outDir = if ($PcUwp) { $pvz2Dev.PcUwpOut } else { $pvz2Dev.XboxOut }
-    $outputSetting = if ($PcUwp) { $settings.WINDOWS_UWP_PATH } else { $settings.XBOX_BUILD_PATH }
-    $deliveryDir = $null
-    if ($outputSetting) {
-        $deliveryDir = Resolve-DevEnvPath $pvz2Dev.Root $outputSetting
-        if ($deliveryDir.TrimEnd('\', '/') -eq $outDir) { $deliveryDir = $null }
-        elseif ($deliveryDir.StartsWith("$outDir\", [StringComparison]::OrdinalIgnoreCase)) {
-            throw "Choose an output folder outside the managed build directory $outDir."
-        }
-    }
-    $scripts = Join-Path $pvz2Dev.Root 'scripts'
-    $setupArgs = @{ Mode = 'Full'; WorkRoot = $pvz2Dev.WorkRoot; Msys2Root = $pvz2Dev.Msys2Root }
-    if ($Obb) { $setupArgs.Obb = $Obb }
-    if ($StartupCdnArchive) { $setupArgs.StartupCdnArchive = $StartupCdnArchive }
-    # Fresh checkouts reconstruct missing inputs; existing machines use saved paths.
-    $savedPath = Join-Path $pvz2Dev.Root 'out\build-config.json'
-    $saved = if (Test-Path -LiteralPath $savedPath) { Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json }
-    if (-not $saved -or -not (Test-Path -LiteralPath (Join-Path $pvz2Dev.WorkRoot 'prefix')) -or
-        -not (Test-Path -LiteralPath $Layout) -or -not (Test-Path -LiteralPath (Join-Path $AngleDir 'libGLESv2.dll'))) {
-        & (Join-Path $scripts 'bootstrap-build.ps1') @setupArgs
-        $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
-    } else {
-        & (Join-Path $scripts 'bootstrap-deps.ps1')
-        & (Join-Path $scripts 'build-uwp-angle.ps1') -WorkRoot $pvz2Dev.WorkRoot
-    }
-    if ($saved -and $saved.WorkRoot -eq $pvz2Dev.WorkRoot) {
-        if (-not $Obb) { $Obb = $saved.Obb }
-        if (-not $StartupCdnArchive) { $StartupCdnArchive = $saved.StartupCdnArchive }
-    }
-    $zlib = Join-Path $pvz2Dev.WorkRoot 'zdeps\zlib-1.3.1'
-    $hooks = Join-Path $pvz2Dev.Root 'deps\reflourished-darwin\data\hooks-1.5.0.json'
-    $pcData = Join-Path $env:LOCALAPPDATA 'PvZ2 Reflourished'
-    if (-not $Obb) { $Obb = Join-Path $pcData 'sdcard\Android\obb\com.ea.game.pvz2_rfl\main.675.com.ea.game.pvz2_rfl.obb' }
-    if (-not $StartupCdnArchive) {
-        $archive = Join-Path $pcData 'No_Backup\1.5.0.main.tar'
-        if (Test-Path -LiteralPath $archive -PathType Leaf) { $StartupCdnArchive = $archive }
-    }
-    foreach ($file in @($Layout, $hooks, (Join-Path $zlib 'zlib.h'), $Obb,
-            (Join-Path $AngleDir 'libEGL.dll'), (Join-Path $AngleDir 'libGLESv2.dll'))) {
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing UWP build input: $file" }
-    }
-    if ($StartupCdnArchive -and -not (Test-Path -LiteralPath $StartupCdnArchive -PathType Leaf)) {
-        throw "Missing startup archive: $StartupCdnArchive"
-    }
-    if ($Version) {
-        $components = $Version.Major, $Version.Minor, $Version.Build, $Version.Revision
-        if ($Version.Revision -lt 0 -or $Version -eq [version]'0.0.0.0' -or
-            ($components | Measure-Object -Maximum).Maximum -gt 65535) {
-            throw 'Use a four-part APPX version with components from 0 to 65535 and at least one nonzero component.'
-        }
-    }
-
-    # Both hosts compile the same generated guest headers and reuse the same build cache.
-    $outputLock = Enter-DevXboxOutput
+    $targetName = if ($PcUwp) { 'Windows UWP' } else { 'Xbox' }
+    $pvz2BuildInProgress = $true
+    $result = @{}
+    $outputLock = $null
     try {
-        $directory = New-Item -ItemType Directory -Path $outDir -Force
-        if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw "UWP development output must be a local directory: $outDir"
+        try {
+            if ([bool]$SmokeRunId -ne [bool]$SmokeMaxSeconds) { throw 'Supply both SmokeRunId and SmokeMaxSeconds to enable the measured smoke gate.' }
+            $outDir = if ($PcUwp) { $pvz2Dev.PcUwpOut } else { $pvz2Dev.XboxOut }
+            $settings = Get-DevEnv $pvz2Dev.Root
+            $outputSetting = if ($PcUwp) { $settings.WINDOWS_UWP_PATH } else { $settings.XBOX_BUILD_PATH }
+            $deliveryDir = $null
+            if ($outputSetting) {
+                $deliveryDir = Resolve-DevEnvPath $pvz2Dev.Root $outputSetting
+                if ($deliveryDir.TrimEnd('\', '/') -eq $outDir) { $deliveryDir = $null }
+                elseif ($deliveryDir.StartsWith("$outDir\", [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Choose an output folder outside the managed build directory $outDir."
+                }
+            }
+            $scripts = Join-Path $pvz2Dev.Root 'scripts'
+            $setupArgs = @{ Mode = 'Full'; WorkRoot = $pvz2Dev.WorkRoot; Msys2Root = $pvz2Dev.Msys2Root }
+            if ($Obb) { $setupArgs.Obb = $Obb }
+            if ($StartupCdnArchive) { $setupArgs.StartupCdnArchive = $StartupCdnArchive }
+            # Fresh checkouts reconstruct missing inputs; existing machines use saved paths.
+            $savedPath = Join-Path $pvz2Dev.Root 'out\build-config.json'
+            $saved = if (Test-Path -LiteralPath $savedPath) { Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json }
+            if (-not $saved -or $saved.WorkRoot -ne $pvz2Dev.WorkRoot -or
+                -not (Test-Path -LiteralPath (Join-Path $pvz2Dev.WorkRoot 'prefix')) -or
+                -not (Test-Path -LiteralPath $Layout) -or -not (Test-Path -LiteralPath (Join-Path $AngleDir 'libGLESv2.dll'))) {
+                & (Join-Path $scripts 'bootstrap-build.ps1') @setupArgs
+                $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
+            } else {
+                $buildLock = Get-BuildLock
+                if (-not $PSBoundParameters.ContainsKey('Layout') -and
+                    ($saved.DarwinCommit -ne $buildLock.darwin.commit -or
+                     $saved.InputBundleSha256 -ne $buildLock.inputBundle.sha256)) {
+                    $setupArgs.Mode = 'Assets'
+                    & (Join-Path $scripts 'bootstrap-build.ps1') @setupArgs
+                    $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
+                } else {
+                    & (Join-Path $scripts 'bootstrap-deps.ps1')
+                }
+                & (Join-Path $scripts 'build-uwp-angle.ps1') -WorkRoot $pvz2Dev.WorkRoot
+            }
+            if ($saved -and $saved.WorkRoot -eq $pvz2Dev.WorkRoot) {
+                if (-not $Obb) { $Obb = $saved.Obb }
+                if (-not $StartupCdnArchive) { $StartupCdnArchive = $saved.StartupCdnArchive }
+            }
+            $zlib = Join-Path $pvz2Dev.WorkRoot 'zdeps\zlib-1.3.1'
+            $hooks = Join-Path $pvz2Dev.Root 'deps\reflourished-darwin\data\hooks-1.5.0.json'
+            $pcData = Join-Path $env:LOCALAPPDATA 'PvZ2 Reflourished'
+            if (-not $Obb) { $Obb = Join-Path $pcData 'sdcard\Android\obb\com.ea.game.pvz2_rfl\main.675.com.ea.game.pvz2_rfl.obb' }
+            if (-not $StartupCdnArchive) {
+                $archive = Join-Path $pcData 'No_Backup\1.5.0.main.tar'
+                if (Test-Path -LiteralPath $archive -PathType Leaf) { $StartupCdnArchive = $archive }
+            }
+            foreach ($file in @($Layout, $hooks, (Join-Path $zlib 'zlib.h'), $Obb,
+                    (Join-Path $AngleDir 'libEGL.dll'), (Join-Path $AngleDir 'libGLESv2.dll'))) {
+                if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing UWP build input: $file" }
+            }
+            if ($StartupCdnArchive -and -not (Test-Path -LiteralPath $StartupCdnArchive -PathType Leaf)) {
+                throw "Missing startup archive: $StartupCdnArchive"
+            }
+            if ($Version) {
+                $components = $Version.Major, $Version.Minor, $Version.Build, $Version.Revision
+                if ($Version.Revision -lt 0 -or $Version -eq [version]'0.0.0.0' -or
+                    ($components | Measure-Object -Maximum).Maximum -gt 65535) {
+                    throw 'Use a four-part APPX version with components from 0 to 65535 and at least one nonzero component.'
+                }
+            }
+
+            # Both hosts compile the same generated guest headers and reuse the same build cache.
+            $outputLock = Enter-DevXboxOutput
+            $directory = New-Item -ItemType Directory -Path $outDir -Force
+            if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "UWP development output must be a local directory: $outDir"
+            }
+            $expandedBytes = (Get-Item -LiteralPath $Obb).Length + 1GB
+            $requiredByDrive = @{}
+            $locations = @(
+                @{ Path = $outDir; Bytes = 2 * $expandedBytes },
+                @{ Path = $pvz2Dev.WorkRoot; Bytes = 4GB },
+                @{ Path = $env:TEMP; Bytes = $expandedBytes })
+            if ($PcUwp) { $locations += @{ Path = (Get-AppxDefaultVolume).PackageStorePath; Bytes = $expandedBytes } }
+            if ($deliveryDir) { $locations += @{ Path = $deliveryDir; Bytes = $expandedBytes } }
+            foreach ($location in $locations) {
+                $driveRoot = [IO.Path]::GetPathRoot($location.Path)
+                $requiredByDrive[$driveRoot] += $location.Bytes
+            }
+            foreach ($driveRoot in $requiredByDrive.Keys) {
+                if ([IO.DriveInfo]::new($driveRoot).AvailableFreeSpace -lt $requiredByDrive[$driveRoot]) {
+                    throw ('Need {0:N1} GB free on {1} for the UWP build.' -f ($requiredByDrive[$driveRoot] / 1GB), $driveRoot)
+                }
+            }
+            Build-DevUwpPackage -Scripts $scripts -OutDir $outDir -ConsoleIp $ConsoleIp -Version $Version `
+                -Layout $Layout -Hooks $hooks -Zlib $zlib -Obb $Obb -StartupCdnArchive $StartupCdnArchive -AngleDir $AngleDir `
+                -SmokeRunId $SmokeRunId -SmokeMaxSeconds $SmokeMaxSeconds -PcUwp:$PcUwp -Jit:$Jit -Result $result
+        } catch {
+            & (Join-Path $PSScriptRoot 'scripts\send-ntfy.ps1') -Title "$targetName build failed" `
+                -Message "PvZ2 Reflourished $targetName build failed. See the build output for details."
+            throw
         }
-        $expandedBytes = (Get-Item -LiteralPath $Obb).Length + 1GB
-        $requiredByDrive = @{}
-        $locations = @(
-            @{ Path = $outDir; Bytes = 2 * $expandedBytes },
-            @{ Path = $pvz2Dev.WorkRoot; Bytes = 4GB },
-            @{ Path = $env:TEMP; Bytes = $expandedBytes })
-        if ($PcUwp) { $locations += @{ Path = (Get-AppxDefaultVolume).PackageStorePath; Bytes = $expandedBytes } }
-        if ($deliveryDir) { $locations += @{ Path = $deliveryDir; Bytes = $expandedBytes } }
-        foreach ($location in $locations) {
-            $driveRoot = [IO.Path]::GetPathRoot($location.Path)
-            $requiredByDrive[$driveRoot] += $location.Bytes
-        }
-        foreach ($driveRoot in $requiredByDrive.Keys) {
-            if ([IO.DriveInfo]::new($driveRoot).AvailableFreeSpace -lt $requiredByDrive[$driveRoot]) {
-                throw ('Need {0:N1} GB free on {1} for the UWP build.' -f ($requiredByDrive[$driveRoot] / 1GB), $driveRoot)
+        $package = $result.Package
+        & (Join-Path $PSScriptRoot 'scripts\send-ntfy.ps1') -Title "$targetName build completed" `
+            -Message "Built PvZ2 Reflourished version $($result.Version). Package: $package"
+        $deliveryError = $null
+        if ($deliveryDir) {
+            $certificate = if (-not $PcUwp) { Join-Path $outDir 'PvZ2Reflourished.cer' }
+            try { Copy-DevPackageOutput $package $certificate $deliveryDir }
+            catch {
+                $deliveryError = $_
+                Write-Warning "Could not copy package $($result.Version) to $deliveryDir. $($_.Exception.Message)"
             }
         }
-        Build-DevUwpPackage -Scripts $scripts -OutDir $outDir -DeliveryDir $deliveryDir -ConsoleIp $ConsoleIp -Version $Version `
-            -Layout $Layout -Hooks $hooks -Zlib $zlib -Obb $Obb -StartupCdnArchive $StartupCdnArchive -AngleDir $AngleDir `
-            -SmokeRunId $SmokeRunId -SmokeMaxSeconds $SmokeMaxSeconds -PcUwp:$PcUwp -Jit:$Jit -PackageOnly:$PackageOnly
+        if ($PackageOnly) {
+            if ($deliveryError) { throw $deliveryError }
+            Write-Host "Built package $($result.Version) (installation skipped): $package"
+            return
+        }
+        if ($PcUwp) {
+            Write-Host "PC UWP package: $package"
+            try {
+                & (Join-Path $scripts 'install-pc-uwp.ps1') -Package $package -Elevate
+                $installed = Get-AppxPackage -Name 'PvZ2Reflourished.DevPC' |
+                    Where-Object Publisher -eq 'CN=PvZ2ReflourishedDevPC, OID.2.25.311729368913984317654407730594956997722=1'
+                if (-not $installed -or [version]$installed.Version -ne $result.Version) {
+                    throw "Windows did not register PC UWP version $($result.Version)."
+                }
+                $manifest = Get-AppxPackageManifest -Package $installed.PackageFullName
+                if ($manifest.Package.Properties.DisplayName -ne 'PvZ2 Reflourished' -or
+                    $manifest.Package.Applications.Application.VisualElements.DisplayName -ne 'PvZ2 Reflourished') {
+                    throw 'Windows registered an unexpected PC UWP display name.'
+                }
+                Write-Host "Installed PC UWP version $($result.Version)"
+            } catch {
+                throw "PC UWP install failed. Package available at $package. $_"
+            }
+        } else {
+            Complete-DevXboxBuild $package $ConsoleIp
+        }
+        if ($deliveryError) { throw $deliveryError }
     } finally {
-        $outputLock.Dispose()
+        if ($outputLock) { $outputLock.Dispose() }
     }
 }
 
 function Build-DevUwpPackage {
-    param($Scripts, $OutDir, $DeliveryDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir,
-        [string]$SmokeRunId, [int]$SmokeMaxSeconds, [switch]$PcUwp, [switch]$Jit, [switch]$PackageOnly)
+    param($Scripts, $OutDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir,
+        [string]$SmokeRunId, [int]$SmokeMaxSeconds, [switch]$PcUwp, [switch]$Jit, [hashtable]$Result)
 
     $pendingDir = Join-Path $outDir 'pending'
     $tools = @{ Msys2Root = $pvz2Dev.Msys2Root; WorkRoot = $pvz2Dev.WorkRoot }
@@ -517,7 +564,7 @@ function Build-DevUwpPackage {
         --out (Join-Path $outDir 'switch-audit.json')
     if ($LASTEXITCODE -ne 0) { throw 'Compact switch preflight could not complete' }
     if ($SmokeRunId) {
-        audit-game -Action Gate -RunId $SmokeRunId -GateMaxSeconds $SmokeMaxSeconds `
+        & (Join-Path $scripts 'compatibility-audit.ps1') @tools -Action Gate -RunId $SmokeRunId -GateMaxSeconds $SmokeMaxSeconds `
             -GuestDir $guestDir -Obb $Obb -StartupCdnArchive $StartupCdnArchive | Out-Host
     }
 
@@ -563,40 +610,6 @@ function Build-DevUwpPackage {
             }
         }
     }
-    $deliveryError = $null
-    if ($DeliveryDir) {
-        $certificate = if (-not $PcUwp) { Join-Path $outDir 'PvZ2Reflourished.cer' }
-        try { Copy-DevPackageOutput $package $certificate $DeliveryDir }
-        catch {
-            $deliveryError = $_
-            Write-Warning "Could not copy package $Version to $DeliveryDir. $($_.Exception.Message)"
-        }
-    }
-    if ($PackageOnly) {
-        if ($deliveryError) { throw $deliveryError }
-        Write-Host "Built package $Version (installation skipped): $package"
-        return
-    }
-    if ($PcUwp) {
-        Write-Host "PC UWP package: $package"
-        try {
-            & (Join-Path $Scripts 'install-pc-uwp.ps1') -Package $package -Elevate
-            $installed = Get-AppxPackage -Name 'PvZ2Reflourished.DevPC' |
-                Where-Object Publisher -eq 'CN=PvZ2ReflourishedDevPC, OID.2.25.311729368913984317654407730594956997722=1'
-            if (-not $installed -or [version]$installed.Version -ne $Version) {
-                throw "Windows did not register PC UWP version $Version."
-            }
-            $manifest = Get-AppxPackageManifest -Package $installed.PackageFullName
-            if ($manifest.Package.Properties.DisplayName -ne 'PvZ2 Reflourished' -or
-                $manifest.Package.Applications.Application.VisualElements.DisplayName -ne 'PvZ2 Reflourished') {
-                throw 'Windows registered an unexpected PC UWP display name.'
-            }
-            Write-Host "Installed PC UWP version $Version"
-        } catch {
-            throw "PC UWP install failed. Package available at $package. $_"
-        }
-    } else {
-        Complete-DevXboxBuild $package $ConsoleIp
-    }
-    if ($deliveryError) { throw $deliveryError }
+    $Result.Package = $package
+    $Result.Version = $Version
 }

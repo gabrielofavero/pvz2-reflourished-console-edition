@@ -1,5 +1,28 @@
+# Plan document naming
+
+- Name each plan file under `docs/plans/` as `YYYY-MM-DD-short-description.md`, using the plan's original creation date in ISO format. Prefer its first Git-added date when available.
+- Keep the date prefix unchanged when updating a plan or moving it between status folders, and update links when a filename changes.
+
+# Agent notifications
+
+- When `NTFY_URL` is set in the environment or the repository's ignored
+  `.env`, run `scripts/send-ntfy.ps1 -Title '<short outcome>' -Message '<handoff>'`
+  immediately before the final chat reply. Use a short, action-oriented title
+  and a body that conveys the same outcome, verification, and blockers as the
+  chat handoff. Summarize to fit ntfy's 4,096-byte UTF-8 body limit and keep the
+  title below 1 KB. Leave credentials and private data out of the notification.
+- When `NTFY_URL` is configured, run `scripts/send-ntfy.ps1` immediately
+  before asking the user a question in chat or through an input tool. Use
+  the title `Reply needed in Codex` and include the actual question, any
+  answer options, and a prompt to return to the PC to reply. If publishing
+  fails, still ask the question in Codex.
+- For code changes, include a suggested Conventional Commit title in the final
+  chat reply, such as `feat: add build notifications`. Keep it out of ntfy.
+
 # Local build and scratch cleanup
 
+- Start a build or rebuild only after the user explicitly authorizes it. A direct
+  request to build counts as authorization.
 - Check free space on the repository drive, the work-root drive, and the drive
   that holds `%TEMP%` before packaging, guest compilation, or screen audits.
   Account for the OBB, package staging, the APPX, and per-case replay data.
@@ -27,7 +50,7 @@
   the input's position in the text.
 - Before changing a shared prompt, text hook, overlay, or viewport transform,
   identify the affected screens and compare against the last accepted captures
-  or the screen-specific requirements in `docs/plans/done/ui-improvement-pack-1.md`.
+  or the screen-specific requirements in `docs/plans/done/2026-12-16-ui-improvement-pack-1.md`.
   Keep unrelated placements intact. Check the rendered frame with the production
   overlay and controller artwork at 1080p and 4K, using the same screen, input
   mode, and UI scale for each before/after pair.
@@ -44,12 +67,11 @@
 
 # Long-running automated audits
 
-- Follow [the compatibility audit plan](docs/plans/in-progress/automated-compatibility-audit.md)
+- Follow [the compatibility audit plan](docs/plans/in-progress/2026-12-20-automated-compatibility-audit.md)
   when implementing or running broad content, gameplay, or screen sweeps.
-- Expose audit start/status/report/cancel/resume through the `audit-game`
-  function in `dev.ps1`. Once implemented, prefer that development entry point;
-  keep its detached execution and report contract identical to the standalone
-  audit script.
+- Use `run-audit` in `dev.ps1` for interactive content smoke campaigns. Use
+  `scripts/compatibility-audit.ps1` for detached starts and for status, report,
+  cancel, and resume commands by run ID.
 - Run audits expected to take more than two minutes, or whose duration is
   unknown, through a script that survives the end of the AI turn and writes a
   durable run receipt, status, incremental results, and a final report. Use a
@@ -76,6 +98,12 @@
 - Keep active run artifacts and their pinned build inputs intact. Use the
   runner's cancellation and recovery paths before cleaning owned scratch;
   verify process identity and inactivity before removing stale artifacts.
+
+# Xbox guest translation triage
+
+- When investigating an Xbox guest dispatch miss or reviewing JIT logs for
+  missing AOT translations, follow the
+  [Xbox translation triage skill](.agents/skills/xbox-translation-triage/SKILL.md).
 
 # Xbox package identity
 

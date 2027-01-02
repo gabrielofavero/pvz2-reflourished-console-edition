@@ -1,5 +1,5 @@
 # Read and validate the identity of the current signed Xbox package.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 
 function Test-XboxPublisher([string]$Publisher) {
     # Windows encodes the first eight SHA-256 bytes of the UTF-16LE publisher

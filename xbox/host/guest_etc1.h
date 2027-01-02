@@ -1,4 +1,4 @@
-/* Decode Android ETC1 textures for ANGLE's D3D11 backend. SPDX-License-Identifier: MIT */
+/* Decode Android ETC1 textures for ANGLE's D3D11 backend. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef GUEST_ETC1_H
 #define GUEST_ETC1_H
 

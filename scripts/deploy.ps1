@@ -2,7 +2,7 @@
 # Portal. The console must have Device Portal enabled and the signing certificate
 # trusted; both are one-time steps (see docs/building.md).
 #
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ConsoleIp,

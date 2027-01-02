@@ -1,4 +1,4 @@
-/* Timing of the guest work submitted for one frame. SPDX-License-Identifier: MIT */
+/* Timing of the guest work submitted for one frame. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_FRAME_TIMING_H
 #define PVZ2_GAME_FRAME_TIMING_H
 

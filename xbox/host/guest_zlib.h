@@ -1,4 +1,4 @@
-/* zlib streams cross the Android LP64 and Windows LLP64 boundary. SPDX-License-Identifier: MIT */
+/* zlib streams cross the Android LP64 and Windows LLP64 boundary. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef GUEST_ZLIB_H
 #define GUEST_ZLIB_H
 

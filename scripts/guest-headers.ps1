@@ -1,5 +1,5 @@
 # Shared generated guest headers for console and matching desktop probes.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 function Write-GuestHeaders($Geo, $StubTable, [string]$Directory) {
     $nimbleLaunch = 'libPVZ2.so:Java_com_ea_nimble_bridge_NimbleCppApplicationLifeCycle_onApplicationLaunch'
     $constructorGroups = @('libc++_shared.so', 'libNimble.so', 'libPVZ2.so', 'libRFLib.so')

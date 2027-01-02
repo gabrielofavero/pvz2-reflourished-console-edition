@@ -545,8 +545,8 @@
       {
         "requirement": "board-railcart",
         "tier": "behavior",
-        "milestone": "gameplay/cowboy1?plant=0&row=0",
-        "description": "Occupied cart moves to the destination lane; original or intervening lane is empty",
+        "milestone": "gameplay/cowboy1?cart=1&plant=1&column=2&row=1",
+        "description": "The right stick moves the occupied cart relative to its own row and the D-pad can leave and return to the cart",
         "features": [
           "RailcartProperties",
           "RailcartTutorialIntroProperties"
@@ -557,8 +557,8 @@
       {
         "requirement": "board-railcart",
         "tier": "behavior",
-        "milestone": "gameplay/cowboy1?row=3&plant=0",
-        "description": "Occupied cart moves to the destination lane; original or intervening lane is empty",
+        "milestone": "gameplay/cowboy1?cart=0&column=2&row=0",
+        "description": "The right stick stops the occupied cart at the track end and the left stick moves the cursor away",
         "features": [
           "RailcartProperties",
           "RailcartTutorialIntroProperties"

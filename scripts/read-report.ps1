@@ -1,7 +1,7 @@
 # Pulls the diagnostic report off the console: the package list, host-report.json and
 # host.log, through the Device Portal file API.
 #
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [string]$ConsoleIp = "xbox",

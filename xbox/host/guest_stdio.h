@@ -1,4 +1,4 @@
-/* Bionic streams backed by files in the host's app storage. SPDX-License-Identifier: MIT */
+/* Bionic streams backed by files in the host's app storage. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef GUEST_STDIO_H
 #define GUEST_STDIO_H
 

@@ -1,6 +1,6 @@
-/* Execute the R02 sorting routine that exposed missing indirect destinations.
+/* Execute the R03 sorting routine that exposed missing indirect destinations.
  * Run through scripts/test-rfl-sort.ps1, which checks the source library hash.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #define main aotprobe_main
 #include "aotprobe.c"
 #undef main
@@ -46,7 +46,11 @@ int main(int argc, char **argv)
         if (!strcmp(module.name, "libRFLib.so")) rfl = module.base;
     }
     if (!rfl) return 2;
-    // Check the mapped R02 call site, not just a simulated narration transition.
+    const auto matches_code = [&](uint64_t offset, const uint32_t *words, size_t size) {
+        const uint64_t at = rfl + offset - SNX_GUEST_IMAGE_BASE;
+        return at <= img.size && size <= img.size - at && !memcmp(arena + at, words, size);
+    };
+    // Verify the mapped R03 narration sites against their call instructions.
     // The renderer loads libPVZ2 + 0x16b41f4, subtracts 0x7b8 and calls through x8.
     const uint32_t font_call[] = {
         0xd11ee108, // sub x8, x8, #0x7b8
@@ -58,10 +62,21 @@ int main(int argc, char **argv)
         0x2a1f03e5, // mov w5, wzr
         0xd63f0100, // blr x8
     };
-    const uint64_t resume = rfl + DIALOG_RFL_NARRATION_INSTRUCTION_RETURN - SNX_GUEST_IMAGE_BASE;
-    const bool narration = resume >= sizeof font_call && resume <= img.size &&
-        !memcmp(arena + resume - sizeof font_call, font_call, sizeof font_call);
+    const uint32_t body_call[] = {0xaa1703e0, 0xaa1303e1, 0xaa1603e3, 0x2a1f03e7, 0x290d2fe9, 0xd63f0100};
+    const bool narration = matches_code(DIALOG_RFL_NARRATION_INSTRUCTION_RETURN - sizeof font_call,
+                                        font_call, sizeof font_call);
+    const bool narration_body = matches_code(DIALOG_RFL_NARRATION_BODY_RETURN - sizeof body_call,
+                                             body_call, sizeof body_call);
     printf("RFL narration font return: %s\n", narration ? "PASS" : "FAIL");
+    printf("RFL narration body return: %s\n", narration_body ? "PASS" : "FAIL");
+    const uint32_t skip_no[] = {0xd0001568, 0xf9420108, 0x5286ec09, 0x72a04b29};
+    const uint32_t skip_yes[] = {0xd101c3ff, 0xf90013fe, 0xa90367fa, 0xa9045ff8};
+    const bool skip = matches_code(MENU_RFLIB_SKIP_NO, skip_no, sizeof skip_no) &&
+        matches_code(MENU_RFLIB_SKIP_YES, skip_yes, sizeof skip_yes);
+    printf("RFL Skip confirmation delegates: %s\n", skip ? "PASS" : "FAIL");
+    const uint32_t speed_slider[] = {0xd10783ff, 0xfd00cbe8, 0xa91a7bfd, 0xa91b5ff8};
+    const bool speed = matches_code(MENU_SPEED_SLIDER_SET_VALUE, speed_slider, sizeof speed_slider);
+    printf("RFL game-speed slider setter: %s\n", speed ? "PASS" : "FAIL");
     unsigned char *records = arena+(scratch-SNX_GUEST_IMAGE_BASE)+0x3000;
     unsigned passed = 0;
     for (unsigned count = 0; count <= 16; ++count) {
@@ -76,7 +91,7 @@ int main(int argc, char **argv)
             unsigned long long args[] = {scratch+0x3000, scratch+0x3000+count*32};
             answers.miss_pc = answers.undef_pc = answers.brk_pc = 0;
             int fault = 0;
-            run_function(disp, lo, cpu, rfl+0x243f44, args, 2, &fault);
+            run_function(disp, lo, cpu, rfl+0x24432c, args, 2, &fault);
             bool valid = !fault && !answers.miss_pc && !answers.undef_pc && !answers.brk_pc && !answers.svc_missing;
             unsigned previous = UINT32_MAX;
             for (unsigned i = 0; i < count && valid; ++i) {
@@ -100,7 +115,7 @@ int main(int argc, char **argv)
             unsigned long long args[] = {0, scratch+0x4000, mode};
             answers.miss_pc = answers.undef_pc = answers.brk_pc = 0;
             int fault = 0;
-            run_function(disp, lo, cpu, rfl+0x27f970, args, 3, &fault);
+            run_function(disp, lo, cpu, rfl+0x28033c, args, 3, &fault);
             float x, y;
             memcpy(&x, (char *)cpu+SNX_CPU_V, sizeof x);
             memcpy(&y, (char *)cpu+SNX_CPU_V+16, sizeof y);
@@ -119,5 +134,5 @@ int main(int argc, char **argv)
     free(img.bytes);
     VirtualFree(arena, 0, MEM_RELEASE); VirtualFree(cpu, 0, MEM_RELEASE); VirtualFree(disp, 0, MEM_RELEASE);
     FreeLibrary(dll);
-    return passed == 51 && anchors_passed == 48 && narration ? 0 : 1;
+    return passed == 51 && anchors_passed == 48 && narration && narration_body && skip && speed ? 0 : 1;
 }

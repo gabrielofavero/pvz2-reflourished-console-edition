@@ -1,6 +1,6 @@
 /* Exercise narration presentation across A-button transitions, without video/audio.
  * cl /nologo /O2 /std:c++17 /EHsc /Fe:out/test-narration-transition.exe /Fo:out/ tools/test-narration-transition.cpp
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #define main aotprobe_main
 #include "aotprobe.c"
 #undef main
@@ -127,5 +127,47 @@ int main()
     startup.keyboard = GAME_KEYBOARD_TEXT;
     startup_capture_narration_inline_text(cpu, next_actor);
     require_narration(!startup.menu_inline_target.inline_glyph, "keyboard keeps native rendering");
-    puts("PASS: narration readiness, actor transition, inline presentation, pointer and keyboard modes");
+    startup.keyboard = GAME_KEYBOARD_HIDDEN;
+
+    // A note uses the entire game surface even when the manager's widget
+    // bounds cannot serve as a hit box. It owns A before the reward beneath it.
+    pointer(app + DIALOG_APP_NPC, npc);
+    pointer(npc + DIALOG_NPC_COMPLETION, base + DIALOG_NOTE_REWARD_COMPLETE);
+    integer(data + DIALOG_ACTOR_STYLE, DIALOG_BOTTOM_BANNER);
+    integer(npc + MENU_WIDGET_BOUNDS + 12, 0);
+    view = {};
+    view.manager = manager;
+    view.surface = {0, 0, 1280, 720};
+    can_advance = false;
+    startup_capture_main_menu(cpu, &view);
+    require_narration(view.input_owner == npc && view.modal && !view.target_count,
+                      "note owns input while the native line becomes ready");
+    can_advance = true;
+    pointer(manager + MENU_MANAGER_MODAL, npc);
+    startup_capture_main_menu(cpu, &view);
+    const auto *note = menu_target(&view, 0, 1u << GAME_MENU_A);
+    require_narration(view.input_owner == npc && view.target_count == 1 && note &&
+                      note->action_pc == base + DIALOG_NPC_CLICK && !note->hide_prompt &&
+                      !note->inline_glyph && note->bounds.x == 0 && note->bounds.y == 0 &&
+                      note->bounds.w == 1280 && note->bounds.h == 720,
+                      "native modal note advances through the same callback and shows one top-left A glyph");
+    const uint64_t award = base + 0xc000;
+    pointer(award, base + DIALOG_AWARD_TYPE);
+    pointer(npc + DIALOG_NPC_COMPLETION, base + DIALOG_AWARD_NOTE_COMPLETE);
+    pointer(npc + DIALOG_NPC_COMPLETION_OWNER, award);
+    pointer(manager + MENU_MANAGER_MODAL, award);
+    startup_capture_main_menu(cpu, &view);
+    require_narration(view.input_owner == npc && view.target_count == 1,
+                      "the note started by the active award takes A before the award");
+    pointer(npc + DIALOG_NPC_COMPLETION_OWNER, award + 0x200);
+    require_narration(!menu_capture_foreground_narration(cpu, &view, app, award, surface, surface),
+                      "an award cannot lend ownership to someone else's note");
+    pointer(manager + MENU_MANAGER_MODAL, 0);
+    integer(npc + DIALOG_NPC_STATE, DIALOG_NPC_IDLE);
+    view = {};
+    view.manager = manager;
+    view.surface = {0, 0, 1280, 720};
+    menu_capture_game_dialog(cpu, &view, app, 0, surface, surface);
+    require_narration(!view.input_owner && !view.target_count, "finished note releases A");
+    puts("PASS: narration readiness, actor transition, inline presentation, input modes and full-screen notes");
 }

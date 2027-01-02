@@ -1,4 +1,4 @@
-/* Keep native display pixels separate from the physical render surface. SPDX-License-Identifier: MIT */
+/* Keep native display pixels separate from the physical render surface. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_SURFACE_GEOMETRY_H
 #define PVZ2_GAME_SURFACE_GEOMETRY_H
 

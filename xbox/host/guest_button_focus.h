@@ -1,4 +1,4 @@
-/* Controller focus during the guest's native ButtonWidget draw. SPDX-License-Identifier: MIT */
+/* Controller focus during the guest's native ButtonWidget draw. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_BUTTON_FOCUS_H
 #define PVZ2_GUEST_BUTTON_FOCUS_H
 
@@ -8,18 +8,86 @@ enum {
     BUTTON_DRAW = 0x12bbc34, BUTTON_DRAW_ICON = 0x12bc1d4,
     BUTTON_DRAW_TEXT = 0x165129c, BUTTON_TEXT_LAYOUT = 0xb8, BUTTON_LAYOUT_TINT = 0x20,
     BUTTON_LABEL_RETURN = 0x12bc1ac,
+    BUTTON_BACKGROUND_DRAW = 0x637880, BUTTON_BACKGROUND_RETURN = 0x12bc094,
+    BUTTON_BACKGROUND_NORMAL = 0x1d0, BUTTON_BACKGROUND_PRESSED = 0x220,
     BUTTON_PART_LABEL_RETURN = 0x12bc824, BUTTON_PRICE_LABEL_RETURN = 0x12bc908,
     BUTTON_BOOST_TYPE = 0x242c930, BUTTON_BOOST_PRICE = 0x1f8, BUTTON_BOOST_PRICE_RETURN = 0xd50470,
     BUTTON_ROCK_LABEL_RETURN = 0x7ee3b0, BUTTON_ROCK_OVER = 0x73, BUTTON_ROCK_DOWN = 0x74,
 };
 
+static bool menu_draw_profile_pencil(void *cpu, uint64_t descriptor, uint64_t graphics)
+{
+    const auto &pencil = startup.menu_profile_pencil;
+    if (!pencil.widget || !graphics ||
+        (descriptor != pencil.widget + BUTTON_BACKGROUND_NORMAL &&
+         descriptor != pencil.widget + BUTTON_BACKGROUND_PRESSED) ||
+        menu_read_int(cpu, descriptor) != 1 ||
+        !startup_has_code(kGuestModules[2].base + MAP_PICKER_DRAW_IMAGE)) return false;
+    const auto image = menu_read_pointer(cpu, descriptor + 8);
+    if (!image) return false;
+    const int w = menu_read_int(cpu, image + GAME_HUD_IMAGE_WIDTH);
+    const int h = menu_read_int(cpu, image + GAME_HUD_IMAGE_HEIGHT);
+    if (w < 20 || h < 20) return false;
+
+    const float sx = menu_read_float(cpu, graphics + 0x18), sy = menu_read_float(cpu, graphics + 0x1c);
+    if (!(sx > 0 && sy > 0)) return false;
+    const float ox = menu_read_float(cpu, graphics + 0x20), oy = menu_read_float(cpu, graphics + 0x24);
+    const float tx = truncf(menu_read_float(cpu, graphics + INLINE_GRAPHICS_TRANSLATION));
+    const float ty = truncf(menu_read_float(cpu, graphics + INLINE_GRAPHICS_TRANSLATION + 4));
+    const float x = ox + (tx - ox) * sx, y = oy + (ty - oy) * sy;
+    const int extra = (int)ceilf(h * 0.56f);
+    const auto face = menu_inline_to_surface({x - extra * sx, y, (w + extra) * sx, h * sy});
+    if (!game_menu_contains(pencil.hit_bounds, face)) return false;
+
+    // The pencil is part of the native sprite. Extend a clear purple band
+    // before it so the artwork keeps its original proportions and right edge.
+    const int seam = w * 17 / 100;
+    const float glyph_h = h * 0.44f, glyph_w = glyph_h * INLINE_ART_WIDTH / INLINE_ART_HEIGHT;
+    const auto glyph = menu_inline_to_surface({x + (seam - (extra + glyph_w) * 0.5f) * sx,
+                                              y + (h - glyph_h) * sy * 0.5f, glyph_w * sx, glyph_h * sy});
+    auto *clip = static_cast<int32_t *>(startup_host_ptr(cpu, graphics + INLINE_GRAPHICS_CLIP));
+    const int32_t left = clip[0], width = clip[2];
+    if (width <= 0 || clip[3] <= 0 || (float)left > x + 1) return false;
+    clip[0] = (std::min)(left, (int32_t)floorf(x - extra * sx));
+    clip[2] = width + left - clip[0];
+    const auto draw_slice = [&](int dst_x, int dst_w, int src_x, int src_w) {
+        const int32_t dest[] = {dst_x, 0, dst_w, h};
+        const int32_t src[] = {src_x, 0, src_w, h};
+        const unsigned long long args[] = {graphics, image, startup_guest_ptr(cpu, dest), startup_guest_ptr(cpu, src)};
+        return menu_inline_call(cpu, MAP_PICKER_DRAW_IMAGE, args, 4);
+    };
+    const bool drawn = draw_slice(-extra, seam, 0, seam) &&
+        draw_slice(seam - extra, extra, seam, 1) && draw_slice(seam, w - seam, seam, w - seam);
+    clip[0] = left;
+    clip[2] = width;
+    if (drawn)
+        startup.menu_profile_pencil_drawn = {pencil.widget, GAME_MENU_X, GAME_MENU_INLINE_PROFILE_PENCIL,
+                                             glyph, pencil.hit_bounds};
+    return drawn;
+}
+
+static void menu_draw_button_background(void *cpu, unsigned long long pc)
+{
+    const auto *x = cpu_x(cpu);
+    if (x[30] == kGuestModules[2].base + BUTTON_BACKGROUND_RETURN &&
+        startup_current_thread(cpu) == &startup.main_thread && menu_draw_profile_pencil(cpu, x[0], x[1])) {
+        cpu_u64(cpu, SNX_CPU_PC, x[30]);
+        return;
+    }
+    ((void (*)(void *, unsigned long long))startup.menu_native_button_background)(cpu, pc);
+}
+
 static void startup_capture_button_focus(void *cpu, const game_menu_view &view, uint64_t selected)
 {
+    startup.coop_dropout_draw = view.coop_dropout.widget;
     startup.menu_face_widget = 0;
     startup.menu_empty_heart_widget = 0;
     startup.menu_pause_volume_label = 0;
     const auto &mouse = startup.input.menu_mouse;
-    if (!startup.menu_native_button_draw || (!startup.input.menu_pad.enabled && !mouse.active) || startup.keyboard) return;
+    const bool hover_focus = mouse.active && !mouse.native && !view.coop_dropout.widget &&
+        !(startup.input.coop.secondary && view.selection_group == GAME_MENU_LIST_CHOOSER);
+    if (!startup.menu_native_button_draw ||
+        (!startup.input.menu_pad.enabled && !game_controller_prompts(startup.input) && !hover_focus) || startup.keyboard) return;
 
     const auto &focus = view.focus;
     if (focus.group == GAME_MENU_FOCUS_PAUSE && focus.nodes[focus.selected].slider) {
@@ -45,14 +113,14 @@ static void startup_capture_button_focus(void *cpu, const game_menu_view &view, 
 
     const game_menu_target *target = nullptr;
     for (unsigned i = 0; i < view.target_count; ++i) {
-        if (view.targets[i].enabled && (mouse.active ?
+        if (view.targets[i].enabled && (hover_focus ?
             game_menu_hit(view.targets[i].hit_bounds, mouse.x, mouse.y) : view.targets[i].selected_face)) {
             target = &view.targets[i];
             break;
         }
     }
     if (!target) {
-        const unsigned row = mouse.active && view.selection_group == GAME_MENU_LIST_PROFILES ?
+        const unsigned row = hover_focus && view.selection_group == GAME_MENU_LIST_PROFILES ?
             game_menu_hover_row(view, mouse.x, mouse.y) : game_menu_row_index(&view, selected);
         if (row < view.row_count && view.rows[row].action.enabled && view.rows[row].action.selected_face)
             target = &view.rows[row].action;
@@ -100,6 +168,11 @@ static void menu_draw_button(void *cpu, unsigned long long pc)
     const uint64_t widget = x[0];
     const bool main = startup_current_thread(cpu) == &startup.main_thread;
     const uint64_t inline_parent = main ? startup.menu_inline_button_drawing : 0;
+    const auto dropout_parent = startup.coop_dropout_drawing;
+    const auto dropout = startup.coop_dropout_draw;
+    if (main && dropout && (dropout == widget || (menu_has_type(cpu, dropout, MENU_HOT_BUTTON_TYPE) &&
+        menu_read_pointer(cpu, dropout + BUTTON_HOT_CHILD) == widget)))
+        startup.coop_dropout_drawing = widget;
     if (main) startup.menu_inline_button_drawing = startup.menu_inline_button == widget &&
         !menu_flag(cpu, widget, MENU_WIDGET_DISABLED) ? widget : 0;
     if (main && startup.menu_face_widget == widget &&
@@ -111,6 +184,7 @@ static void menu_draw_button(void *cpu, unsigned long long pc)
     else
         ((void (*)(void *, unsigned long long))startup.menu_native_button_draw)(cpu, pc);
     if (main) startup.menu_inline_button_drawing = inline_parent;
+    if (main) startup.coop_dropout_drawing = dropout_parent;
     if (main && startup.menu_button_drawing == widget)
         startup.menu_button_drawing = 0;
 }
@@ -201,6 +275,22 @@ static void menu_draw_button_text(void *cpu, unsigned long long pc)
     const uint64_t label = x[0];
     const uint64_t caller = x[30] - kGuestModules[2].base;
     const bool main = startup_current_thread(cpu) == &startup.main_thread;
+    if (main && startup.coop_dropout_drawing &&
+        (caller == BUTTON_LABEL_RETURN || caller == BUTTON_PART_LABEL_RETURN)) {
+        const uint64_t graphics = x[1], return_pc = x[30];
+        const uint64_t description = menu_read_pointer(cpu, label + INLINE_TEXT_DESCRIPTION);
+        const unsigned long long args[] = {label};
+        if (description && menu_inline_call(cpu, INLINE_TEXT_ENSURE_LAYOUT, args, 1)) {
+            const auto layout = menu_inline_measure_layout(cpu, menu_read_pointer(cpu, label + INLINE_TEXT_CACHE));
+            const auto font = menu_read_pointer(cpu, description + INLINE_TEXT_DESCRIPTION_FONT);
+            constexpr gameplay_advice_instruction text{{}, U"Drop Out", GAME_MENU_BUTTONS, {}};
+            if (layout.address && font && menu_inline_advice_text(cpu, font, graphics, description + INLINE_TEXT_COLOR,
+                                                                  layout.ink, text)) {
+                cpu_u64(cpu, SNX_CPU_PC, return_pc);
+                return;
+            }
+        }
+    }
     if (main && map_picker_countdown(cpu, label, x[1], caller)) {
         cpu_u64(cpu, SNX_CPU_PC, x[30]);
         return;
@@ -258,6 +348,8 @@ static void startup_set_button_focus_drawing(bool install)
     menu_set_guest_hook(base + BUTTON_DRAW, (void *)menu_draw_button, &startup.menu_native_button_draw, install);
     menu_set_guest_hook(base + BUTTON_DRAW_ICON, (void *)menu_draw_button_icon, &startup.menu_native_button_icon, install);
     menu_set_guest_hook(base + BUTTON_DRAW_TEXT, (void *)menu_draw_button_text, &startup.menu_native_button_text, install);
+    menu_set_guest_hook(base + BUTTON_BACKGROUND_DRAW, (void *)menu_draw_button_background,
+                        &startup.menu_native_button_background, install);
 }
 
 #endif

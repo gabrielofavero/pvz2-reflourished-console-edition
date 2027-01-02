@@ -1,6 +1,6 @@
 # Two-player local co-op implementation plan
 
-Status: **To do — planning only.** Created December 20, 2026.
+Status: **Implementation in progress. Build, native replay and console verification are deferred.** Created December 20, 2026.
 
 ## Goal and required behavior
 
@@ -13,9 +13,9 @@ Add drop-in, drop-out local co-op for two controllers on the same screen. Both p
 | P2 joins after P1 has already picked plants | Preserve the existing choices and P1's current turn. P1's next successful pick hands control to P2; alternate thereafter. |
 | Active gameplay | Both players move and act independently. P1 has green cursors; P2 has red cursors. Each selects a packet, plants, shovels, uses Plant Food, and uses the existing gameplay actions at their own target. |
 | Shared seed packet | Both players may select the same packet. Actual planting still obeys its shared native cost, cooldown, stock, and placement rules. |
-| Session continuity | Once P2 joins, retain membership through retry, win/loss, level transitions, maps, and the next level. Ordinary menus still belong to P1. Remove P2 only on dropout, confirmed controller disconnection, or session termination. |
+| Session continuity | Once P2 joins, retain membership through retry, win/loss, level transitions, maps, and the next level. Ordinary menus still belong to P1. Remove P2 only on Drop Out or session termination. |
 | P2 pauses | Pause the shared board and show the pause menu with **Drop Out** replacing the exit-to-main-menu/save-exit action. Dropping out returns control to P1 without leaving the level. |
-| P2 disconnects | Automatically drop P2 out, cancel only P2's pending actions, and return to solo play. Reconnection requires another Start/Menu press on an eligible screen. |
+| P2 disconnects | Pause and keep P2's place. Show the Xbox reconnect notification and an in-game prompt. A fresh Menu press on a replacement or reconnected controller restores P2. P1 can choose Drop Out while waiting. |
 
 Here, “Start”/“play” means the controller's Menu/Start button, mapped today to `XBOX_PAD_MENU` / `GAME_MENU_MENU`. It does not mean A, View, or the title-screen Play button. The join press is consumed: joining never also pauses, chooses a plant, or starts the level.
 
@@ -84,19 +84,50 @@ Route by the captured live screen:
 4. Route ordinary menus and progression dialogs to P1, the plant chooser to its active turn, a co-op pause to its recorded owner, and gameplay to both joined players.
 5. Treat the first eligible pause edge as a shared barrier before either player's gameplay actions that frame. If both pause together, P1 wins the tie. Clear held actions on pause/resume so opening or closing pause cannot complete a shovel hold or plant unexpectedly.
 
-Suspend/focus loss disables actions for both players and cancels active contacts without interpreting lack of focus as a disconnect. Re-enumerate on resume; keep P2 if still connected, drop out if actually removed. For P1 disconnection, pause safely and retain P1 ownership for the existing recovery flow; P2 must not inherit ordinary menu control. Rebinding after a reconnect must be explicit and discard stale input.
+Suspend and focus loss disable actions for both players and cancel active contacts. A confirmed removal pauses the lawn or seed chooser and reserves the disconnected player's role. A fresh Menu press on an unassigned pad rebinds the missing role, with P1 first if both are missing. Gameplay stays paused until resumed. While only P2 is missing, P1 can choose Drop Out in Pause to remove P2 and resume solo.
 
 ## Implementation phases
 
 ### 1. Establish native cursor feasibility and controller identities
 
-- [ ] Extend the poll interface and its callers to expose the full roster and per-device readings; preserve the current solo behavior through the routed P1 pad.
-- [ ] Add session membership, per-player edge tracking, and deterministic join/dropout transitions. Poll connection health even while menus, pause, or shell focus suppress gameplay input.
-- [ ] Write a silent native fixture/probe using two distinct drag tokens. Verify two active plant cursors can exist, move, release, and cancel independently, including when both originate from the **same seed packet**.
-- [ ] Inspect packet focus/held flags, cursor creation, the active-cursor list, board pending-cursor handling, deferred cleanup, and special tools. A token parameter alone is insufficient if native packet or board state still assumes one drag.
+- [x] Extend the poll interface and its callers to expose the full roster and per-device readings; preserve the current solo behavior through the routed P1 pad.
+- [x] Add session membership, per-player edge tracking, and deterministic join/dropout transitions. Poll connection health even while menus, pause, or shell focus suppress gameplay input.
+- [ ] Run the silent native probe with two distinct drag tokens. Verify rejection of overlapping native plant cursors and confirm that independent targets using the **same seed packet** work through the serialized adapter.
+- [x] Inspect packet focus/held flags, cursor creation, the active-cursor list, board pending-cursor handling, deferred cleanup, and special tools. A token parameter alone is insufficient if native packet or board state still assumes one drag.
 - [ ] Verify simultaneous shovel targeting and Plant Food actions against the real native callbacks, including the Day 3 tutorial shovel path. Record which calls require a serialized creation/commit scope.
 
 Exit criterion: demonstrate independent targeting and player-scoped cancellation without resource duplication or one player's drag replacing the other's. If native same-packet drags need an adapter or a pinned guest hook, document and implement that change before expanding the UI. A permanently shared selected packet or a lock that prevents P2 aiming while P1 acts does not satisfy this feature. Host-side independent selection/preview with serialized native commits is acceptable only if it preserves all concurrent player behavior and native gameplay rules.
+
+#### Phase 1 findings and replay
+
+The Xbox and PC UWP surface polls all Windows Gaming Input pads. COM identity keeps each connection generation stable across enumeration reorder. A missing pad is confirmed by successful enumeration. A failed read or a focus change disarms controls until neutral. The first active pad owns P1. After a confirmed loss, recovery requires a fresh Menu press from a controller outside the P2 role. The two-device replay goes through the same tracker and session routing. The separate portable desktop runtime is outside this input path.
+
+Static inspection of the cached `libPVZ2.so` with ELF build ID `75cb587d502fddab693ca569a0b8212061e8c0c0` found these constraints:
+
+| Guest path | Result and required scope |
+|---|---|
+| Seed packet down (`0x12278a4`), plant cursor creation (`0x1227c88`), and board insertion (`0xabc2a0`) | Packet down checks native availability and flags at `packet+0x1c0`. The factory sets the packet draw state to 4 after successful insertion. The board scans the active list at `board+0x3f0` and rejects a second cursor of the same class, regardless of packet or token, subject to its special-class exceptions. |
+| Cursor event (`0x760a98`), cancel (`0x760f6c`), and cleanup (`0xab6bb0`) | Motion and release check the cursor token at `cursor+0x30`. Cancel marks that cursor finished at `cursor+0x20`. The normal cleanup later erases finished list entries. Creation, movement, validation, release or cancellation, and deferred cleanup must coexist in a serialized guest-thread scope. The ordinary seed adapter checks the live packet and leaves existing native drags and pending tools alone. |
+| Pending cursor (`board+0x408`) | The board can cancel and replace this single slot during insertion. A down event on an unbound pending cursor binds its token and promotes the pending object into the active list via `0xabc738`. Tool creation through this slot requires a serialized scope. The legacy Android touch queue still writes one contact. |
+| Shovel and Plant Food | Ordinary shovel targets the live cell through `0x1460808`. Day 3 uses the shovel widget's native down callback followed by cursor motion and release, which also drives the lesson. Ordinary Plant Food uses `0xc34e8c`, resolves the live target and may update the shared stock. Both tools need live target validation and ordered commits, with the full Day 3 selection-to-release sequence serialized. |
+
+The silent desktop audit accepts a terminal `gameplay:coop=<case>:coop-<case>` step. Append it to a route that opens the matching disposable fixture, with the source screen and predicates matching the prior step's destination. Run cases independently through `scripts/screen-audit.ps1` with a one-case routes file and the corresponding copied test profile. The cases are `membership`, `cursors` (standard bank, two ready ordinary packets, empty top-row columns 2 and 3), `shovel` (ordinary lawn with room for three fixture plants), `food` (ordinary lawn with room for two Peashooters), and `day3` (the live `tutorial3` shovel lesson with its pre-planted targets).
+
+The probes check that the rejected second native drag leaves P1's cursor in place, P2's token can move and cancel in its own scope, and a same-packet second commit spends no sun. The tool probes submit two targets during one guest frame, check native food stock and shovel removal, and require the Day 3 lesson to advance. MSVC syntax checks cover the production callers and audit probe. The native cases require an authorized Windows desktop audit-probe build. Two physical controllers and Xbox disconnect behavior remain unverified.
+
+#### Implementation handoff
+
+The Xbox and Windows UWP path now routes both players through separate controller state on the same lawn. Co-op uses host cell, arrow, and packet indicators for targeting. The solo path keeps its native plant shadow. Co-op creates the native plant cursor only during a serialized commit. Conveyor and ordinary packets go through live bank membership and availability checks. Shared pending tools retain an owner, and native direct callbacks validate live shovel, food, mower, and rail targets. The Android queue uses the contact ID field at byte 4 for separate co-op gestures. A queued contact release can be replaced with a player-scoped cancel when an overlay opens or the controller drops out. Two-player contact behavior and special tool coverage still need native replay.
+
+P2's red cursor is controller-only. The physical mouse and Xbox controller mouse use the single P1 pointer. If that pointer is clicking or dragging on the lawn, the host suspends controller actions until the gesture clears. With both controllers, two planting presses are separate actions at their respective targets. The host commits them in order against the same live board.
+
+Chooser turns change on a new matching packet in the native bank's arriving or occupied state. The chooser uses its native filled count and capacity to keep the last successful picker in control when no more picks are possible. P2 pauses use the existing native Resume action and a host-routed Drop Out action for the exit slot. The original pause label is replaced during its native draw. Review the [accepted controller layouts](../done/2026-12-16-ui-improvement-pack-1.md) when verifying the co-op overlay and pause at 1080p and 4K.
+
+The Xbox and PC UWP staging script includes the supplied P2 PNGs and checks their entries in the packaged payload. The portable desktop runtime uses its own Android controller adapter and has no co-op wiring here.
+
+The [co-op audit catalog](../../../scripts/coop-audit-routes.json) adds native probes and scripted two-pad routes to the existing screen audit. In the replay format, `pads=frames/p1/p2` accepts `-` for idle, `off` for removal, and `+` between controls held together. The next connected step after `off` gives that pad a new generation. Reports include recent join, disconnect, pause, chooser, and planting events with token, target and board generation, as well as input and commit time and queue high-water mark.
+
+Use the existing Day 2 and Day 3 disposable profiles for the session, pause, and tutorial cases. For the other routes, prepare a profile with the matching case's chooser or lawn as its title-screen continuation. The catalog describes the required ready packet, seed bank, or pre-planted tiles. Review the native cases separately from the visual and physical-controller acceptance matrix. Runtime replay, rendered evidence, package installation, and resource deltas remain pending.
 
 ### 2. Separate player state and commit shared actions safely
 
@@ -145,7 +176,7 @@ Exit criterion: screenshots at 1080p and 4K show separate green/red lawn and pac
 - [ ] P1-owned pause keeps the existing actions. P2-owned pause changes the native exit label and activation to **Drop Out**; intercept the underlying action so neither controller input nor a pointer click can invoke the old save-exit/exit-menu callback. Resume, settings, and other available pause actions keep their existing meanings.
 - [ ] The opener owns pause navigation; the other player's input cannot activate its actions. Restore the original label, dispatch, focus, and prompts on close so later P1 pauses are unchanged. Preserve the pause owner through child confirmations such as Restart.
 - [ ] Dropout clears P2's role, queued intents, native contact/preview, holds, modal ownership, cursor view, and remembered chooser focus. It preserves P1 state, chosen plants, the board, shared resources, and save progress.
-- [ ] Selecting Drop Out closes a P2-owned pause and resumes P1's previous screen. If P2 disconnects while its pause/child dialog is open, remove P2 and transfer safe dialog control to P1 without automatically accepting a confirmation. A P1-owned pause remains open when P2 disconnects.
+- [ ] Selecting Drop Out closes Pause and resumes P1's previous screen. If P2 disconnects while its pause or child dialog is open, keep P2's place and hand dialog control to P1 without accepting a confirmation. A P1-owned pause remains open when P2 disconnects.
 - [ ] Distinguish confirmed device removal from a transient reading/enumeration failure. Use removal notifications or successful roster refreshes to confirm absence; the current poller's refresh interval is 250 ms. On the first confirmed absence, drop P2 immediately and record the detection time.
 - [ ] Keep the P2 role through next-level creation, retry, returning to maps/title, and suspend/resume while its controller remains connected. Reset each new board's cursor state, start both together, and reset each new chooser to P1's turn. Do not persist co-op membership in player saves or auto-join after a process restart.
 

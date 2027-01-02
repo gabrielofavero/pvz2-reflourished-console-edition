@@ -6,7 +6,7 @@ Hi there! I've wanted to do this project for a long time. This is a console-opti
 
 https://github.com/user-attachments/assets/f308c65b-8745-4fb5-977e-fa12ae5ed62c
 
-The target platforms are Xbox UWP (Series X/S and One/One X) and Windows (UWP and portable build). Other platforms would take a huge amount of work and right now I just want to focus on getting a stable experience. However, the project's proprietary code is MIT-licensed, so feel free to adapt it away :)
+The target platforms are Xbox UWP (Series X/S and One/One X) and Windows (UWP and portable build). Other platforms would take a huge amount of work and right now I just want to focus on getting a stable experience. The project's original code is licensed under [GPL-2.0-only](LICENSE). Copyright (c) 2026 Gabriel Favero.
 
 https://github.com/user-attachments/assets/52b47466-aa66-497d-9439-4b82a5c7d413
 
@@ -17,22 +17,24 @@ And in case you are wondering how this is being done, it's an adaptation of [Ref
 - The full **Plants vs. Zombies 2: Reflourished** game
 - **Controller-optimized interfaces** so that you can navigate each page with a controller. Some interactions will feel more natural than others, because at the end of the day it's still a mobile game design and I can't simply make drastic design choices to the detriment of the original game design
 - **Controller-friendly gameplay** very much inspired by how Replanted and the Legacy console ports work
-- **2-player co-op:** It's a simplified version compared with PvZ1, but a second player can select plants and plant them alongside the main player
+- **Keyboard, controller, and mouse input** in the Xbox and Windows UWP builds. Prompts follow the last keyboard or controller input. Use arrow keys to move focus, Enter to activate the focused control, and Esc to go back or pause. A physical mouse also works with either prompt style.
+- **Local two-player co-op** is in development for Xbox and Windows UWP. Press <img src="assets/buttons/26%20Menu.png" alt="Menu" width="20"> on the second controller in the plant chooser or on the lawn. Alternate plant picks, then play with separate cursors and a shared seed bank, sun balance, and Plant Food stock. Player two can leave through **Drop Out** in their pause menu. [Implementation and verification status](docs/plans/in-progress/2026-12-20-two-player-co-op.md)
 
 ## What is NOT in the port
 
 - **Multilingual support:** I really wanted to have the same supported languages as the base PvZ2, but the Reflourished mod itself only supports EN-US. And it's not as easy as picking the translations from the base game, as from what I could gather there are more than 20,000 new dialogues just for this mod! As a non-native speaker, believe me when I say I'm sorry for that, but it's basically a project on its own and I just cannot commit to it. And yes, I considered porting the base PvZ2 instead just due to this, but Reflourished is, at the end of the day, the best offline experience.
 - **New gameplay modes:** Reflourished already expands the game quite a lot, so I won't be making anything extra in terms of content (sorry, no versus).
-- **Keyboard support:** The goal here is to create a console experience. Keyboard and mouse are already supported by many other solutions; the Darwin project supports them by default, as does [Gardenless](https://pvzge.com/en/). I understand that some PC players would like to use both keyboard and controller and switch between them on the fly, but supporting both would take too much work: I'd need to prevent the control schemes from conflicting, update interface prompts on the fly, and account for co-op.
 - **Upscaled textures:** The game's original textures are closer to 2K. The port uses those textures at every output resolution.
+
+## Keyboard shortcuts
+
+On the lawn, **1–4**, **Q/W/E/R**, **5**, and **T** select visible seed packets in order. **S** selects the shovel, **F** selects Plant Food, **Tab** toggles Fast Forward, **Z/X/C** select power-ups, and **Space** collects available drops. Yellow labels identify the visible shortcut controls. On Xbox, press both sticks to toggle the controller mouse when a physical mouse is disconnected.
 
 ## How to Install
 
 Once the game is released, three builds will be available: Xbox UWP, Windows UWP and Windows Portable .zip. For Xbox, you simply open Dev Mode, open the Developer Portal in your browser and install the file. Windows is even simpler: if UWP, just run it. If zip, extract it first.
 
 To build on a new Windows PC, follow the [build guide](docs/building.md). `setup.ps1` restores the pinned dependencies and game inputs from public downloads; `build.ps1` builds the Windows and Xbox UWP packages and can install them. Development builds are still unstable.
-
-See the [platform optimization analysis](docs/reference/platform-optimizations.md) for Xbox and Windows runtime behavior, build and replay optimizations, and recorded frame timings.
 
 ## Current status
 

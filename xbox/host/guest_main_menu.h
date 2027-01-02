@@ -1,4 +1,4 @@
-/* Native main-menu widgets in Reflourished 1.5.0. SPDX-License-Identifier: MIT */
+/* Native main-menu widgets in Reflourished 1.5.0. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_MAIN_MENU_H
 #define PVZ2_GUEST_MAIN_MENU_H
 
@@ -38,20 +38,25 @@ enum {
     MENU_REFLECTION_TYPE = 0x14f31a4, MENU_REFLECTION_OBJECT = 0x14ede00,
     MENU_TITLE_RELEASE = 0x6a7304, MENU_SETTINGS_RELEASE = 0xa145a4,
     MENU_PROFILES_RELEASE = 0x5f8960, MENU_PROFILE_PENCIL_RELEASE = 0x5f6cfc,
+    MENU_PROFILE_LIST_LISTENER = 0xb8, MENU_PROFILE_LIST_ROWS = 0xc0, MENU_PROFILE_ROW_RELEASE = 0x5f80d4,
     MENU_EDITOR_RELEASE = 0x69b830, MENU_CONFIRM_RELEASE = 0x10de658,
     MENU_EDITOR_KEYBOARD_DONE = 0x69ad20, MENU_EDITOR_VALIDATE = 0x69b838,
     MENU_EDIT_WIDGET_DISMISS_RETURN = 0x165f6c0,
-    // The desktop audit builder selects the verified cached BASE variant by
-    // library hash. The standard R02 host keeps its existing delegate offsets.
+    // Desktop audits select old delegate offsets by the baked library hash.
 #ifdef PVZ2_AUDIT_RFLIB_BASE
     MENU_RFLIB_SKIP_NO = 0x3bac04, MENU_RFLIB_SKIP_YES = 0x3b75c4,
-#else
+    MENU_SPEED_SLIDER_SET_VALUE = 0x2977c4,
+#elif defined(PVZ2_AUDIT_RFLIB_R02)
     MENU_RFLIB_SKIP_NO = 0x3bb980, MENU_RFLIB_SKIP_YES = 0x3b8340,
+    MENU_SPEED_SLIDER_SET_VALUE = 0x297c44,
+#else
+    MENU_RFLIB_SKIP_NO = 0x3bc924, MENU_RFLIB_SKIP_YES = 0x3b92e4,
+    MENU_SPEED_SLIDER_SET_VALUE = 0x2986c0,
 #endif
     MENU_SCROLL_SET_OFFSET = 0x1692b44,
     MENU_SCROLL_CONTENT = 0xc8, MENU_SCROLL_OFFSET = 0x150, MENU_SCROLL_MINIMUM = 0x1c4,
     MENU_SCROLL_MAXIMUM = 0x1cc, MENU_SCROLL_AXES = 0x1d4,
-    MENU_SLIDER_SET_VALUE = 0x163ba30, MENU_SPEED_SLIDER_SET_VALUE = 0x2977c4,
+    MENU_SLIDER_SET_VALUE = 0x163ba30,
     MENU_SETTINGS_LIST_DRAW = 0xa169a4, MENU_PROFILE_LIST_DRAW = 0x12bd424,
     MENU_PROFILE_HAS_CURRENT = 0x9ef4dc, MENU_PROFILE_BORDER_RETURN = 0x5f79f8,
     MENU_GRAPHICS_FILL_RECT = 0x154ee28, MENU_GRAPHICS_COLOR = 0x38,
@@ -330,7 +335,7 @@ static void menu_capture_focus(game_menu_view *view, game_menu_rect clip)
         }
     }
     const auto &mouse = startup.input.menu_mouse;
-    if (mouse.active) {
+    if (mouse.active && !mouse.native && !view->coop_dropout.widget && !view->coop_red_focus) {
         focus.selected = 0;
         for (unsigned slot = 1; slot < GAME_MENU_FOCUS_SLOTS; ++slot) {
             const auto &target = focus.nodes[slot].target;
@@ -501,26 +506,35 @@ static uint64_t menu_title_quest_widget(void *cpu)
 
 static void menu_capture_title(void *cpu, game_menu_view *view, const int32_t *source, const int32_t *dest)
 {
-    enum { PLAY = 1, PROFILE };
+    enum { PLAY = 1, PROFILE, NEWS, SETTINGS };
     view->focus.group = GAME_MENU_FOCUS_TITLE;
     view->focus.default_slot = PLAY;
     const uint64_t play = menu_find_child(cpu, view->owner, MENU_BUTTON_TYPE, 0);
     const uint64_t profile = menu_find_child(cpu, view->owner, MENU_BUTTON_TYPE, 5);
     menu_focus_node(view, PLAY, menu_control(cpu, view, play, GAME_MENU_A, source, dest),
-                    PROFILE, 0, 0, 0, false, 0, "play");
+                    PROFILE, 0, NEWS, SETTINGS, false, 0, "play");
     menu_focus_node(view, PROFILE, menu_native_button(cpu, view, profile, GAME_MENU_A, view->owner + 0xb8,
                                                     MENU_TITLE_RELEASE, source, dest),
-                    0, PLAY, 0, 0, true, 0, "profile");
-    static const struct { int id; unsigned button; } shortcuts[] = {
-        {MENU_TITLE_NEWS_ID, GAME_MENU_VIEW}, {MENU_TITLE_SETTINGS_ID, GAME_MENU_MENU},
+                    0, PLAY, NEWS, SETTINGS, true, 0, "profile");
+    static constexpr struct { int id; unsigned button, slot; const char *name; } shortcuts[] = {
+        {MENU_TITLE_NEWS_ID, GAME_MENU_VIEW, NEWS, "news"},
+        {MENU_TITLE_SETTINGS_ID, GAME_MENU_MENU, SETTINGS, "settings"},
     };
-    for (unsigned i = 0; i < sizeof shortcuts / sizeof *shortcuts; ++i) {
-        const int id = shortcuts[i].id;
-        const uint64_t widget = menu_find_child(cpu, view->owner, MENU_BUTTON_TYPE, id);
-        menu_capture_button(cpu, view, widget, shortcuts[i].button, view->owner, 0xb8, MENU_TITLE_RELEASE,
-                            view->surface, source, dest);
+    for (const auto &shortcut : shortcuts) {
+        const uint64_t widget = menu_find_child(cpu, view->owner, MENU_BUTTON_TYPE, shortcut.id);
+        const auto target = menu_native_button(cpu, view, widget, shortcut.button, view->owner + 0xb8,
+                                               MENU_TITLE_RELEASE, source, dest);
+        menu_register_control(view, target, view->surface);
+        menu_focus_node(view, shortcut.slot, target, 0, 0, 0, 0, false, 0, shortcut.name);
     }
     menu_capture_focus(view, view->surface);
+    auto &focus = view->focus;
+    auto &center = startup.menu_title_center_slot;
+    if (focus.selected == PLAY || focus.selected == PROFILE) center = focus.selected;
+    const unsigned return_slot = center && focus.nodes[center].target.enabled ? center :
+                                 focus.nodes[PLAY].target.enabled ? PLAY : PROFILE;
+    focus.nodes[NEWS].right = return_slot;
+    focus.nodes[SETTINGS].left = return_slot;
     const uint64_t base = kGuestModules[2].base;
     if (const uint64_t widget = menu_title_quest_widget(cpu)) {
         game_menu_target target = {0};
@@ -712,11 +726,38 @@ static void menu_capture_profiles(void *cpu, game_menu_view *view, uint64_t prof
         if (current && !view->preferred_row && menu_reflected_object(cpu, row + 0x2d0) == current)
             view->preferred_row = item->id;
         const uint64_t pencil = menu_find_child(cpu, row, MENU_BUTTON_TYPE, 0);
-        item->action = menu_native_button(cpu, view, pencil, GAME_MENU_A, row + 0x2c8,
+        item->action = menu_native_button(cpu, view, pencil, GAME_MENU_X, row + 0x2c8,
                                           MENU_PROFILE_PENCIL_RELEASE, source, dest);
         item->action.hide_prompt = 1;
-        item->action.selected_face = 1;
     }
+}
+
+static unsigned map_vector_size(void *cpu, uint64_t vector, unsigned stride, unsigned limit, uint64_t *first);
+
+static int menu_select_profile(void *cpu, const game_menu_view &view, uint64_t selected)
+{
+    const unsigned row = game_menu_row_index(&view, selected);
+    if (row == view.row_count) return 1;
+    const uint64_t widget = view.rows[row].widget;
+    const uint64_t list = menu_read_pointer(cpu, widget + MENU_WIDGET_PARENT);
+    if (!menu_has_type(cpu, list, MENU_PROFILE_LIST_TYPE) ||
+        menu_read_pointer(cpu, view.scroll_widget + MENU_SCROLL_CONTENT) != list) return 1;
+    const uint64_t listener = list + MENU_PROFILE_LIST_LISTENER;
+    const uint64_t vtable = menu_read_pointer(cpu, listener);
+    const uint64_t entry = kGuestModules[2].base + MENU_PROFILE_ROW_RELEASE;
+    if (!vtable || menu_read_pointer(cpu, vtable + MENU_LISTENER_RELEASE) != entry ||
+        !startup_has_code(entry)) return 1;
+
+    uint64_t first;
+    const unsigned count = map_vector_size(cpu, list + MENU_PROFILE_LIST_ROWS, 8, GAME_MENU_ROWS, &first);
+    for (unsigned i = 0; i < count; ++i) {
+        if (menu_read_pointer(cpu, first + i * 8) != widget) continue;
+        // The native list callback switches to this profile and dismisses the pane.
+        const unsigned long long args[] = {listener, i};
+        startup.menu_activity = 1;
+        return !startup_guest_callback_parallel(cpu, entry, args, 2);
+    }
+    return 1;
 }
 
 static uint64_t menu_pane_content(void *cpu, uint64_t pane)
@@ -972,6 +1013,7 @@ static void menu_capture_confirmation(void *cpu, game_menu_view *view, const int
 #include "guest_zen_garden.h"
 #include "guest_almanac.h"
 #include "guest_store.h"
+#include "guest_danger_room.h"
 
 static bool menu_transition_active(void *cpu, uint64_t manager)
 {
@@ -996,7 +1038,7 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
         view->screen = "keyboard";
         return;
     }
-    view->collect_info_art = pass == menu_capture_pass::before_draw;
+    view->collect_info_art = pass == menu_capture_pass::before_draw && !startup.input.keyboard_prompts;
     __try {
         const uint64_t title = menu_visible_title(cpu);
         const uint64_t app = menu_read_pointer(cpu,
@@ -1021,22 +1063,55 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
         view->modal = modal != 0;
         view->owner = modal ? modal : title;
         view->input_owner = view->owner;
-        if (!title || modal || startup.menu_announcements) startup.menu_focus[GAME_MENU_FOCUS_TITLE] = {};
+        if (!title || modal || startup.menu_announcements) {
+            startup.menu_focus[GAME_MENU_FOCUS_TITLE] = {};
+            startup.menu_title_center_slot = 0;
+        }
         if (!title || !modal) {
             startup.menu_focus[GAME_MENU_FOCUS_EDITOR] = {};
             startup.menu_focus[GAME_MENU_FOCUS_CONFIRMATION] = {};
         }
         const uint64_t board = menu_read_pointer(cpu, app + MENU_APP_BOARD);
+        if (!board && pass == menu_capture_pass::before_draw) gameplay_native.camel_mouse_hint_shown = false;
+        if (menu_capture_foreground_narration(cpu, view, app, modal, source, dest)) return;
+        if (menu_capture_feature_unlock(cpu, view, modal, source, dest)) return;
+        // Activities can open over an award while the award remains the native modal.
+        uint64_t quests = 0;
+        if (menu_has_type(cpu, modal, MENU_QUEST_DIALOG_TYPE)) quests = modal;
+        else if (!modal || menu_has_type(cpu, modal, DIALOG_AWARD_TYPE))
+            quests = menu_find_child(cpu, manager, MENU_QUEST_DIALOG_TYPE, -1);
+        if (quests && menu_flag(cpu, quests, MENU_WIDGET_VISIBLE) &&
+            !menu_flag(cpu, quests, MENU_WIDGET_DISABLED)) {
+            view->screen = "quests";
+            menu_capture_quests(cpu, view, quests, source, dest);
+            return;
+        }
         if (!title && !board && menu_capture_arcade(cpu, view, modal, source, dest)) return;
         if (!title && menu_capture_store(cpu, view, modal, source, dest)) return;
         if (!title && menu_capture_almanac(cpu, view, modal, source, dest)) return;
         if (!title && menu_capture_zen(cpu, view, app, modal, source, dest)) return;
+        if (!title) {
+            const uint64_t room = menu_has_type(cpu, modal, DANGER_ROOM_TYPE) ? modal :
+                menu_find_child(cpu, manager, DANGER_ROOM_TYPE, -1);
+            if (room) {
+                // Pause, narration and purchase dialogs can cover the card screen between waves.
+                const uint64_t results = menu_read_pointer(cpu, room + DANGER_ROOM_RESULTS);
+                const uint64_t overlay = modal == room || modal == results ? 0 : modal;
+                view->owner = view->input_owner = overlay;
+                view->modal = overlay != 0;
+                menu_capture_game_dialog(cpu, view, app, overlay, source, dest);
+                if (view->owner || menu_capture_danger_room(cpu, view, room, source, dest)) return;
+            }
+        }
+        startup.menu_focus[GAME_MENU_FOCUS_DANGER_ROOM] = {};
         if (!title && !board && menu_capture_event_details(cpu, view, modal, source, dest)) return;
         if (!title && board) {
             menu_capture_game_dialog(cpu, view, app, modal, source, dest);
-            if (!view->owner) menu_capture_seed_chooser(cpu, view, source, dest);
+            if (!view->owner) menu_capture_seed_chooser(cpu, view, source, dest, pass == menu_capture_pass::after_draw);
             if (!view->owner) gameplay_capture_level_reward(cpu, view, app, board, source, dest);
-            if (!view->owner) menu_capture_gameplay(cpu, view, board, source, dest);
+            if (!view->owner) menu_capture_gameplay(cpu, view, board, source, dest, pass == menu_capture_pass::after_draw);
+            if (pass == menu_capture_pass::before_draw && view->gameplay.camel_matching)
+                gameplay_camel_mouse_hint(cpu, board);
             // The lawn can still draw its advice behind the native Pause dialog.
             if (view->gameplay.board || view->focus.group == GAME_MENU_FOCUS_PAUSE)
                 gameplay_capture_tutorial_advice(cpu, view, board);
@@ -1050,6 +1125,8 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
                 view->screen = view->settings_subpage ? "news" : "settings";
             } else if (menu_has_type(cpu, modal, MENU_CONFIRM_TYPE)) {
                 menu_capture_confirmation(cpu, view, source, dest);
+                if (!view->target_count && view->screen == std::string_view("unknown-modal"))
+                    menu_capture_game_confirmation(cpu, view, modal, source, dest);
             } else if (title && modal == menu_read_pointer(cpu, title + 0xd0)) {
                 const uint64_t active = menu_pane_content(cpu, modal);
                 if (menu_has_type(cpu, active, MENU_EDITOR_TYPE)) {
@@ -1065,11 +1142,8 @@ static void startup_capture_main_menu(void *cpu, game_menu_view *view, menu_capt
             if (view->target_count == 0 && view->screen == std::string_view("unknown-modal"))
                 menu_register_control(view, menu_game_dialog_button(cpu, view, modal, source, dest), view->surface);
         } else {
-            const uint64_t quests = menu_find_child(cpu, manager, MENU_QUEST_DIALOG_TYPE, -1);
-            if (quests) {
-                view->screen = "quests";
-                menu_capture_quests(cpu, view, quests, source, dest);
-            } else if (!title) {
+            startup.menu_focus[GAME_MENU_FOCUS_GAME_DIALOG] = {};
+            if (!title) {
                 if (!menu_capture_narration(cpu, view, app, source, dest))
                     menu_capture_map(cpu, view, source, dest);
             } else if (startup.menu_announcements) {
@@ -1387,9 +1461,10 @@ static void startup_capture_menu_highlight(void *cpu, const game_menu_view &view
          startup.menu_selection_group != GAME_MENU_LIST_ARCADE_HUB)) return;
     if (view.selection_group != startup.menu_selection_group) return;
     const auto &mouse = startup.input.menu_mouse;
-    const unsigned row = mouse.active ? game_menu_hover_row(view, mouse.x, mouse.y) :
+    const bool hover_focus = mouse.active && !mouse.native;
+    const unsigned row = hover_focus ? game_menu_hover_row(view, mouse.x, mouse.y) :
         game_menu_row_index(&view, startup.menu_selections[view.selection_group].selected);
-    if (view.selection_group == GAME_MENU_LIST_ARCADE_HUB && mouse.active) {
+    if (view.selection_group == GAME_MENU_LIST_ARCADE_HUB && hover_focus) {
         arcade_show_focus(cpu, view, row);
         return;
     }
@@ -1423,20 +1498,60 @@ static int menu_adjust_slider(void *cpu, uint64_t slider, int direction)
     return !startup_guest_callback_args(cpu, entry, args, 1, &value, 0, NULL);
 }
 
+#include "guest_coop_menu.h"
+
+static int menu_run_shortcut(void *cpu, const game_menu_view &view, const game_menu_target &action,
+                             game_menu_selection &selection)
+{
+    startup.menu_activity = 1;
+    if (view.coop_dropout.enabled && action.widget == view.coop_dropout.widget)
+        return coop_dropout(cpu, startup.routed_menu_pad.time);
+    if (action.action_pc && startup_has_code(action.action_pc)) {
+        if (view.selection_group == GAME_MENU_LIST_CHOOSER) return chooser_run_action(cpu, view, action, selection);
+        const unsigned long long args[] = {action.listener, action.action_argument};
+        if (action.action_pc == map_call_entry(DIALOG_NPC_CLICK)) {
+            // The last narration line may start a board/chooser transition
+            // and wait for a guest asset worker. Let those workers run, just
+            // as the native frame and chooser callbacks do.
+            if (startup.video && startup.video->progress)
+                startup.video->progress(startup.video->context, "narration advance begin", startup.result->obb_bytes_read);
+            const int fault = startup_guest_callback_parallel(cpu, action.action_pc, args, 2);
+            if (startup.video && startup.video->progress)
+                startup.video->progress(startup.video->context, "narration advance end", startup.result->obb_bytes_read);
+            return !fault;
+        }
+        return !startup_guest_callback(cpu, action.action_pc, args, 2);
+    }
+    startup.menu_tap_owner = view.input_owner;
+    startup.menu_tap_widget = action.widget;
+    startup.menu_tap_button = action.button;
+    return 1;
+}
+
 static int startup_update_main_menu(void *cpu)
 {
     startup.menu_tap_widget = 0;
     startup.menu_tap_automatic = false;
     const bool pause_requested = startup.input.pause_requested;
     startup.input.pause_requested = false;
+    const unsigned controller_losses = startup.input.controller_losses;
+    const unsigned controller_recoveries = startup.input.controller_recoveries;
+    startup.input.controller_losses = startup.input.controller_recoveries = 0;
+    if (controller_losses || controller_recoveries)
+        startup.menu_focus[GAME_MENU_FOCUS_PAUSE] = {};
     startup.menu_activity = 0;
     startup.menu_announcement_step = startup.menu_announcement_select = 0;
-    const game_menu_pad *pad = &startup.input.menu_pad;
+    game_menu_pad frame_pad = startup.input.menu_pad;
+    const game_menu_pad *pad = &frame_pad;
+    startup.routed_menu_pad = frame_pad;
     if (!pause_requested && !pad->device && !startup.input.menu_mouse.active && !startup.menu_touch.widget &&
         !startup.menu_announcements && !startup.map_events_owner &&
+        !startup.coop.secondary && !startup.input.coop.secondary && !startup.coop.pause_board &&
+        !startup.coop_touch[0].down && !startup.coop_touch[1].down &&
         !startup.gameplay_controller.input_active &&
         !startup.gameplay_controller.preview_seed && !startup.gameplay_power_touch) {
         startup.menu_edges.device = 0;
+        startup.menu_deferred = {};
         startup.level_map_owner = 0;
         startup.chooser_pending_remove = 0;
         chooser_clear_plant_focus();
@@ -1445,23 +1560,116 @@ static int startup_update_main_menu(void *cpu)
         return 1;
     }
     const auto &mouse = startup.input.menu_mouse;
-    if (mouse.active && startup.chooser_bank_owner) {
+    game_menu_view view;
+    startup_capture_main_menu(cpu, &view);
+    coop_update_scene(cpu, view, frame_pad.time);
+    if (controller_losses & game_coop_primary_lost)
+        gameplay_coop_trace("disconnect", 0, startup.input.coop.primary, frame_pad.time);
+    if (controller_losses & game_coop_secondary_lost)
+        gameplay_coop_trace("disconnect", 1, startup.coop.secondary, frame_pad.time);
+    if (controller_losses) {
+        startup.menu_deferred = {};
+        startup.menu_edges = {};
+        if (startup.menu_touch.widget) startup.menu_touch.action = GAME_TOUCH_CANCEL;
+        startup.coop.resume_wait[0] = startup.coop.resume_wait[1] = true;
+    }
+    if (startup.coop.secondary && startup.coop.secondary != startup.input.coop.secondary) {
+        auto &coop = startup.coop;
+        const auto old_device = coop.secondary;
+        coop.secondary = startup.input.coop.secondary;
+        if (coop.pause_owner == old_device) coop.pause_owner = coop.secondary;
+        if (coop.modal_owner == old_device) coop.modal_owner = coop.secondary;
+        if (coop.pending_picker == old_device) coop.pending_picker = coop.secondary;
+        if (coop.tool_owner == old_device) coop.tool_owner = coop.secondary;
+        if (coop.power_owner == old_device) coop.power_owner = coop.secondary;
+        gameplay_coop_trace("reconnect", 1, coop.secondary, frame_pad.time);
+        startup_capture_main_menu(cpu, &view);
+    }
+    const bool join_screen = (view.screen && std::string_view(view.screen) == "plant-select" &&
+        !view.chooser_slot_offer && !view.chooser_plant_details) ||
+        (view.gameplay.board && !view.gameplay.level_won && !view.modal);
+    const auto joined = game_coop_join(startup.input.coop, startup.input.controllers,
+                                      join_screen && pad->enabled && !pause_requested);
+    if (joined) {
+        startup.coop.secondary = joined;
+        startup.coop.chooser_focus[1] = startup.menu_selections[GAME_MENU_LIST_CHOOSER];
+        gameplay_coop_trace("join", 1, joined, frame_pad.time);
+    }
+    if (coop_chooser_screen(view) && chooser_coop_acknowledge(cpu, view.owner))
+        startup_capture_main_menu(cpu, &view);
+    if (coop_filter_menu_pointer(view) && !coop_dropout(cpu, frame_pad.time)) return 0;
+    if (startup.coop.dropout_resume && coop_pause_screen(view)) {
+        if (!startup.menu_touch.widget && !startup.input.count) {
+            const auto *resume = menu_target(&view, 0, game_coop_menu_button);
+            if (resume) {
+                gameplay_schedule_hud_tap(view, *resume);
+                startup.menu_tap_automatic = true;
+                startup.coop.dropout_resume = false;
+            }
+        }
+        return 1;
+    }
+    const int pause_barrier = coop_pause_barrier(cpu, view, frame_pad, pause_requested);
+    if (pause_barrier) return pause_barrier > 0;
+    if (game_coop_missing(startup.input.coop) && view.gameplay.board && !view.gameplay.level_won) {
+        gameplay_coop_suspend(frame_pad.time);
+        return 1;
+    }
+    frame_pad = coop_route_menu(view, frame_pad);
+    startup.routed_menu_pad = frame_pad;
+    if (startup.input.primary_activated && startup.menu_edges.device &&
+        startup.menu_edges.device != UINT64_MAX)
+        startup.menu_edges.device = pad->device;
+    const bool hover_focus = mouse.active && !mouse.native && !view.coop_dropout.widget &&
+        !(startup.input.coop.secondary && coop_chooser_screen(view));
+    if (hover_focus && startup.chooser_bank_owner) {
         chooser_clear_bank_focus();
         startup.chooser_pending_remove = 0;
     }
-    game_menu_view view;
-    startup_capture_main_menu(cpu, &view);
-    if (mouse.active) {
+    if (hover_focus) {
         const unsigned row = game_menu_hover_row(view, mouse.x, mouse.y);
         startup.menu_selection_group = view.selection_group;
         if (row < view.row_count)
             startup.menu_selections[view.selection_group] = {view.scroll_widget, view.rows[row].id, view.scroll};
     }
-    const game_menu_intent intent = game_menu_read_pad(&startup.menu_edges, pad, view.input_owner);
+    game_menu_intent intent = game_menu_read_pad(&startup.menu_edges, pad, view.input_owner);
     // Only the live lawn's Pause control can handle a focus loss. Menu also resumes
     // from the pause dialog, so never inject it into the controller button mask.
     const auto *pause = pause_requested && view.gameplay.board && !view.gameplay.level_won && !view.modal
         ? menu_target(&view, 0, 1u << GAME_MENU_MENU) : nullptr;
+    auto &deferred = startup.menu_deferred;
+    if (!pad->enabled || deferred.owner != view.input_owner || deferred.device != pad->device)
+        deferred = {};
+    if (pad->enabled && view.input_owner && !view.map_events.open && !view.announcements) {
+        // The guest has one touch stream. Let a physical gesture finish before
+        // dispatching new shortcuts, and discard them if its release changes screens.
+        if (startup.input.pointer_busy || startup.input.count) {
+            deferred.owner = view.input_owner;
+            deferred.device = pad->device;
+            deferred.pressed |= intent.pressed;
+            deferred.key_pressed |= pad->key_pressed & ((1u << GAME_MENU_BUTTONS) - 1);
+            deferred.keyboard_shortcuts |= startup.input.keyboard_shortcuts;
+            if (intent.step) deferred.step = intent.step;
+            if (intent.adjust) deferred.adjust = intent.adjust;
+        } else {
+            intent.pressed |= deferred.pressed;
+            frame_pad.buttons |= deferred.key_pressed;
+            frame_pad.key_pressed |= deferred.key_pressed;
+            startup.input.keyboard_shortcuts |= deferred.keyboard_shortcuts;
+            unsigned directions = 0;
+            if (!intent.step && deferred.step) {
+                intent.step = deferred.step;
+                directions |= deferred.step < 0 ? GAME_MENU_UP : GAME_MENU_DOWN;
+            }
+            if (!intent.adjust && deferred.adjust) {
+                intent.adjust = deferred.adjust;
+                directions |= deferred.adjust < 0 ? GAME_MENU_LEFT : GAME_MENU_RIGHT;
+            }
+            frame_pad.buttons |= directions;
+            frame_pad.key_pressed |= directions;
+            deferred = {};
+        }
+    }
     auto &touch = startup.menu_touch;
     if (touch.widget) {
         if (pause && touch.widget == pause->widget && touch.owner == view.input_owner)
@@ -1469,9 +1677,10 @@ static int startup_update_main_menu(void *cpu)
         else if (pause)
             startup.input.pause_requested = true;
         const bool leave_plant_details = view.chooser_plant_details && touch.owner == view.input_owner &&
-                                         (intent.pressed & (1u << GAME_MENU_B));
+                                         (intent.pressed & CHOOSER_DETAILS_BACK_BUTTONS);
         if (leave_plant_details || touch.owner != view.input_owner || startup.input.count ||
-            (!touch.automatic && touch.button != GAME_MENU_BUTTONS && (!pad->enabled || touch.device != pad->device)))
+            (!touch.automatic && touch.button != GAME_MENU_BUTTONS &&
+             (!pad->enabled || touch.device != pad->device || touch.mouse_mode != pad->mouse_mode)))
             touch.action = GAME_TOUCH_CANCEL;
         else if (touch.action == GAME_TOUCH_DOWN &&
                  (touch.automatic || touch.button == GAME_MENU_BUTTONS || !(pad->buttons & (1u << touch.button))))
@@ -1500,19 +1709,30 @@ static int startup_update_main_menu(void *cpu)
         startup.menu_activity = 1;
         return 1;
     }
-    if (!pad->enabled || view.map != GAME_MENU_MAP_LEVELS) {
+    if (!pad->enabled || pad->mouse_mode || view.map != GAME_MENU_MAP_LEVELS) {
         startup.level_map_centering = startup.level_map_confirm = 0;
-        if (!pad->enabled || !view.modal) startup.level_map_owner = 0;
+        if (!pad->enabled || pad->mouse_mode || !view.modal) startup.level_map_owner = 0;
     }
-    if (!pad->enabled || view.selection_group != GAME_MENU_LIST_CHOOSER) startup.chooser_pending_remove = 0;
+    if (!pad->enabled || pad->mouse_mode || view.selection_group != GAME_MENU_LIST_CHOOSER) startup.chooser_pending_remove = 0;
     if (startup.input.count) startup.store_tab_requested = 0;
     if (!view.almanac.tab && !view.modal)
         startup.almanac_power_page = startup.almanac_power_card = 0;
     if (view.gameplay.board) {
+        if (startup.input.coop.secondary && !view.gameplay.level_won) {
+            if (startup.coop.modal_owner && !startup.coop.modal_seen) {
+                gameplay_coop_suspend(pad->time);
+                return 1;
+            }
+            return gameplay_coop_update(cpu, view, coop_unblock_gameplay_pad(*pad, 0), intent);
+        }
+        if (startup.coop_touch[0].down || startup.coop_touch[1].down)
+            gameplay_coop_suspend(pad->time);
+        frame_pad = coop_unblock_gameplay_pad(frame_pad, 0);
+        if (!frame_pad.enabled) intent = {};
         if (!menu_update_gameplay(cpu, view, *pad, intent)) return 0;
         if (pause) {
             // Drain any cancelled lawn gesture before starting the native tap.
-            if (startup.input.count) {
+            if (startup.input.pointer_busy || startup.input.count) {
                 startup.input.pause_requested = true;
             } else {
                 startup.menu_tap_owner = view.input_owner;
@@ -1524,18 +1744,44 @@ static int startup_update_main_menu(void *cpu)
         return 1;
     }
     gameplay_cancel_touch(pad->time);
+    if (startup.input.coop.secondary || startup.coop_touch[0].down || startup.coop_touch[1].down) {
+        gameplay_coop_suspend(pad->time);
+        if (view.modal && !coop_chooser_screen(view)) {
+            startup.coop.resume_wait[0] = true;
+            startup.coop.resume_wait[1] = true;
+        }
+    }
     gameplay_food_offer(cpu, startup.gameplay_controller.food_widget, false);
     gameplay_suspend(startup.gameplay_controller);
     if (!gameplay_cancel_preview(cpu, startup.gameplay_controller)) return 0;
     if (!view.modal || view.selection_group == GAME_MENU_LIST_CHOOSER) startup.gameplay_controller = {};
-    if (view.zen.scene && (!view.modal || view.zen.shop)) {
+    if (!pad->mouse_mode && !startup.input.pointer_busy && view.zen.scene && (!view.modal || view.zen.shop)) {
         const unsigned shortcuts = intent.pressed & ~(1u << GAME_MENU_A);
         if (menu_update_zen(cpu, view, *pad, shortcuts ? shortcuts : intent.pressed)) return 1;
     } else {
         startup.zen_cursor.input_active = startup.zen_shop_cursor.input_active = false;
         if (!view.zen.scene && !view.modal) startup.zen_scene = startup.zen_shop = 0;
     }
-    if (mouse.active || startup.input.count || !view.owner || !pad->enabled) return 1;
+    if (startup.input.pointer_busy || startup.input.count || !pad->enabled) return 1;
+    if (!view.owner || (!view.target_count && !view.row_count && !view.focus.selected && !view.map)) {
+        const unsigned keys = frame_pad.key_pressed;
+        if (keys & ((1u << GAME_MENU_A) | (1u << GAME_MENU_B))) {
+            const unsigned key = keys & (1u << GAME_MENU_B) ? GAME_KEY_BACK : GAME_KEY_ENTER;
+            if (auto *event = game_input_push(&startup.input, GAME_INPUT_KEY, key)) event->time = pad->time;
+        }
+        return 1;
+    }
+    if (view.map_popup && (intent.pressed & (1u << GAME_MENU_B))) {
+        map_dismiss_popup(cpu, view.map_popup);
+        return 1;
+    }
+    if (view.chooser_costume)
+        return chooser_update_plant_details(cpu, view, intent, startup.menu_selections[GAME_MENU_LIST_CHOOSER]);
+    // Mouse mode only dispatches fixed shortcuts. Rows and focus nodes are selected by pointer clicks.
+    if (pad->mouse_mode) {
+        const auto *action = menu_target(&view, 0, intent.pressed);
+        return !action || menu_run_shortcut(cpu, view, *action, startup.menu_selections[view.selection_group]);
+    }
     if (!view.modal) memset(startup.menu_selections, 0, sizeof startup.menu_selections);
     const unsigned previous_group = startup.menu_selection_group;
     startup.menu_selection_group = view.selection_group;
@@ -1553,7 +1799,7 @@ static int startup_update_main_menu(void *cpu)
             chooser_clear_plant_focus();
             return chooser_return_to_grid(cpu, view, *selection);
         }
-        constexpr unsigned detail_buttons = (1u << GAME_MENU_A) | (1u << GAME_MENU_B);
+        constexpr unsigned detail_buttons = (1u << GAME_MENU_A) | CHOOSER_DETAILS_BACK_BUTTONS;
         if (view.chooser_plant_details &&
             (!view.focus.selected || intent.step || intent.adjust || (intent.pressed & detail_buttons)))
             return chooser_update_plant_details(cpu, view, intent, *selection);
@@ -1573,34 +1819,19 @@ static int startup_update_main_menu(void *cpu)
         if (!remove || remove->widget != startup.chooser_pending_remove) startup.chooser_pending_remove = 0;
         else if (menu_read_int(cpu, remove->action_argument + CHOOSER_CARD_STATE) == CHOOSER_SLOT_PLANT) action = remove;
     }
-    if (action) {
-        startup.menu_activity = 1;
-        if (action->action_pc && startup_has_code(action->action_pc)) {
-            if (view.selection_group == GAME_MENU_LIST_CHOOSER) return chooser_run_action(cpu, view, *action, *selection);
-            const unsigned long long args[] = {action->listener, action->action_argument};
-            if (action->action_pc == map_call_entry(DIALOG_NPC_CLICK)) {
-                // The last narration line may start a board/chooser transition
-                // and wait for a guest asset worker. Let those workers run, just
-                // as the native frame and chooser callbacks do.
-                if (startup.video && startup.video->progress)
-                    startup.video->progress(startup.video->context, "narration advance begin", startup.result->obb_bytes_read);
-                const int fault = startup_guest_callback_parallel(cpu, action->action_pc, args, 2);
-                if (startup.video && startup.video->progress)
-                    startup.video->progress(startup.video->context, "narration advance end", startup.result->obb_bytes_read);
-                return !fault;
-            }
-            return !startup_guest_callback(cpu, action->action_pc, args, 2);
-        }
-        startup.menu_tap_owner = view.input_owner;
-        startup.menu_tap_widget = action->widget;
-        startup.menu_tap_button = action->button;
-        return 1;
-    }
+    if (action) return menu_run_shortcut(cpu, view, *action, *selection);
+    if (view.selection_group == GAME_MENU_LIST_PROFILES && (intent.pressed & (1u << GAME_MENU_A)))
+        return menu_select_profile(cpu, view, selected);
     if (view.map == GAME_MENU_MAP_WORLDS) return menu_update_worlds(cpu, &view, intent);
     if (view.map == GAME_MENU_MAP_LEVELS) return menu_update_levels(cpu, &view, intent, pad->time);
     if (view.almanac.tab) return menu_update_almanac(cpu, view, intent);
     if (view.selection_group == GAME_MENU_LIST_STORE) return menu_update_store(cpu, view, intent, selection);
     if (view.selection_group == GAME_MENU_LIST_ARCADE_LEVELS) return menu_update_arcade(cpu, view, intent, selection);
+    if (view.selection_group == GAME_MENU_LIST_DANGER_ROOM) {
+        selection->selected = game_menu_step(&view, selected, intent.adjust);
+        startup.menu_activity = selection->selected != selected;
+        return 1;
+    }
     if (game_menu_event_track(view.selection_group))
         return menu_update_event_track(cpu, view, intent, selection);
     if (view.selection_group == GAME_MENU_LIST_CHOOSER)
@@ -1627,7 +1858,7 @@ static int startup_update_main_menu(void *cpu)
     float delta = 0;
     if (view.free_scroll) {
         delta = intent.scroll * 650;
-        if (view.scroll_with_dpad && !delta) delta = intent.step * 60.0f;
+        if ((view.scroll_with_dpad || startup.input.keyboard_prompts) && !delta) delta = intent.step * 60.0f;
     } else if (view.selection_group) {
         const uint64_t next = game_menu_step(&view, selected, intent.step);
         const unsigned row = game_menu_row_index(&view, next);
@@ -1669,6 +1900,7 @@ static bool menu_tap_point(void *cpu, uint64_t owner, uint64_t widget, unsigned 
     game_menu_view view;
     startup_capture_main_menu(cpu, &view);
     if (view.input_owner != owner) return false;
+    if (view.coop_dropout.widget && widget == view.coop_dropout.widget) return false;
     if (button == GAME_MENU_BUTTONS) {
         const auto &events = view.map_events;
         unsigned i = 0;
@@ -1684,9 +1916,13 @@ static bool menu_tap_point(void *cpu, uint64_t owner, uint64_t widget, unsigned 
         startup.level_map_selected : view.selection_group == GAME_MENU_LIST_CHOOSER ||
         view.selection_group == GAME_MENU_LIST_ARCADE_LEVELS ?
         view.preferred_row : startup.menu_selections[view.selection_group].selected;
+    const unsigned row = game_menu_row_index(&view, selected);
+    // The room selects a face-up card on touch down and then exposes its Accept button.
+    if (release && button == GAME_MENU_A && view.selection_group == GAME_MENU_LIST_DANGER_ROOM &&
+        row < view.row_count && view.rows[row].id == widget)
+        return game_menu_hit(view.rows[row].bounds, x, y);
     const game_menu_target *action = menu_target(&view, selected, 1u << button);
     if (!action || action->widget != widget) return false;
-    const unsigned row = game_menu_row_index(&view, selected);
     const bool item_action = row < view.row_count && action == &view.rows[row].action;
     const game_menu_rect bounds = item_action && view.selection_group != GAME_MENU_LIST_SETTINGS &&
                                  view.selection_group != GAME_MENU_LIST_CHOOSER ?
@@ -1732,8 +1968,8 @@ static int startup_drain_menu_tap(void *cpu, unsigned char *buffer, size_t capac
         const unsigned button = startup.menu_tap_button;
         if (!menu_tap_point(cpu, owner, widget, button, false, x, y)) return 0;
         // Finish the gesture on a later frame so the native pressed state can be drawn.
-        touch = {owner, widget, startup.input.menu_pad.device, button, GAME_TOUCH_DOWN, x, y,
-                 startup.menu_tap_automatic};
+        touch = {owner, widget, startup.routed_menu_pad.device, button, GAME_TOUCH_DOWN, x, y,
+                 startup.menu_tap_automatic, startup.routed_menu_pad.mouse_mode};
     }
     const uint32_t records = 1;
     memset(buffer, 0, 16);

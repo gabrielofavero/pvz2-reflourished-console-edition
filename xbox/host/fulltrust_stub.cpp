@@ -6,7 +6,7 @@
  * implementation (fulltrust.cpp) is kept in the tree but left out of the build;
  * this stub answers the one call site in wWinMain.
  *
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-2.0-only
  */
 #include "host.h"
 

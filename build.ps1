@@ -1,5 +1,5 @@
 # Build one or both UWP targets from a fresh checkout. Installation is explicit.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [ValidateSet('Windows', 'Xbox')][string[]]$Target = @('Windows', 'Xbox'),
@@ -10,17 +10,23 @@ param(
     [string]$Msys2Root
 )
 $ErrorActionPreference = 'Stop'
-if ('Xbox' -in $Target) {
-    # Establish signing before downloading or compiling gigabytes.
-    & (Join-Path $PSScriptRoot 'scripts\setup-signing.ps1')
+try {
+    if ('Xbox' -in $Target) {
+        # Establish signing before downloading or compiling gigabytes.
+        & (Join-Path $PSScriptRoot 'scripts\setup-signing.ps1')
+    }
+    . (Join-Path $PSScriptRoot 'dev.ps1') -WorkRoot $WorkRoot -Msys2Root $Msys2Root
+    $arguments = @{ PackageOnly = $true }
+    if (-not $Version) { $Version = Get-NextDevUwpVersion -ConsoleIp $ConsoleIp -ReadXbox:('Xbox' -in $Target) }
+    $arguments.Version = $Version
+} catch {
+    & (Join-Path $PSScriptRoot 'scripts\send-ntfy.ps1') -Title 'UWP build setup failed' `
+        -Message 'PvZ2 Reflourished UWP build setup failed. See the build output for details.'
+    throw
 }
-. (Join-Path $PSScriptRoot 'dev.ps1') -WorkRoot $WorkRoot -Msys2Root $Msys2Root
-$arguments = @{ PackageOnly = $true }
-if (-not $Version) { $Version = Get-NextDevUwpVersion -ConsoleIp $ConsoleIp -ReadXbox:('Xbox' -in $Target) }
-$arguments.Version = $Version
 foreach ($platform in $Target) {
-    if ($platform -eq 'Windows') { build-pc-uwp @arguments }
-    else { build-xbox @arguments -ConsoleIp $ConsoleIp }
+    if ($platform -eq 'Windows') { build-pc-uwp-aot @arguments }
+    else { build-xbox-aot @arguments -ConsoleIp $ConsoleIp }
 }
 if ($Install) {
     # Finish both artifacts before deployment or the Windows UAC prompt.

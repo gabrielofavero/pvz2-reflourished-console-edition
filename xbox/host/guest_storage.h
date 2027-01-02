@@ -1,4 +1,4 @@
-/* Android external storage for the guest startup probe. SPDX-License-Identifier: MIT */
+/* Android external storage for the guest startup probe. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef GUEST_STORAGE_H
 #define GUEST_STORAGE_H
 

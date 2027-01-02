@@ -1,5 +1,5 @@
 /* Shared by the Xbox host and the desktop AOT probe. The startup check stops at
- * the first Android service it cannot provide. SPDX-License-Identifier: MIT */
+ * the first Android service it cannot provide. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef GUEST_STARTUP_H
 #define GUEST_STARTUP_H
 
@@ -26,6 +26,10 @@ enum {
     STARTUP_JNI_BASE = 3848,
     STARTUP_JNI_SLOTS = 233,
     STARTUP_LEGACY_GAME_SOUND = 4098,
+    STARTUP_BOTTOM_HUD_POSITION = 4107,
+    STARTUP_MAP_PICKER_ICON = 4108,
+    STARTUP_ZEN_SPROUT_ART = 4109,
+    STARTUP_ZEN_SPROUT_BOUNDS = 4110,
     JNI_FIND_CLASS = 6,
     JNI_PUSH_LOCAL_FRAME = 19,
     JNI_POP_LOCAL_FRAME = 20,
@@ -186,6 +190,7 @@ typedef struct {
     game_menu_present menu_present;
     unsigned long long (*clock_us)(void);
     unsigned inline_glyphs;
+    game_inline_draw draw_inline;
 } guest_startup_video;
 
 typedef struct startup_exit_callback {
@@ -519,17 +524,58 @@ typedef struct {
     int frame_telemetry;
     game_input_queue input;
     game_menu_edges menu_edges;
+    struct {
+        uint64_t owner, device;
+        unsigned pressed, key_pressed, keyboard_shortcuts;
+        int step, adjust;
+    } menu_deferred;
     game_menu_selection menu_selections[GAME_MENU_LISTS];
     game_menu_focus_state menu_focus[GAME_MENU_FOCUS_GROUPS];
+    unsigned menu_title_center_slot;
     game_gameplay_controller gameplay_controller;
+    game_gameplay_controller gameplay_second;
+    game_menu_edges coop_gameplay_edges[2];
+    struct {
+        uint64_t board, secondary, chooser, chooser_board;
+        uint64_t pause_owner, pause_board, pause_widget, modal_owner, modal_board, modal_source;
+        uint64_t pending_pick, pending_plant, pending_chooser, pending_picker;
+        uint64_t routed_device;
+        uint64_t tool_cursor, tool_owner, power_owner;
+        unsigned turn, generation;
+        unsigned pause_wait_frames, modal_wait_frames, pick_age, pick_slots;
+        unsigned samples, queue_high_water, trace_count;
+        uint64_t elapsed_us;
+        bool routed_wait, pause_pending, modal_seen, dropout_down, dropout_resume, active, resume_wait[2];
+        game_menu_selection chooser_focus[2];
+    } coop;
+    struct {
+        uint64_t device, token, packet;
+        double time;
+        const char *action;
+        int column, row;
+        unsigned generation, turn, player;
+        uint64_t pause_owner;
+    } coop_trace[64];
+    game_menu_pad routed_menu_pad;
+    uint64_t coop_dropout_draw, coop_dropout_drawing;
+    struct {
+        uint64_t board, device;
+        int x, y;
+        unsigned button;
+        double started;
+        float snowball_time;
+        bool down, cancel, release, power;
+    } coop_touch[2];
     game_grid_cursor zen_cursor, zen_shop_cursor;
-    uint64_t zen_scene, zen_shop;
+    uint64_t zen_scene, zen_shop, zen_sprout_bank_draw;
+    game_menu_rect zen_sprout_glyph;
     uint64_t almanac_power_page, almanac_power_card;
     uint64_t store_tab_owner, store_tab_requested;
     uint64_t map_events_owner, map_event_selected;
     unsigned map_event_pointer;
     bool map_events_down;
     bool gameplay_power_touch;
+    bool gameplay_lawn_touch;
     int gameplay_touch_x, gameplay_touch_y;
     unsigned gameplay_touch_button;
     float snowball_launch_time;
@@ -539,6 +585,7 @@ typedef struct {
     struct {
         uint64_t owner, plant, selection, unlock_type;
         int scroll;
+        bool costume;
     } chooser_details;
     uint64_t level_map_owner, level_map_selected;
     double level_map_camera_time;
@@ -556,7 +603,7 @@ typedef struct {
         uint64_t owner, widget, device;
         unsigned button, action;
         int x, y;
-        bool automatic;
+        bool automatic, mouse_mode;
     } menu_touch;
     uint64_t menu_highlight_widget;
     uint64_t menu_hidden_title_quest;
@@ -565,15 +612,18 @@ typedef struct {
     void *menu_native_quest_shortcut_draw;
     void *menu_native_list_draw[2];
     void *menu_native_button_draw, *menu_native_button_icon, *menu_native_button_text;
+    void *menu_native_button_background;
     void *menu_native_world_draw, *menu_native_narration_font;
     void *menu_native_narration_body;
-    void *menu_native_text_draw, *menu_native_tutorial_translate;
-    void *menu_native_power_demo, *menu_native_power_bar, *menu_native_power_text;
-    uint64_t power_demo_bar;
-    const char32_t *power_demo_instruction;
+    void *menu_native_text_draw, *menu_native_tutorial_translate, *gameplay_native_advice_draw;
+    uint64_t gameplay_forced_advice, gameplay_forced_advice_source;
     uint64_t menu_world_drawing, menu_inline_button, menu_inline_button_drawing;
     game_menu_target menu_inline_target;
-    game_menu_inline_glyph menu_inline_drawn, menu_inline_extra;
+    game_menu_inline_glyph menu_inline_drawn, menu_inline_extra[GAME_MENU_INLINE_GLYPHS - 1];
+    game_menu_target menu_profile_pencil;
+    game_menu_inline_glyph menu_profile_pencil_drawn;
+    game_menu_target map_popup_inline_target;
+    game_menu_inline_glyph map_popup_inline_drawn;
     game_narration_glyphs narration_glyphs;
     game_menu_rect menu_inline_transform, menu_inline_clip;
     uint64_t menu_face_widget, menu_button_drawing, menu_empty_heart_widget, menu_pause_volume_label;
@@ -2098,11 +2148,34 @@ static void startup_qsort(void *cpu, const unsigned long long *x)
 }
 
 static bool startup_inline_draw_svc(void *cpu, uint32_t imm);
+static void gameplay_store_hud_position(void *cpu);
+static void map_picker_position_icon(void *cpu);
+static void zen_capture_sprout_art_bounds(void *cpu);
 
 static void startup_svc_locked(void *cpu, uint32_t imm)
 {
     /* Existing AOT images may still call the retired controller sound observer. */
     if (imm == STARTUP_LEGACY_GAME_SOUND) return;
+    if (imm == STARTUP_BOTTOM_HUD_POSITION) {
+        gameplay_store_hud_position(cpu);
+        return;
+    }
+    if (imm == STARTUP_MAP_PICKER_ICON) {
+        map_picker_position_icon(cpu);
+        return;
+    }
+    if (imm == STARTUP_ZEN_SPROUT_ART) {
+        auto *x = cpu_x(cpu);
+        // Preserve the store feature result unless the controller art is ready.
+        const bool replace = startup.zen_sprout_bank_draw &&
+                             startup_current_thread(cpu) == &startup.main_thread;
+        x[21] = replace ? 0 : (uint32_t)x[0];
+        return;
+    }
+    if (imm == STARTUP_ZEN_SPROUT_BOUNDS) {
+        zen_capture_sprout_art_bounds(cpu);
+        return;
+    }
     if (startup_inline_draw_svc(cpu, imm)) return;
     unsigned long long *x = cpu_x(cpu);
     const char *name = imm < SNX_GUEST_STUB_COUNT ? kStubSymbols[imm] : NULL;
@@ -2121,10 +2194,15 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
     }
     if (imm >= STARTUP_JNI_BASE && imm < STARTUP_JNI_BASE + STARTUP_JNI_SLOTS &&
         startup_jni(cpu, imm - STARTUP_JNI_BASE, x)) return;
+    if (name && startup_gles(cpu, imm, x)) return;
+    // Rich-text layout can issue tens of thousands of guest copies in a frame.
+    if (name && name[0] == 'm' && (!strcmp(name, "memcpy") || !strcmp(name, "memmove"))) {
+        memmove(startup_host_ptr(cpu, x[0]), startup_host_ptr(cpu, x[1]), (size_t)x[2]);
+        return;
+    }
 #ifdef PVZ2_GUEST_ZLIB
     if (name && startup_zlib_svc(cpu, name, x)) return;
 #endif
-    if (name && startup_gles(cpu, name, x)) return;
     if (name && startup_math(cpu, name, x)) return;
     if (startup_opensl(cpu, name, imm, x)) return;
     if (name && !strcmp(name, "dlopen") && x[0] &&
@@ -2959,10 +3037,6 @@ static void startup_svc_locked(void *cpu, uint32_t imm)
         memset(startup_host_ptr(cpu, x[0]), (int)x[1], (size_t)x[2]);
         return;
     }
-    if (name && (!strcmp(name, "memcpy") || !strcmp(name, "memmove"))) {
-        memmove(startup_host_ptr(cpu, x[0]), startup_host_ptr(cpu, x[1]), (size_t)x[2]);
-        return;
-    }
     if (name && !strcmp(name, "pthread_mutexattr_init")) {
         *(uint32_t *)startup_host_ptr(cpu, x[0]) = 0;
         x[0] = 0;
@@ -3307,6 +3381,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup.gl_viewport[2] = startup.gl_scissor[2] = startup.surface.display_width;
     startup.gl_viewport[3] = startup.gl_scissor[3] = startup.surface.display_height;
     startup.video = video;
+    startup_gles_bind_imports(video ? video->gles : nullptr);
     startup.menu_layout_supported = video && video->menu_present && startup_menu_layout_supported(cpu);
     startup.dispatch = disp;
     startup.code_lo = lo;
@@ -3316,7 +3391,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup_set_button_focus_drawing(true);
     startup_set_map_inline_drawing(true);
     startup_set_narration_inline_drawing(true);
-    startup_set_tutorial_advice_drawing(true);
+    startup_set_tutorial_advice_drawing(cpu, true);
     startup_set_tutorial_localization(true);
     startup_set_gameplay_hooks(true);
     gameplay_reset_board();
@@ -3472,7 +3547,11 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             const uint8_t previous_draw_flag = draw_flag ? *draw_flag : 0;
             if (draw_flag) *draw_flag = 0;
             game_menu_view view = {0};
-            if (video && video->menu_present && (startup.input.menu_pad.device || startup.input.menu_mouse.active))
+            startup.gameplay_forced_advice_source = 0;
+            startup.zen_sprout_bank_draw = 0;
+            startup.zen_sprout_glyph = {};
+            if (video && video->menu_present && (startup.input.menu_pad.device || startup.input.menu_mouse.active ||
+                                                 game_controller_prompts(startup.input)))
                 startup_capture_main_menu(cpu, &view, menu_capture_pass::before_draw);
             const uint64_t draw_selected = startup_menu_frame_selection(view);
             startup_capture_button_focus(cpu, view, draw_selected);
@@ -3480,14 +3559,18 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             startup_capture_inline_text(cpu, view, draw_selected);
             startup_capture_menu_highlight(cpu, view);
             menu_draw_flags hidden_widgets = {};
-            menu_hide_title_buttons(cpu, &hidden_widgets);
+            if (!startup.input.keyboard_prompts || startup.menu_announcements)
+                menu_hide_title_buttons(cpu, &hidden_widgets);
             // Keep the guest controls available to both controller and pointer input.
             // Suppress their native artwork only during this draw.
             for (unsigned i = 0; i < view.hidden_info_count; ++i)
                 hidden_widgets.hide((uint8_t *)startup_host_ptr(cpu, view.hidden_info[i] + MENU_WIDGET_VISIBLE), 1);
+            coop_seed_focus_draw coop_focus;
+            coop_focus.hide(cpu, view);
             PVZ2_AUDIT_FRAME_STAGE("native drawing");
             const int drew = startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0,
                                                    startup.frame_telemetry ? &timing : nullptr);
+            coop_focus.restore(cpu);
             startup.menu_hidden_title_quest = 0;
             hidden_widgets.restore();
             if (draw_flag) *draw_flag = previous_draw_flag;
@@ -3505,10 +3588,24 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             PVZ2_AUDIT_FRAME_STAGE("post-draw UI capture");
             if (video->menu_present) {
                 view = {};
-                if (startup.input.menu_pad.device || startup.input.menu_mouse.active || startup.menu_announcements || startup.map_events_owner)
+                if (startup.input.menu_pad.device || startup.input.menu_mouse.active || startup.menu_announcements ||
+                    startup.map_events_owner || game_controller_prompts(startup.input))
                     startup_capture_main_menu(cpu, &view, menu_capture_pass::after_draw);
+                view.keyboard_prompts = startup.input.keyboard_prompts;
+                if (startup.keyboard == GAME_KEYBOARD_HIDDEN)
+                    view.reconnect_player = startup.input.coop.primary_missing ? 1u :
+                                            startup.input.coop.secondary_missing ? 2u : 0u;
+                if (startup.routed_menu_pad.mouse_mode) {
+                    view.corner_focus = false;
+                    view.focus.corners = {};
+                    view.zen.show_cursor = false;
+                    view.gameplay.show_cursor = false;
+                }
                 const uint64_t selected = startup_menu_frame_selection(view);
-                startup_present_inline_text(view, selected);
+                const bool pause_visible = view.modal && (view.focus.group == GAME_MENU_FOCUS_PAUSE ||
+                    std::string_view(view.screen ? view.screen : "") == "pause-confirmation" ||
+                    menu_find_child(cpu, view.manager, DIALOG_PAUSE_TYPE, -1));
+                startup_present_inline_text(view, selected, pause_visible);
                 video->menu_present(video->context, &view, selected, startup.menu_activity);
             }
             const unsigned target_fps = startup.target_fps;
@@ -3554,7 +3651,7 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
     startup_set_map_inline_drawing(false);
     startup_set_narration_inline_drawing(false);
     startup_set_tutorial_localization(false);
-    startup_set_tutorial_advice_drawing(false);
+    startup_set_tutorial_advice_drawing(cpu, false);
     startup_set_menu_drawing(false);
     startup_set_map_picker_drawing(false);
 #ifdef PVZ2_GUEST_AUDIO

@@ -1,6 +1,6 @@
 /* Exercise controller pickup assistance and Plant Food HUD placement without audio/video.
  * cl /nologo /O2 /std:c++17 /EHsc /Fe:out/test-plant-food.exe /Fo:out/ tools/test-plant-food.cpp
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #define main aotprobe_main
 #include "aotprobe.c"
 #undef main
@@ -81,6 +81,27 @@ int main()
     const auto integer = [&](uint64_t address, int value) {
         memcpy(startup_host_ptr(cpu, address), &value, sizeof value);
     };
+    const uint64_t hud = base + 0x4000, scale_slot = base + 0x7000, scale_source = base + 0x8000;
+    pointer(base + MENU_UI_SCALE_SLOT, scale_slot);
+    pointer(scale_slot, scale_source);
+    const float hud_scale = 2.5f;
+    memcpy(startup_host_ptr(cpu, scale_source + MENU_UI_PIXEL_SCALE), &hud_scale, sizeof hud_scale);
+    cpu_x(cpu)[19] = hud;
+    const int32_t native_position[] = {50, 600};
+    memcpy(cpu + SNX_CPU_V, native_position, sizeof native_position);
+    startup.menu_layout_supported = true;
+    for (const unsigned type : {GAME_HUD_POWER_HOLDER_TYPE, GAME_HUD_FOOD_TYPE, GAME_HUD_SHOVEL_TYPE,
+                                GAME_HUD_TURBO_TYPE}) {
+        pointer(hud, base + type);
+        for (unsigned repeat = 0; repeat < 2; ++repeat) {
+            startup_svc_locked(cpu, STARTUP_BOTTOM_HUD_POSITION);
+            const int expected_y = 600 - (type == GAME_HUD_TURBO_TYPE ? 0 : 30);
+            require_food(menu_read_int(cpu, hud + GAME_HUD_POSITION) == 50 &&
+                         menu_read_int(cpu, hud + GAME_HUD_POSITION + 4) == expected_y,
+                         "only bottom HUD origins move by the scaled inset, with no accumulated offset");
+        }
+    }
+    startup.menu_layout_supported = false;
     startup.code_lo = base;
     startup.code_hi = base + dispatch.size() * 4;
     startup.dispatch = dispatch.data();
@@ -162,6 +183,31 @@ int main()
     native_hit = true;
     collect_at(510, 310, 1);
     require_food(delivered_pickup == sun, "ordinary sun wins when both pickups are directly under the cursor");
+
+    pointer(pickup, base + GAME_COLLECT_COIN_TYPE);
+    pointer(base + GAME_COLLECT_COIN_TYPE + GAME_COLLECT_BOUNDS, base + 0x1004);
+    pointer(base + GAME_COLLECT_SUN_TYPE + GAME_COLLECT_BOUNDS, base + 0x1004);
+    integer(sun + GAME_COLLECT_FLAGS, GAME_COLLECT_LEVEL_REWARD);
+    game_gameplay_controller camel{};
+    collected = 0;
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0), "Camel drop timer starts");
+    integer(sun + GAME_COLLECT_FLAGS, 0);
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0.2), "Later drop gets its own timer");
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0.44) && !collected,
+                 "Camel drops remain visible for half a second");
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0.51) && collected == 1 &&
+                 delivered_pickup == pickup && delivered.action == GAME_TOUCH_MOVE &&
+                 delivered.x == 1275 && delivered.y == 775, "Camel coin uses the native scaled hover pickup");
+    integer(pickup + GAME_COLLECT_FLAGS, GAME_COLLECT_UNAVAILABLE);
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0.64) && collected == 1,
+                 "The coin's timer does not collect the later drop early");
+    require_food(gameplay_collect_camel_drops(cpu, camel, 0.72) && collected == 2 && delivered_pickup == sun,
+                 "The later drop becomes eligible independently");
+    integer(sun + GAME_COLLECT_FLAGS, GAME_COLLECT_LEVEL_REWARD);
+    require_food(gameplay_collect_camel_drops(cpu, camel, 1.4) && collected == 2 && !camel.camel_pickup_count,
+                 "The level reward is reserved for the player");
+    integer(pickup + GAME_COLLECT_FLAGS, 0);
+    integer(sun + GAME_COLLECT_FLAGS, 0);
     pickup_count = 1;
     native_hit = false;
     pointer(pickup, base + 0x23c7f10); // CollectableSeedPacket
@@ -303,20 +349,46 @@ int main()
     view.surface = {0, 0, 1280, 720};
     gameplay_capture_level_reward(cpu, &view, app, board, source, source);
     require_food(view.gameplay.reward == pickup, "level reward uses the dedicated cursor");
+    const unsigned a = 1u << GAME_MENU_A;
     state = {};
     state.board = board;
-    state.reward = pickup;
-    state.aim_x = (419 - PLAY_GRID_LEFT) / (float)PLAY_GRID_CELL_W;
-    state.aim_y = (310 - PLAY_GRID_TOP) / (float)PLAY_GRID_CELL_H;
+    state.aim_x = (440 - PLAY_GRID_LEFT) / (float)PLAY_GRID_CELL_W;
+    state.aim_y = (310 - PLAY_GRID_TOP) / (float)PLAY_GRID_CELL_H + 0.5f;
     collected = 0;
     update(14, 0, 0);
-    require_food(!collected, "cursor outside the reward assist range");
-    update(14.05, GAME_MENU_RIGHT, GAME_MENU_RIGHT);
+    require_food(!collected, "a new reward inside assist range cannot collect under a parked cursor");
+    update(14.05, a, a);
+    require_food(!collected, "A outside the actual reward bounds cannot collect");
+    update(14.1, GAME_MENU_LEFT, GAME_MENU_LEFT);
+    require_food(!collected, "steering away from a nearby reward cannot collect");
+    state.aim_x = (419 - PLAY_GRID_LEFT) / (float)PLAY_GRID_CELL_W;
+    update(14.15, GAME_MENU_RIGHT, GAME_MENU_RIGHT);
     require_food(collected == 1 && delivered.action == GAME_TOUCH_DOWN && delivered.x == 1020 && delivered.y == 620,
-                 "nearby reward sends one native press at its scaled center");
+                 "steering into assist range presses the reward at its scaled center");
     integer(pickup + GAME_COLLECT_STATE, GAME_COLLECT_IN_FLIGHT);
-    update(14.1, 1u << GAME_MENU_A, 1u << GAME_MENU_A);
+    update(14.2, a, a);
     require_food(collected == 1, "stale reward view cannot collect an in-flight item twice");
+
+    integer(pickup + GAME_COLLECT_STATE, 0);
+    state = {};
+    state.board = board;
+    state.camel_panel = 1;
+    state.camel_had_panel = true;
+    state.camel_x = PLAY_GRID_LEFT + 0.5f * PLAY_GRID_CELL_W;
+    state.camel_row = 4;
+    collected = 0;
+    update(15, 0, 0);
+    require_food(!state.camel_panel && state.reward == pickup && state.column == 0 && state.row == 4 &&
+                 state.aim_x == 0.5f && state.aim_y == 4.0f && !collected,
+                 "Camel Matching hands off to the normal reward cursor on its last tile");
+    update(15.1, a, a);
+    require_food(!collected, "A cannot claim the reward from the last Camel Matching tile");
+    state.aim_x = (510 - PLAY_GRID_LEFT) / (float)PLAY_GRID_CELL_W;
+    state.aim_y = (310 - PLAY_GRID_TOP) / (float)PLAY_GRID_CELL_H;
+    update(15.2, a, a);
+    require_food(collected == 1 && delivered.action == GAME_TOUCH_DOWN,
+                 "A collects immediately when aimed at the reward after Camel Matching ends");
+    integer(pickup + GAME_COLLECT_STATE, GAME_COLLECT_IN_FLIGHT);
 
     const uint64_t manager = base + 0x18000, modal = base + 0x1a000;
     pointer(base + MENU_APP_SLOT, base + 0x1000);

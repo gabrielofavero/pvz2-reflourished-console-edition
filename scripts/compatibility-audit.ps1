@@ -1,10 +1,10 @@
 # Durable desktop compatibility audits. Python 3.10+ is an explicit prerequisite.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
-    [ValidateSet('Start','Run','Status','Cancel','Resume','Report','Triage','Gate')][string]$Action = 'Start',
+    [ValidateSet('Start','Run','Status','Cancel','Resume','Report','Triage','Gate','Interactive')][string]$Action = 'Start',
     [string]$RunId,
-    [ValidateSet('smoke','inventory','scenario','all-level-load','all-level-play','mechanics','full','xbox','self-test')][string]$Suite = 'smoke',
+    [ValidateSet('smoke','content-smoke','inventory','scenario','all-level-load','all-level-play','mechanics','full','xbox','self-test')][string]$Suite = 'smoke',
     [string[]]$Case,
     [switch]$PlanOnly,
     [switch]$SkipIfBusy,
@@ -15,6 +15,10 @@ param(
     [ValidateRange(0,2147483647)][int]$ExplorationSeed = 0,
     [ValidateRange(0,64)][int]$GeneratedCases = 8,
     [ValidateRange(0,16)][int]$ExplorationCases = 4,
+    [ValidateSet('all','worlds','minigames','plants','zombies')][string]$Focus = 'all',
+    [int]$Part,
+    [int]$Parts = 1,
+    [ValidateRange(1,60)][int]$ZombieSeconds = 3,
     [ValidateSet('640x360','1280x720','1920x1080','3840x2160')][string]$Surface = '1280x720',
     [ValidateSet('normal','unpaced')][string]$Pacing = 'normal',
     [ValidateSet('normal','maximum')][string]$GameplaySpeed = 'normal',
@@ -70,7 +74,14 @@ if (-not $RerunManifest -and (Test-Path -LiteralPath $savedPath)) {
         }
     }
 }
-$output = ($request | ConvertTo-Json -Depth 12 -Compress) | & $python.Source (Join-Path $configuration.Root 'tools\compatibility_audit.py')
+$json = $request | ConvertTo-Json -Depth 12 -Compress
+if ($Action -eq 'Interactive') {
+    # Leave stdin connected to the terminal for the resume/restart prompt.
+    $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
+    & $python.Source (Join-Path $configuration.Root 'tools\run_audit.py') $payload
+    return
+}
+$output = $json | & $python.Source (Join-Path $configuration.Root 'tools\compatibility_audit.py')
 $code = $LASTEXITCODE
 if ($output) { ($output -join "`n") | ConvertFrom-Json }
 if ($code) { throw "Compatibility audit $Action failed (exit $code). See the structured result above." }

@@ -1,4 +1,4 @@
-/* Controller actions for the pinned guest's gameplay dialogs. SPDX-License-Identifier: MIT */
+/* Controller actions for the pinned guest's gameplay dialogs. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_GAME_DIALOG_H
 #define PVZ2_GUEST_GAME_DIALOG_H
 
@@ -7,6 +7,8 @@
 enum {
     DIALOG_NPC_TYPE = 0x24a7810,
     DIALOG_NPC_ACTORS = 0xb8,
+    DIALOG_APP_NPC = 0xaf0, DIALOG_NPC_COMPLETION = 0x148, DIALOG_NPC_COMPLETION_OWNER = 0x158,
+    DIALOG_NOTE_REWARD_COMPLETE = 0xdea9fc, DIALOG_AWARD_NOTE_COMPLETE = 0x13ec420,
     DIALOG_NPC_BLACKOUT = 0x1d7, DIALOG_NPC_STATE = 0x1e0,
     DIALOG_NPC_IDLE = 7, DIALOG_NPC_CLICK = 0x11f9230, DIALOG_NPC_CAN_ADVANCE = 0x11f9800,
     DIALOG_ACTOR_TEXT = 0x10, DIALOG_ACTOR_DATA_HANDLE = 0x38, DIALOG_ACTOR_STATE = 0x78,
@@ -15,21 +17,37 @@ enum {
     DIALOG_BUBBLE_IMAGE_HANDLE = 0x258b630, DIALOG_IMAGE_WIDTH = 0x48, DIALOG_IMAGE_HEIGHT = 0x4c,
     DIALOG_APP_WIDTH = 0xf4, DIALOG_APP_HEIGHT = 0xf8,
     DIALOG_NARRATION_INSTRUCTION_RETURN = 0x1115260, DIALOG_NARRATION_FONT_DRAW = 0x16b3a3c,
-    // R02 calls the font renderer indirectly at 0x472fac for [CLICK_TO_CONTINUE].
+    // libRFLib calls the font renderer indirectly for [CLICK_TO_CONTINUE].
+#if defined(PVZ2_AUDIT_RFLIB_R02) || defined(PVZ2_AUDIT_RFLIB_BASE)
     DIALOG_RFL_NARRATION_INSTRUCTION_RETURN = 0x472fb0,
-    DIALOG_NARRATION_BODY_DRAW = 0x16b41f4, DIALOG_RFL_NARRATION_BODY_RETURN = 0x472ec8,
+    DIALOG_RFL_NARRATION_BODY_RETURN = 0x472ec8,
+#else
+    DIALOG_RFL_NARRATION_INSTRUCTION_RETURN = 0x474354,
+    DIALOG_RFL_NARRATION_BODY_RETURN = 0x47426c,
+#endif
+    DIALOG_NARRATION_BODY_DRAW = 0x16b41f4,
     DIALOG_TRANSLATE = 0x14a2f54, DIALOG_DELETE_STRING_DATA = 0x531570,
     DIALOG_HOT_CONFIRM_TYPE = 0x237a280, DIALOG_HOT_TUTORIAL_TYPE = 0x2428280,
+    DIALOG_FEATURE_UNLOCK_TYPE = 0x248be40, DIALOG_FEATURE_UNLOCK_INSTANCE = 0xe8,
     DIALOG_AWARD_TYPE = 0x24d0c90, DIALOG_DEFEAT_TYPE = 0x248d010,
+    DIALOG_AWARD_PANEL = 0xd0, DIALOG_AWARD_CONTINUE_ID = 1000, DIALOG_AWARD_QUEST_LOG_ID = 1004,
+    DIALOG_AWARD_EXIT_TO_MAP_ID = 1002, DIALOG_AWARD_ZEN_GARDEN_ID = 1003,
+    DIALOG_AWARD_ALTERNATE_CONTINUE_ID = 1005,
     DIALOG_PAUSE_TYPE = 0x24bcf00, DIALOG_PAUSE_SLIDER_TYPE = 0x24e0020,
     DIALOG_PAUSE_SAVE_EXIT_ID = 0, DIALOG_PAUSE_EXIT_MENU_ID = 1,
-    DIALOG_PAUSE_RESTART_ID = 2,
+    DIALOG_PAUSE_RESTART_ID = 2, DIALOG_PAUSE_DANGER_ROOM_EXIT_ID = 5,
     DIALOG_PAUSE_BUTTONS_ID = 1000, DIALOG_PAUSE_RESUME_ID = 1001,
     DIALOG_PAUSE_MUSIC_SLIDER = 0x1c0, DIALOG_PAUSE_SOUND_SLIDER = 0x1c8,
     DIALOG_PAUSE_MUSIC_LABEL = 0x1d0, DIALOG_PAUSE_SOUND_LABEL = 0x1d8,
     DIALOG_EXIT_CANCEL = 0x12dc8fc, DIALOG_EXIT_CONFIRM = 0x12dc90c,
     DIALOG_LEAVE_CANCEL = 0x12dc954, DIALOG_LEAVE_CONFIRM = 0x12dc964,
     DIALOG_RESTART_CANCEL = 0x12dc9ac, DIALOG_RESTART_CONFIRM = 0x12dc9bc,
+    DIALOG_DANGER_ROOM_CANCEL = 0x12dccbc, DIALOG_DANGER_ROOM_RETIRE = 0x12dcccc,
+    DIALOG_JOUST_CANCEL = 0x12dcd04, DIALOG_JOUST_FORFEIT = 0x12dcd14,
+    DIALOG_RIFT_CANCEL = 0x12dcd58, DIALOG_RIFT_FORFEIT = 0x12dcd68,
+    DIALOG_RIFT_PERK_REPICK = 0x988d84, DIALOG_RIFT_PERK_CONTINUE = 0x988d88,
+    DIALOG_PERK_REPICK = 0x1290514, DIALOG_PERK_CONTINUE = 0x12904e8,
+    DIALOG_STREAK_CANCEL = 0x14362d0, DIALOG_STREAK_RESTART = 0x143632c,
     DIALOG_TUTORIAL_SKIP = 0x79414c, DIALOG_TUTORIAL_PLAY = 0x794808,
     DIALOG_TURBO_CONTINUE = 0x9e77bc,
     DIALOG_PLANT_PURCHASE_RECEIPT_CALLBACK = 0x24cfc68,
@@ -216,6 +234,34 @@ static void menu_count_dialog_buttons(void *cpu, uint64_t widget, uint64_t manag
 
 static void menu_fit_dialog_button(void *cpu, uint64_t button, float available_width);
 
+static bool menu_capture_feature_unlock(void *cpu, game_menu_view *view, uint64_t modal,
+                                        const int32_t *source, const int32_t *dest)
+{
+    const bool adaptor_is_modal = menu_has_type(cpu, modal, DIALOG_FEATURE_UNLOCK_TYPE);
+    const uint64_t adaptor = adaptor_is_modal ? modal :
+        menu_find_child(cpu, view->manager, DIALOG_FEATURE_UNLOCK_TYPE, -1);
+    if (!adaptor) return false;
+    const uint64_t instance = menu_read_pointer(cpu, adaptor + DIALOG_FEATURE_UNLOCK_INSTANCE);
+    const uint64_t root = menu_hot_root_widget(cpu, instance);
+    game_menu_rect bounds;
+    // The HotUI root can own the native modal while the adaptor owns Continue.
+    if (!adaptor_is_modal && ((modal && modal != root) ||
+                             !menu_widget_rect(cpu, root, view->manager, &bounds))) return false;
+
+    view->screen = "feature-unlock";
+    view->owner = view->input_owner = adaptor;
+    view->modal = 1;
+    const uint64_t button = menu_hot_widget(cpu, instance, "ContinueButton");
+    if (!menu_has_type(cpu, button, MENU_HOT_BUTTON_TYPE)) return true;
+    if (!menu_widget_rect(cpu, button, view->manager, &bounds, 1)) return true;
+    menu_fit_dialog_button(cpu, button, (float)source[2]);
+    auto action = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
+    action.inline_glyph = GAME_MENU_INLINE_BUTTON;
+    action.hide_prompt = 1;
+    menu_register_control(view, action, view->surface);
+    return true;
+}
+
 static game_menu_target menu_game_dialog_button(void *cpu, const game_menu_view *view, uint64_t modal,
                                                 const int32_t *source, const int32_t *dest)
 {
@@ -264,14 +310,22 @@ static void menu_capture_pause(void *cpu, game_menu_view *view, uint64_t modal,
         const auto button = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, id);
         return button ? button : menu_find_child(cpu, buttons, MENU_HOT_BUTTON_TYPE, id);
     };
+    const bool reconnecting = game_coop_missing(startup.input.coop) != 0;
+    if (reconnecting && !startup.input.coop.primary_missing) focus.default_slot = EXIT;
     for (const auto &action : actions) {
         uint64_t button = find_button(action.id);
+        // Endless Zones use this action for both Save and Exit and Retire.
+        if (!button && action.slot == EXIT) button = find_button(DIALOG_PAUSE_DANGER_ROOM_EXIT_ID);
         const bool exit_to_menu = !button && action.slot == EXIT;
         if (exit_to_menu) button = find_button(DIALOG_PAUSE_EXIT_MENU_ID);
         auto target = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
-        const char *name = exit_to_menu ? "exit-menu" : action.name;
+        const bool dropout = action.slot == EXIT && startup.input.coop.secondary &&
+            (startup.input.coop.secondary_missing || startup.coop.pause_owner == startup.input.coop.secondary);
+        if (reconnecting && (!dropout || startup.input.coop.primary_missing)) target.enabled = false;
+        if (dropout) view->coop_dropout = target;
+        const char *name = dropout ? "drop-out" : exit_to_menu ? "exit-menu" : action.name;
         menu_focus_node(view, action.slot, target, MUSIC, 0, action.left, action.right, false, 0, name);
-        if (action.slot == RESUME) {
+        if (action.slot == RESUME && !reconnecting) {
             target.hide_prompt = 1;
             target.button = GAME_MENU_MENU;
             menu_register_control(view, target, view->surface);
@@ -281,6 +335,7 @@ static void menu_capture_pause(void *cpu, game_menu_view *view, uint64_t modal,
     }
 
     const auto slider_target = [&](unsigned offset) -> game_menu_target {
+        if (reconnecting) return {};
         const auto slider = menu_read_pointer(cpu, modal + offset);
         if (!menu_has_type(cpu, slider, DIALOG_PAUSE_SLIDER_TYPE) ||
             menu_read_pointer(cpu, slider + MENU_WIDGET_PARENT) != modal || !menu_slider_setter(cpu, slider)) return {};
@@ -343,9 +398,56 @@ static void menu_capture_dialog_choice(game_menu_view *view, game_menu_target ca
 {
     view->focus.group = GAME_MENU_FOCUS_GAME_DIALOG;
     view->focus.default_slot = prefer_confirm ? 2 : 1;
-    menu_focus_node(view, 1, cancel, 0, 0, 0, 2, false, 0, cancel_name);
-    menu_focus_node(view, 2, confirm, 0, 0, 1, 0, false, 0, confirm_name);
+    const bool cancel_on_left = cancel.bounds.x <= confirm.bounds.x;
+    menu_focus_node(view, 1, cancel, 0, 0, cancel_on_left ? 0 : 2, cancel_on_left ? 2 : 0, false, 0, cancel_name);
+    menu_focus_node(view, 2, confirm, 0, 0, cancel_on_left ? 1 : 0, cancel_on_left ? 0 : 1, false, 0, confirm_name);
     menu_capture_focus(view, view->surface);
+}
+
+static bool menu_capture_award_choice(void *cpu, game_menu_view *view, uint64_t award,
+                                      const int32_t *source, const int32_t *dest)
+{
+    const auto panel = menu_read_pointer(cpu, award + DIALOG_AWARD_PANEL);
+    if (!menu_has_type(cpu, panel, MENU_CONFIRM_TYPE) || menu_flag(cpu, panel, DIALOG_LAYOUT_DIRTY)) return false;
+    const auto buttons = menu_read_pointer(cpu, panel + DIALOG_BUTTON_LIST);
+    if (!menu_has_type(cpu, buttons, MENU_BUTTON_LIST_TYPE) ||
+        menu_read_pointer(cpu, buttons + MENU_WIDGET_PARENT) != panel) return false;
+
+    const auto capture = [&](int id) {
+        auto widget = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, id);
+        if (!widget) widget = menu_find_child(cpu, buttons, MENU_HOT_BUTTON_TYPE, id);
+        auto target = menu_control(cpu, view, widget, GAME_MENU_A, source, dest);
+        const auto hit = game_menu_clip(target.bounds, view->surface);
+        target.enabled = target.enabled && hit.w >= target.bounds.w * 0.5f && hit.h >= target.bounds.h * 0.5f;
+        return target;
+    };
+    enum { QUEST_LOG = 1, CONTINUE, EXIT_TO_MAP, ZEN_GARDEN };
+    auto next = capture(DIALOG_AWARD_CONTINUE_ID);
+    if (!next.enabled) next = capture(DIALOG_AWARD_ALTERNATE_CONTINUE_ID);
+    if (!next.enabled) return false;
+
+    const struct {
+        unsigned slot;
+        game_menu_target target;
+        const char *name;
+    } choices[] = {
+        {EXIT_TO_MAP, capture(DIALOG_AWARD_EXIT_TO_MAP_ID), "exit-to-map"},
+        {ZEN_GARDEN, capture(DIALOG_AWARD_ZEN_GARDEN_ID), "zen-garden"},
+        {QUEST_LOG, capture(DIALOG_AWARD_QUEST_LOG_ID), "quest-log"},
+        {CONTINUE, next, "continue"},
+    };
+    unsigned previous = 0;
+    for (const auto &choice : choices) {
+        if (!choice.target.enabled) continue;
+        if (!previous && choice.slot == CONTINUE) return false;
+        if (previous) view->focus.nodes[previous].right = choice.slot;
+        menu_focus_node(view, choice.slot, choice.target, 0, 0, previous, 0, false, 0, choice.name);
+        previous = choice.slot;
+    }
+    view->focus.group = GAME_MENU_FOCUS_GAME_DIALOG;
+    view->focus.default_slot = CONTINUE;
+    menu_capture_focus(view, view->surface);
+    return true;
 }
 
 static bool menu_capture_game_confirmation(void *cpu, game_menu_view *view, uint64_t modal,
@@ -356,34 +458,42 @@ static bool menu_capture_game_confirmation(void *cpu, game_menu_view *view, uint
     if (!menu_has_type(cpu, buttons, MENU_BUTTON_LIST_TYPE) ||
         menu_read_pointer(cpu, buttons + MENU_WIDGET_PARENT) != modal) return false;
 
-    game_menu_target cancel = {}, confirm = {};
-    uint64_t cancel_handler = 0, confirm_handler = 0;
+    const uint64_t first = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, 1000);
+    const uint64_t second = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, 1001);
+    if (!first || !second) return false;
+    const uint64_t first_handler = menu_confirm_handler(cpu, buttons, first);
+    const uint64_t second_handler = menu_confirm_handler(cpu, buttons, second);
     const uint64_t base = kGuestModules[2].base;
-    for (int id = 1000; id <= 1001; ++id) {
-        const uint64_t button = menu_find_child(cpu, buttons, MENU_BUTTON_TYPE, id);
-        if (!button) continue;
-        const uint64_t handler = menu_confirm_handler(cpu, buttons, button);
-        if (handler == base + DIALOG_EXIT_CANCEL || handler == base + DIALOG_LEAVE_CANCEL ||
-            handler == base + DIALOG_RESTART_CANCEL || handler == base + DIALOG_TUTORIAL_SKIP) {
-            cancel = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
-            cancel_handler = handler;
-        }
-        if (handler == base + DIALOG_EXIT_CONFIRM || handler == base + DIALOG_LEAVE_CONFIRM ||
-            handler == base + DIALOG_RESTART_CONFIRM || handler == base + DIALOG_TUTORIAL_PLAY) {
-            confirm = menu_control(cpu, view, button, GAME_MENU_A, source, dest);
-            confirm_handler = handler;
-        }
+    constexpr struct {
+        uint64_t negative, positive;
+        const char *action;
+        const char *screen = "pause-confirmation";
+        const char *cancel = "cancel";
+        bool prefer_confirm = false;
+    } choices[] = {
+        {DIALOG_EXIT_CANCEL, DIALOG_EXIT_CONFIRM, "exit"},
+        {DIALOG_LEAVE_CANCEL, DIALOG_LEAVE_CONFIRM, "exit"},
+        {DIALOG_RESTART_CANCEL, DIALOG_RESTART_CONFIRM, "restart"},
+        {DIALOG_DANGER_ROOM_CANCEL, DIALOG_DANGER_ROOM_RETIRE, "retire"},
+        {DIALOG_JOUST_CANCEL, DIALOG_JOUST_FORFEIT, "forfeit"},
+        {DIALOG_RIFT_CANCEL, DIALOG_RIFT_FORFEIT, "forfeit"},
+        {DIALOG_RIFT_PERK_REPICK, DIALOG_RIFT_PERK_CONTINUE, "continue", "perk-confirmation", "repick"},
+        {DIALOG_PERK_REPICK, DIALOG_PERK_CONTINUE, "continue", "perk-confirmation", "repick"},
+        {DIALOG_STREAK_CANCEL, DIALOG_STREAK_RESTART, "restart", "streak-confirmation"},
+        {DIALOG_TUTORIAL_SKIP, DIALOG_TUTORIAL_PLAY, "play-through", "tutorial-choice", "skip-over", true},
+    };
+    for (const auto &choice : choices) {
+        const auto cancel_pc = base + choice.negative, confirm_pc = base + choice.positive;
+        const bool reversed = first_handler == confirm_pc && second_handler == cancel_pc;
+        if (!reversed && (first_handler != cancel_pc || second_handler != confirm_pc)) continue;
+        const auto cancel = menu_control(cpu, view, reversed ? second : first, GAME_MENU_A, source, dest);
+        const auto confirm = menu_control(cpu, view, reversed ? first : second, GAME_MENU_A, source, dest);
+        if (!cancel.enabled || !confirm.enabled) return false;
+        view->screen = choice.screen;
+        menu_capture_dialog_choice(view, cancel, confirm, choice.action, choice.prefer_confirm, choice.cancel);
+        return true;
     }
-    if (!cancel.enabled || !confirm.enabled) return false;
-    const bool tutorial_choice = cancel_handler == base + DIALOG_TUTORIAL_SKIP &&
-                                 confirm_handler == base + DIALOG_TUTORIAL_PLAY;
-    const bool restart_confirmation = cancel_handler == base + DIALOG_RESTART_CANCEL &&
-                                      confirm_handler == base + DIALOG_RESTART_CONFIRM;
-    view->screen = tutorial_choice ? "tutorial-choice" : "pause-confirmation";
-    menu_capture_dialog_choice(view, cancel, confirm,
-        tutorial_choice ? "play-through" : restart_confirmation ? "restart" : "exit",
-        tutorial_choice, tutorial_choice ? "skip-over" : "cancel");
-    return true;
+    return false;
 }
 
 static bool menu_capture_price_confirmation(void *cpu, game_menu_view *view, uint64_t modal,
@@ -411,13 +521,24 @@ static bool menu_capture_price_confirmation(void *cpu, game_menu_view *view, uin
     return true;
 }
 
-static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app,
-                                   const int32_t *source, const int32_t *dest)
+static bool menu_is_note_narration(void *cpu, uint64_t npc)
 {
-    const uint64_t npc = menu_find_child(cpu, view->manager, DIALOG_NPC_TYPE, -1);
+    if (!menu_has_type(cpu, npc, DIALOG_NPC_TYPE)) return false;
+    // Both fancy pickups and the native award screen can present a collectible note.
+    const auto completion = menu_read_pointer(cpu, npc + DIALOG_NPC_COMPLETION) - kGuestModules[2].base;
+    return completion == DIALOG_NOTE_REWARD_COMPLETE || completion == DIALOG_AWARD_NOTE_COMPLETE;
+}
+
+static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app,
+                                   const int32_t *source, const int32_t *dest, uint64_t npc = 0)
+{
+    if (!npc) npc = menu_find_child(cpu, view->manager, DIALOG_NPC_TYPE, -1);
+    if (!npc || menu_read_int(cpu, npc + DIALOG_NPC_STATE) == DIALOG_NPC_IDLE) return false;
+    const bool note = menu_is_note_narration(cpu, npc);
     game_menu_rect bounds;
-    if (!npc || !menu_widget_rect(cpu, npc, view->manager, &bounds, 1) ||
-        menu_read_int(cpu, npc + DIALOG_NPC_STATE) == DIALOG_NPC_IDLE) return false;
+    if (!note && !menu_widget_rect(cpu, npc, view->manager, &bounds, 1)) return false;
+    if (note && (!menu_flag(cpu, npc, MENU_WIDGET_VISIBLE) ||
+                 menu_read_pointer(cpu, npc + MENU_WIDGET_MANAGER) != view->manager)) return false;
 
     uint64_t instruction_actor = 0;
     bool awaits_gameplay = false;
@@ -434,9 +555,9 @@ static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app
     advance.action_pc = map_call_entry(DIALOG_NPC_CLICK);
     advance.button = GAME_MENU_A;
     advance.enabled = advance.action_pc != 0;
-    advance.hide_prompt = blackout || bubble.w <= 0 || bubble.h <= 0;
-    advance.bounds = advance.hide_prompt ? view->surface : menu_surface_bounds(bubble, source, dest);
-    if (instruction_actor && !advance.hide_prompt) {
+    advance.hide_prompt = blackout || (!note && (bubble.w <= 0 || bubble.h <= 0));
+    advance.bounds = note || advance.hide_prompt ? view->surface : menu_surface_bounds(bubble, source, dest);
+    if (!note && instruction_actor && !advance.hide_prompt) {
         advance.inline_glyph = GAME_MENU_INLINE_NARRATION;
         advance.inline_widget = instruction_actor;
         // The native instruction can still draw while advancing is disabled.
@@ -447,6 +568,21 @@ static bool menu_capture_narration(void *cpu, game_menu_view *view, uint64_t app
     if (!(menu_query(cpu, DIALOG_NPC_CAN_ADVANCE, args, 1) & 1)) return true;
     menu_register_control(view, advance, view->surface);
     return true;
+}
+
+static bool menu_capture_foreground_narration(void *cpu, game_menu_view *view, uint64_t app, uint64_t modal,
+                                              const int32_t *source, const int32_t *dest)
+{
+    if (menu_has_type(cpu, modal, DIALOG_NPC_TYPE))
+        return menu_capture_narration(cpu, view, app, source, dest, modal);
+    const uint64_t npc = menu_read_pointer(cpu, app + DIALOG_APP_NPC);
+    if (!menu_is_note_narration(cpu, npc)) return false;
+    // The award remains the native modal while the note it started covers it.
+    if (modal && (!menu_has_type(cpu, modal, DIALOG_AWARD_TYPE) ||
+                  menu_read_pointer(cpu, npc + DIALOG_NPC_COMPLETION) !=
+                      kGuestModules[2].base + DIALOG_AWARD_NOTE_COMPLETE ||
+                  menu_read_pointer(cpu, npc + DIALOG_NPC_COMPLETION_OWNER) != modal)) return false;
+    return menu_capture_narration(cpu, view, app, source, dest, npc);
 }
 
 static void menu_capture_game_dialog(void *cpu, game_menu_view *view, uint64_t app, uint64_t modal,
@@ -471,6 +607,10 @@ static void menu_capture_game_dialog(void *cpu, game_menu_view *view, uint64_t a
             menu_capture_defeat(cpu, view, modal, source, dest);
             return;
         }
+        if (menu_has_type(cpu, modal, DIALOG_AWARD_TYPE)) {
+            view->screen = "level-award";
+            if (menu_capture_award_choice(cpu, view, modal, source, dest)) return;
+        }
         if (menu_capture_game_confirmation(cpu, view, modal, source, dest)) return;
         if (menu_capture_price_confirmation(cpu, view, modal, source, dest)) {
             view->screen = "purchase-confirmation";
@@ -493,8 +633,6 @@ static void menu_capture_game_dialog(void *cpu, game_menu_view *view, uint64_t a
             view->screen = "purchase-receipt";
             button.selected_face = button.enabled;
         }
-        if (menu_has_type(cpu, modal, DIALOG_AWARD_TYPE))
-            view->screen = "level-award";
         menu_register_control(view, button, view->surface);
         return;
     }

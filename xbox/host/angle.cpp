@@ -1,4 +1,4 @@
-/* EGL/D3D11 presentation for the translated guest. SPDX-License-Identifier: MIT */
+/* EGL/D3D11 presentation for the translated guest. SPDX-License-Identifier: GPL-2.0-only */
 #define NOMINMAX
 #include "host.h"
 #include "angle_surface.h"
@@ -93,6 +93,12 @@ void publish_step(void *context, const char *step, unsigned long long obb_bytes_
     state.metrics->boot_obb_bytes_read = obb_bytes_read;
     xbox_log("game lifecycle: %s", step);
     xbox_report(state.metrics);
+}
+
+bool draw_inline_in_scene(void *context, const game_menu_inline_glyph *glyphs, unsigned count)
+{
+    auto &state = *static_cast<GameSurface *>(context);
+    return state.overlay.draw_inline_in_scene(glyphs, count, state.egl.width, state.egl.height);
 }
 
 void capture_menu_frame(void *context, const game_menu_view *view, uint64_t selected, int)
@@ -330,7 +336,7 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
 
     if (ready && m->angle_width > 8 && m->angle_height > 8 && pump_window(window_context))
         xbox_guest_image_probe(m, gles, &state, present_game_frame, publish_step,
-                               poll_game_input, game_web_link, capture_menu_frame, state.overlay.inline_glyphs());
+                               poll_game_input, game_web_link, capture_menu_frame, state.overlay.inline_glyphs(), draw_inline_in_scene);
     else if (diagnostics)
         xbox_guest_image_probe(m, nullptr, nullptr, nullptr, nullptr, nullptr);
 

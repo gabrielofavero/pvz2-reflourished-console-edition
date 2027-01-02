@@ -1,5 +1,5 @@
 /* Guest pthreads for the startup probe. Included by guest_startup.h.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 
 /* Guest host services use the execution lock. A wait drops it so another
  * guest thread can change the condition it is waiting for. */

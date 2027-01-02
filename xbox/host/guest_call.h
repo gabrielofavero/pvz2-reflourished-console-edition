@@ -1,5 +1,5 @@
 /* Catch faults from a translated call before they cross the host ABI.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #ifndef GUEST_CALL_H
 #define GUEST_CALL_H
 

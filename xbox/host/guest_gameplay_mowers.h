@@ -1,4 +1,4 @@
-/* Controller access to the board's manual mower perk. SPDX-License-Identifier: MIT */
+/* Controller access to the board's manual mower perk. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_GAMEPLAY_MOWERS_H
 #define PVZ2_GUEST_GAMEPLAY_MOWERS_H
 
@@ -57,7 +57,7 @@ static void gameplay_capture_mowers(void *cpu, game_menu_view *view, const int32
     }
 }
 
-static int gameplay_activate_mower(void *cpu, uint64_t board, unsigned row)
+static int gameplay_activate_mower(void *cpu, uint64_t board, unsigned row, uint64_t token = gameplay_drag_token)
 {
     const uint64_t base = kGuestModules[2].base;
     const uint64_t app = gameplay_lawn_app(cpu);
@@ -76,12 +76,12 @@ static int gameplay_activate_mower(void *cpu, uint64_t board, unsigned row)
     const game_menu_rect bounds = gameplay_mower_world_bounds(cpu, mower);
     const int x = (int)((bounds.x + bounds.w / 2) * scale);
     const int y = (int)((bounds.y + bounds.h / 2) * scale);
-    if (!gameplay_pointer_event(cpu, handler, mower, GAME_TOUCH_DOWN, x, y)) return 0;
+    if (!gameplay_pointer_event(cpu, handler, mower, GAME_TOUCH_DOWN, x, y, token)) return 0;
 
     // A has already been held for one second. Let the native update finish the
     // armed hold, consume the launch, and send the normal game events.
     if (menu_read_pointer(cpu, app + MENU_APP_BOARD) == board && gameplay_current_mower(cpu, row) == mower &&
-        menu_read_pointer(cpu, mower + MOWER_HELD_CONTACT) == gameplay_drag_token) {
+        menu_read_pointer(cpu, mower + MOWER_HELD_CONTACT) == token) {
         const float held_since = menu_read_float(cpu, mower + MOWER_HOLD_START) - 1.001f;
         memcpy(startup_host_ptr(cpu, mower + MOWER_HOLD_START), &held_since, sizeof held_since);
     }

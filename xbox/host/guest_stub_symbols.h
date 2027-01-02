@@ -4109,6 +4109,9 @@ static const char *const kStubSymbols[] = {
     "InlineNarration",
     "InlineRock",
     "InlineAddPlayer",
+    "InlineMapAlmanac",
+    "InlineMapAlmanacWidth",
+    "BottomHudPosition",
 };
 
 #endif /* GUEST_STUB_SYMBOLS_H */

@@ -94,8 +94,8 @@
     "id": "railcart",
     "profile": "cowboy1",
     "screen": "Wild West 1 • Occupied railcart",
-    "controller": "Start with the planted cart in the top lane. Drag it down and check both tiles.",
-    "steps": "title:a:gameplay/cowboy1,gameplay/cowboy1:seek-plant:gameplay/cowboy1?plant=1&row=0,gameplay/cowboy1?plant=1&row=0:hold=rs+down*3:gameplay/cowboy1?plant=1&row=1,gameplay/cowboy1?plant=1&row=1:up:gameplay/cowboy1?plant=0&row=0"
+    "controller": "Navigate below the occupied cart, then tilt the right stick up. The cart moves up from its own row and the cursor follows. Move away and back with the D-pad.",
+    "steps": "title:a:gameplay/cowboy1,gameplay/cowboy1:seek-plant:gameplay/cowboy1?plant=1&cart=1&column=2&row=2,gameplay/cowboy1?plant=1&cart=1&column=2&row=2:down:gameplay/cowboy1?cart=0&column=2&row=3,gameplay/cowboy1?cart=0&column=2&row=3:right-stick-up:gameplay/cowboy1?cart=1&plant=1&column=2&row=1,gameplay/cowboy1?cart=1&plant=1&column=2&row=1:left:gameplay/cowboy1?rail-hint=0&column=1&row=1,gameplay/cowboy1?rail-hint=0&column=1&row=1:right:gameplay/cowboy1?cart=1&plant=1&column=2&row=1"
   },
   {
     "id": "potato-mine",
@@ -116,21 +116,21 @@
     "profile": "pirate3",
     "screen": "Pirate Seas 3 • Coconut Cannon",
     "controller": "Use a checkpoint with the cannon as the first occupied tile. Verify the native firing acknowledgment.",
-    "steps": "title:a:gameplay/pirate3,gameplay/pirate3:seek-plant:gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1:rs:gameplay/pirate3?message=CANNON_TUTORIAL_2"
+    "steps": "title:a:gameplay/pirate3,gameplay/pirate3:seek-plant:gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1:ignore=rs:gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate3?plant=1&message=CANNON_TUTORIAL_1:a:gameplay/pirate3?message=CANNON_TUTORIAL_2"
   },
   {
     "id": "cannon-11",
     "profile": "pirate11",
     "screen": "Pirate Seas 11 • Coconut Cannon",
     "controller": "Use a checkpoint with the cannon as the first occupied tile. Verify the native firing acknowledgment.",
-    "steps": "title:a:gameplay/pirate11,gameplay/pirate11:seek-plant:gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1:rs:gameplay/pirate11?message=CANNON_TUTORIAL_2"
+    "steps": "title:a:gameplay/pirate11,gameplay/pirate11:seek-plant:gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1:ignore=rs:gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate11?plant=1&message=CANNON_TUTORIAL_1:a:gameplay/pirate11?message=CANNON_TUTORIAL_2"
   },
   {
     "id": "cannon-20",
     "profile": "pirate20",
     "screen": "Pirate Seas 20 • Coconut Cannon",
     "controller": "Use a checkpoint with the cannon as the first occupied tile. Verify the native firing acknowledgment.",
-    "steps": "title:a:gameplay/pirate20,gameplay/pirate20:seek-plant:gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1:rs:gameplay/pirate20?message=CANNON_TUTORIAL_2"
+    "steps": "title:a:gameplay/pirate20,gameplay/pirate20:seek-plant:gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1:ignore=rs:gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1,gameplay/pirate20?plant=1&message=CANNON_TUTORIAL_1:a:gameplay/pirate20?message=CANNON_TUTORIAL_2"
   },
   {
     "id": "magnifying-grass",
@@ -184,8 +184,8 @@
   {
     "id": "railcart-stick",
     "profile": "cowboy1",
-    "screen": "Wild West 1 • Railcart stick drag",
-    "controller": "Start on the occupied top cart. Hold the right stick down while moving with the left stick.",
-    "steps": "title:a:gameplay/cowboy1?plant=1&row=0,gameplay/cowboy1?plant=1&row=0:hold=rs+stick-down*30:gameplay/cowboy1?plant=1&row=4,gameplay/cowboy1?plant=1&row=4:up:gameplay/cowboy1?row=3&plant=0"
+    "screen": "Wild West 1 • Railcart stick movement",
+    "controller": "Hold the right stick down to reach the end of the track, then use the left stick to navigate up the lawn while the cart stays at the end. Return to the cart with the D-pad.",
+    "steps": "title:a:gameplay/cowboy1,gameplay/cowboy1:seek-plant:gameplay/cowboy1?plant=1&cart=1&column=2&row=2,gameplay/cowboy1?plant=1&cart=1&column=2&row=2:hold=right-stick-down*90:gameplay/cowboy1?cart=1&plant=1&column=2&row=3,gameplay/cowboy1?cart=1&plant=1&column=2&row=3:hold=stick-up*120:gameplay/cowboy1?cart=0&column=2&row=0,gameplay/cowboy1?cart=0&column=2&row=0:down:gameplay/cowboy1?cart=0&column=2&row=1,gameplay/cowboy1?cart=0&column=2&row=1:down:gameplay/cowboy1?cart=0&column=2&row=2,gameplay/cowboy1?cart=0&column=2&row=2:down:gameplay/cowboy1?cart=1&plant=1&column=2&row=3"
   }
 ]

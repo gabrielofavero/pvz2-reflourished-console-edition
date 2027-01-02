@@ -1,4 +1,4 @@
-/* Extract the clean Reflourished title artwork from a local OBB. SPDX-License-Identifier: MIT */
+/* Extract the clean Reflourished title artwork from a local OBB. SPDX-License-Identifier: GPL-2.0-only */
 #define NOMINMAX
 #include <windows.h>
 #include <array>

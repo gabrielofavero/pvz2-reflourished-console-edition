@@ -1,5 +1,5 @@
 /* OpenSL ES buffer queues. Interface tables contain guest SVC targets.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #ifndef GUEST_OPENSL_H
 #define GUEST_OPENSL_H
 

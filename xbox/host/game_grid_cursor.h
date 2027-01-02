@@ -1,4 +1,4 @@
-/* Shared analog aim and discrete grid navigation. SPDX-License-Identifier: MIT */
+/* Shared analog aim and discrete grid navigation. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_GRID_CURSOR_H
 #define PVZ2_GAME_GRID_CURSOR_H
 
@@ -20,11 +20,12 @@ static inline float game_grid_clamp(float value, float low, float high)
     return fminf(high, fmaxf(low, value));
 }
 
-static inline int game_grid_repeat(int direction, bool entering, double now, int &previous, double &at)
+static inline int game_grid_repeat(int direction, bool entering, double now, int &previous, double &at,
+                                   bool fresh = false)
 {
-    const bool changed = direction != previous;
+    const bool changed = fresh || direction != previous;
     previous = direction;
-    if (entering || !direction) {
+    if ((entering && !fresh) || !direction) {
         at = 0;
         return 0;
     }
@@ -47,8 +48,10 @@ static inline bool game_grid_move(game_grid_cursor &state, const game_menu_pad &
 
     const int horizontal = ((pad.buttons & GAME_MENU_RIGHT) != 0) - ((pad.buttons & GAME_MENU_LEFT) != 0);
     const int vertical = ((pad.buttons & GAME_MENU_DOWN) != 0) - ((pad.buttons & GAME_MENU_UP) != 0);
-    const int dx = game_grid_repeat(horizontal, entering, pad.time, state.horizontal, state.next_horizontal);
-    const int dy = game_grid_repeat(vertical, entering, pad.time, state.vertical, state.next_vertical);
+    const int dx = game_grid_repeat(horizontal, entering, pad.time, state.horizontal, state.next_horizontal,
+                                   pad.key_pressed & (GAME_MENU_LEFT | GAME_MENU_RIGHT));
+    const int dy = game_grid_repeat(vertical, entering, pad.time, state.vertical, state.next_vertical,
+                                   pad.key_pressed & (GAME_MENU_UP | GAME_MENU_DOWN));
     const float magnitude = sqrtf(pad.x * pad.x + pad.y * pad.y);
     constexpr float deadzone = 0.22f;
     if (magnitude <= deadzone) state.stick_armed = true;

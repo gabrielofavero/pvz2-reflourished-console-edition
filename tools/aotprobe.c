@@ -27,7 +27,7 @@
  *
  * Exit code 0 when everything the mode ran answered as expected.
  *
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-2.0-only
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -788,7 +788,35 @@ static int surface_geometry_selftest()
     game_surface_drawable_rect(normal, native);
     ok = ok && !game_surface_scaled(normal) && native[0] == 553 && native[1] == 627 &&
         native[2] == 173 && native[3] == 61 && game_surface_input_x(normal, 320) == 320;
+    auto *p1 = game_input_push(&queue, GAME_INPUT_TOUCH, GAME_TOUCH_DOWN);
+    auto *p2 = game_input_push(&queue, GAME_INPUT_TOUCH, GAME_TOUCH_CANCEL);
+    p1->touch_id = 2;
+    p2->touch_id = 3;
+    uint32_t contacts[28]{};
+    ok = ok && game_input_drain(&queue, contacts, sizeof contacts, normal) == 2 &&
+        contacts[0] == 2 && contacts[5] == 2 && contacts[13] == GAME_TOUCH_DOWN &&
+        contacts[17] == 3 && contacts[25] == GAME_TOUCH_CANCEL;
     if (ok) puts("SURFACE GEOMETRY PASS");
+    return ok ? 0 : 1;
+}
+
+static int coop_contact_selftest()
+{
+    auto &queue = startup.input;
+    bool ok = gameplay_coop_contact(0, GAME_TOUCH_DOWN, 20, 20, 1) &&
+              gameplay_coop_contact(1, GAME_TOUCH_DOWN, 40, 40, 1);
+    uint32_t contents[28]{};
+    const auto surface = game_surface_dimensions(1280, 720);
+    ok = ok && game_input_drain(&queue, contents, sizeof contents, surface) == 2;
+    while (game_input_push(&queue, GAME_INPUT_KEY, GAME_KEY_BACK)) {}
+    gameplay_coop_cancel_contact(1, 2);
+    ok = ok && startup.coop_touch[1].down && startup.coop_touch[1].cancel && startup.coop_touch[0].down;
+    uint32_t key[20]{};
+    ok = ok && game_input_drain(&queue, key, sizeof key, surface) == 2;
+    gameplay_coop_cancel_contact(1, 2);
+    ok = ok && !startup.coop_touch[1].down && startup.coop_touch[0].down &&
+        queue.events[queue.count - 1].action == GAME_TOUCH_CANCEL && queue.events[queue.count - 1].touch_id == 3;
+    if (ok) puts("CO-OP CONTACT PASS");
     return ok ? 0 : 1;
 }
 
@@ -1214,7 +1242,7 @@ static int run_real_guest(const char *dll_path, const char *img_path, guest_answ
             video.present = audit_present;
             video.clock_us = audit_clock_us;
             video.web_link = audit_web_link;
-            video.inline_glyphs = (1u << GAME_MENU_BUTTONS) - 1;
+            video.inline_glyphs = ((1u << GAME_MENU_BUTTONS) - 1) | (1u << GAME_MENU_RS_TILT);
         }
     }
     HANDLE frame_stop = route ? CreateEventW(NULL, TRUE, FALSE, NULL) : NULL;
@@ -1313,9 +1341,11 @@ int main(int argc, char **argv)
 #if defined(HAVE_GUEST) && defined(SNX_GUEST_CTORS_BEFORE_JNI)
     if (argc == 2 && !strcmp(argv[1], "silent-audio-selftest")) return silent_audio_selftest();
     if (argc == 2 && !strcmp(argv[1], "surface-geometry-selftest")) return surface_geometry_selftest();
+    if (argc == 2 && !strcmp(argv[1], "coop-contact-selftest")) return coop_contact_selftest();
     if (argc == 2 && !strcmp(argv[1], "audit-capabilities")) {
         puts("phase6-pacing-v1");
         puts("gameplay-speed-v1");
+        puts("content-smoke-v1");
         return 0;
     }
     if (argc == 3 && !strcmp(argv[1], "jit-bridge-test")) {

@@ -338,6 +338,7 @@ def floating_setup_preserves_integer_state(word):
     return (word & 0xffe0fc00 in (0x1e203800, 0x1e201800) or  # fsub/fdiv Sd, Sn, Sm
             word & 0xfffffc00 == 0x5e21d800 or  # scvtf Sd, Sn
             word & 0xffffffe0 == 0x1e2703e0 or  # fmov Sd, wzr
+            word & 0xffe01fe0 == 0x1e201000 or  # fmov Sd, #imm
             word & 0x3fc00000 in (0x2d000000, 0x2d400000) or  # FP pair load/store, no writeback
             word & 0x3f000000 == 0x3d000000)  # FP load/store, unsigned offset
 
@@ -479,14 +480,20 @@ def hoisted_word_table(instructions, load_index, table_register, index_register)
     """Find a callee-saved table address prepared before a bounded W-index switch."""
     if not 19 <= table_register <= 28 or index_register == table_register:
         return None
-    # B.HI default; AND Xindex, Xselector, #0xffffffff; LDRSW ...
-    guard_index = load_index - 2
-    guard, extend = instructions[guard_index:load_index]
-    if (guard & 0xff00001f != 0x54000008 or
-        extend & 0xfffffc1f != 0x92407c00 | index_register):
-        return None
-    selector = (extend >> 5) & 31
-    if selector == 31:
+    # The W index is either explicitly extended after the guard or defined by
+    # a 32-bit SUB immediately before the CMP (switches with a nonzero first case).
+    guard_index = load_index - 1
+    extend = instructions[guard_index]
+    if extend & 0xfffffc1f == 0x92407c00 | index_register:
+        guard_index -= 1
+        selector = (extend >> 5) & 31
+    else:
+        selector = index_register
+        normalize, compare = instructions[guard_index - 2:guard_index]
+        if (normalize & 0xffc0001f != 0x51000000 | selector or
+            compare & 0xffc003ff != 0x7100001f | selector << 5):
+            return None
+    if instructions[guard_index] & 0xff00001f != 0x54000008 or selector == 31:
         return None
 
     # Walk back through straight-line setup only. BL preserves X19-X28.
@@ -500,8 +507,7 @@ def hoisted_word_table(instructions, load_index, table_register, index_register)
         elif (word & 0xfc000000 == 0x94000000 or  # bl
               word & 0xffc0001f == 0x7100001f or  # cmp Wn, #imm
               word & 0xffc00000 == 0xf9000000 or  # str Xn, unsigned offset
-              word & 0x3f800000 == 0x3d800000 or  # ldr/str Qn, unsigned offset
-              word & 0x3f800000 == 0x2d000000):   # FP pair, no writeback
+              floating_setup_preserves_integer_state(word)):
             continue
         elif word & 31 == table_register or (
                 word & 0x9f000000 != 0x90000000 and  # adrp

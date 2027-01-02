@@ -55,7 +55,9 @@
         "repeat": {"type": "integer", "minimum": 1, "maximum": 32},
         "action": {
           "type": "object", "additionalProperties": false, "required": ["type", "value"],
-          "properties": {"type": {"enum": ["controller", "load-level", "exercise"]}, "value": {"type": "string", "minLength": 1, "maxLength": 95}}
+          "properties": {"type": {"enum": ["controller", "load-level", "exercise", "observe"]}, "value": {"type": "string", "minLength": 1, "maxLength": 95}},
+          "if": {"properties": {"type": {"const": "observe"}}},
+          "then": {"properties": {"value": {"pattern": "^(l/([1-9]|[1-5][0-9]|60)|[pz]/([1-9]|[1-5][0-9]|60)/[a-zA-Z0-9_-]{1,75})$"}}}
         }
       }
     }

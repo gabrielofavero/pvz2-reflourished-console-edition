@@ -62,7 +62,7 @@ The [Adventure playthrough](https://www.youtube.com/watch?v=vKMuO7hyXEQ) provide
 
 - A shared controller-copy table now covers 116 native catalog keys: lawn lessons, campaign interaction dialogue, Power Up help, map and reward instructions, and Zen Garden lessons. Native localization receives readable button names before layout, so banners, help popups and advice that cannot draw an inline glyph still describe the controller. Lawn advice uses the same copy with the existing inline button images when available. Narrative control tags and unrelated story text are preserved. The wording uses the port's English locale. The late-level messages and their bindings still need to be checked together in the running game.
 - Narration checks native advance eligibility and leaves action-gated dialogue to gameplay. The board can capture input during the listed scripted intros when the lesson HUD is present.
-- Y checks the tile and available Plant Food before changing the preview. Right-stick click sends a native board touch. Holding it sends drag movement for interactions such as railcarts. A submits the target when a recognized launcher cursor is active. Last Stand retains its HUD shortcut.
+- Y checks the tile and available Plant Food before changing the preview. Right-stick click sends a native board touch. Holding it sends drag movement for touch interactions. Tilt the right stick up or down on a rail tile to step its mine cart along the track. A submits the target when a recognized launcher cursor is active. Last Stand retains its HUD shortcut.
 - The PC audit accepts saved-profile routes, gameplay predicates, held controls, repeatable narration advances, and 1080p or 4K surfaces. It cleans each copied profile at exit.
 - `tools/test-tutorial-text.cpp` verifies every controller-copy entry through the actual localization hook without video or audio: UTF-32 return ownership, termination and capacity, readable glyph fallback, unique keys, exact button tokens, preserved narrative tags, and unrelated-key passthrough. A catalog comparison found every replacement key in all six startup catalogs and verified that narrative control tags were unchanged.
 - A silent 720p PC smoke test booted with the Day 2 profile and completed Title → Settings → Title. It recorded 307 draw callbacks with no guest faults or AOT dispatch misses. The smoke test stopped at the title screen. Gameplay lessons still need their own replays.
@@ -124,7 +124,7 @@ PC version `0.16.85.0` was installed as `PvZ2Reflourished.DevPC_wns4bc77s9tde`; 
 
 The mechanic audit imports `scripts/tutorial-audit-routes.json` by stable route
 ID and retains the existing checkpoint definitions and native assertions.
-`audit-game -Suite mechanics -ProfileRoot out/tutorial-fixtures -InventoryFile
+`./scripts/compatibility-audit.ps1 -Suite mechanics -ProfileRoot out/tutorial-fixtures -InventoryFile
 <canonical-inventory.json>` runs these routes with the same disposable profiles
 and records exact reached predicates. The selected assisted variants enter
 matching native levels from the day-two checkpoint; their original tutorial

@@ -1,5 +1,5 @@
 # Keep the publisher stable while making key provisioning explicit on new machines.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding(DefaultParameterSetName='Existing')]
 param(
     [Parameter(ParameterSetName='Import', Mandatory)][string]$Pfx,

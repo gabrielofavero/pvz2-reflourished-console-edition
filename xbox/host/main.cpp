@@ -1,4 +1,4 @@
-/* Xbox UWP entry point and startup view. SPDX-License-Identifier: MIT */
+/* Xbox UWP entry point and startup view. SPDX-License-Identifier: GPL-2.0-only */
 #define NOMINMAX
 #include "host.h"
 
@@ -255,7 +255,7 @@ frame_stats measure(ICoreWindow *window, ICoreDispatcher *dispatcher, xbox_metri
         m->frames++;
 
         xbox_pad pad;
-        if (xbox_pad_poll(&pad)) {
+        if (xbox_pad_poll_diagnostic(&pad)) {
             m->pad_connected = 1;
             m->pad_buttons = pad.buttons;
             m->pad_samples++;
@@ -438,7 +438,7 @@ public:
             g_seconds += 1.0f / 60.0f;
 
             xbox_pad pad;
-            if (xbox_pad_poll(&pad)) {
+            if (xbox_pad_poll_diagnostic(&pad)) {
                 m.pad_connected = 1;
                 m.pad_buttons = pad.buttons;
             }

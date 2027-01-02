@@ -8,7 +8,7 @@
  *
  * The arithmetic is deliberately odd so a stale or wrong DLL is obvious.
  *
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-2.0-only
  */
 #include "pvz2_guest.h"
 

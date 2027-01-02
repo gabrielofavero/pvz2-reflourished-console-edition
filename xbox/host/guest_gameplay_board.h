@@ -1,4 +1,4 @@
-/* Board and seed-bank input for the pinned guest. SPDX-License-Identifier: MIT */
+/* Board and seed-bank input for the pinned guest. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_GAMEPLAY_BOARD_H
 #define PVZ2_GUEST_GAMEPLAY_BOARD_H
 
@@ -8,8 +8,13 @@ enum {
     PLAY_BOARD_DIMENSIONS = 0xd8, PLAY_BOARD_PHASE = 0xe0, PLAY_BOARD_LEVEL = 0xe8,
     PLAY_BOARD_FOOD_COUNT = 0x140, PLAY_PLANT_AT_CELL = 0x9b9c18, PLAY_APPLY_FOOD_AT_POSITION = 0xc34e8c,
     PLAY_PLANT_MANAGER = 0x256ad20,
+    PLAY_PLANT_GROUP_MEMBERS = 0x88, PLAY_PLANT_FRAMEWORK = 0x80,
+    PLAY_PLANT_TYPE_HANDLE = 0x110, PLAY_PLANT_TYPE_NAME = 0x08,
     PLAY_BOARD_ACTIVE_CURSORS = 0x3f0, PLAY_BOARD_PENDING_CURSOR = 0x408,
     PLAY_BOARD_CAMERA = 0x460, PLAY_BOARD_PAUSE_REGISTRY = 0x6c8,
+    PLAY_BOARD_MODULE_MANAGER = 0x3e0, PLAY_FIND_LEVEL_MODULE = 0xa84a1c,
+    PLAY_CAMEL_MODULE_CLASS = 0x256f3f8, PLAY_CAMEL_MODULE_TYPE = 0x2394a58,
+    PLAY_CANNON_MODULE_CLASS = 0x2573110, PLAY_CANNON_MODULE_TYPE = 0x23ac8a0,
     PLAY_CAMPAIGN_INTRO = 4, PLAY_PLAYING_LEVEL = 5, PLAY_LEVEL_WON = 7,
     PLAY_BOARD_ANY_PAUSED = 0x7dec64,
     PLAY_APP_SCALE = 0x980,
@@ -48,13 +53,13 @@ typedef struct {
 } gameplay_seed_slot;
 
 static struct {
-    uint64_t board, cursor, packet, bank;
+    uint64_t board, cursor, packet, bank, camel_module, cannon_module;
     gameplay_grid grid;
     uint64_t seeds[GAME_PLAY_SEEDS];
     uint64_t slot_handles[GAME_PLAY_SEEDS], slot_packets[GAME_PLAY_SEEDS];
     game_menu_rect bounds[GAME_PLAY_SEEDS];
     int32_t preview_position[2], preview_draw_position[2], pickup_bounds[4];
-    bool preview;
+    bool preview, camel_mouse_hint_shown;
     unsigned seed_count, seed_ready;
 } gameplay_native;
 
@@ -128,20 +133,16 @@ static bool gameplay_packet_has_focus(void *cpu, uint64_t packet)
            menu_read_int(cpu, packet + PLAY_PACKET_DRAW_STATE) == PLAY_PACKET_NATIVE_FOCUS;
 }
 
-static void gameplay_align_seed_focus(void *cpu, game_menu_rect &focus, unsigned seed,
-                                      const int32_t *source, const int32_t *dest)
+static bool gameplay_packet_focus_bounds(void *cpu, uint64_t packet, game_menu_rect &bounds)
 {
-    if (focus.w <= 0) return;
-    const auto packet = gameplay_native.seeds[seed];
-    if (!menu_has_type(cpu, packet, PLAY_PACKET_SEED)) return;
+    if (!menu_has_type(cpu, packet, PLAY_PACKET_SEED)) return false;
 
     const auto base = kGuestModules[2].base;
     const auto scale_source = menu_read_pointer(cpu, menu_read_pointer(cpu, base + MENU_UI_SCALE_SLOT));
     const float scale = scale_source ? menu_read_float(cpu, scale_source + MENU_UI_PIXEL_SCALE) : 0;
-    if (!(scale > 0 && scale <= 16)) return;
+    if (!(scale > 0 && scale <= 16)) return false;
 
     // Match the seed packet renderer's local translation and its skin's focus frame.
-    auto bounds = gameplay_native.bounds[seed];
     bounds.x += (int)(-7 * scale);
     bounds.y += (int)(-4 * scale);
     const auto cache = menu_read_pointer(cpu, base + PLAY_PACKET_SKIN_CACHE);
@@ -157,7 +158,16 @@ static void gameplay_align_seed_focus(void *cpu, game_menu_rect &focus, unsigned
             bounds.h = (float)height;
         }
     }
-    focus = menu_surface_bounds(bounds, source, dest);
+    return true;
+}
+
+static void gameplay_align_seed_focus(void *cpu, game_menu_rect &focus, unsigned seed,
+                                      const int32_t *source, const int32_t *dest)
+{
+    if (focus.w <= 0) return;
+    auto bounds = gameplay_native.bounds[seed];
+    if (gameplay_packet_focus_bounds(cpu, gameplay_native.seeds[seed], bounds))
+        focus = menu_surface_bounds(bounds, source, dest);
 }
 
 static void gameplay_skip_aim_cross(void *cpu, unsigned long long)
@@ -205,6 +215,22 @@ static std::string_view gameplay_board_level(void *cpu, uint64_t board)
 
 static bool gameplay_hud_visible(void *cpu, uint64_t widget);
 
+static uint64_t gameplay_level_module(void *cpu, uint64_t board, unsigned class_slot, unsigned vtable)
+{
+    const auto manager = menu_read_pointer(cpu, board + PLAY_BOARD_MODULE_MANAGER);
+    const auto type = menu_read_pointer(cpu, kGuestModules[2].base + class_slot);
+    const unsigned long long args[] = {manager, type};
+    const auto module = manager && type ? menu_query(cpu, PLAY_FIND_LEVEL_MODULE, args, 2) : 0;
+    return menu_has_type(cpu, module, vtable) ? module : 0;
+}
+
+static bool gameplay_board_paused(void *cpu, uint64_t board)
+{
+    const uint64_t pause = menu_read_pointer(cpu, board + PLAY_BOARD_PAUSE_REGISTRY);
+    const unsigned long long args[] = {pause};
+    return pause && menu_query(cpu, PLAY_BOARD_ANY_PAUSED, args, 1);
+}
+
 static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t board,
                                    const int32_t *source, const int32_t *dest)
 {
@@ -215,8 +241,10 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
         gameplay_native.board = board;
     }
     const int phase = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
-    if (phase != PLAY_PLAYING_LEVEL) {
-        if (phase != PLAY_CAMPAIGN_INTRO) return false;
+    if (phase != PLAY_CAMPAIGN_INTRO && phase != PLAY_PLAYING_LEVEL) return false;
+    gameplay_native.camel_module = gameplay_level_module(cpu, board, PLAY_CAMEL_MODULE_CLASS, PLAY_CAMEL_MODULE_TYPE);
+    const bool camel_matching = gameplay_native.camel_module != 0;
+    if (phase == PLAY_CAMPAIGN_INTRO && !camel_matching) {
         const auto level = gameplay_board_level(cpu, board);
         const char *ready_widget;
         if (level == "egypt2" || level == "egypt3") ready_widget = "UIPlantfood";
@@ -233,15 +261,15 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
         const uint64_t widget = map_hud_widget(cpu, ready_widget);
         if (!widget || !(menu_read_int(cpu, widget + PLAY_UI_SHOWN) & 1)) return false;
     }
-    const uint64_t pause = menu_read_pointer(cpu, board + PLAY_BOARD_PAUSE_REGISTRY);
-    const unsigned long long pause_args[] = {pause};
-    if (pause && menu_query(cpu, PLAY_BOARD_ANY_PAUSED, pause_args, 1)) return false;
+    if (gameplay_board_paused(cpu, board)) return false;
 
     gameplay_grid *grid = &gameplay_native.grid;
     if (!gameplay_read_grid(cpu, board, app, grid)) return false;
     game_gameplay_view *play = &view->gameplay;
     play->board = board;
+    play->camel_matching = camel_matching;
     gameplay_capture_lawn(*play, *grid, source, dest);
+    if (camel_matching) return true;
     const unsigned long long args[] = {board};
     const uint64_t bank = menu_query(cpu, PLAY_GET_BANK, args, 1);
     play->conveyor = menu_has_type(cpu, bank, PLAY_CONVEYOR_BANK);
@@ -291,6 +319,10 @@ static bool gameplay_capture_board(void *cpu, game_menu_view *view, uint64_t boa
         if (slot.ready) play->seed_ready |= 1u << i;
         if (gameplay_packet_has_focus(cpu, slot.packet)) play->seed_native_focus |= 1u << i;
     }
+    if (!play->seed_count && !gameplay_native.cannon_module)
+        gameplay_native.cannon_module = gameplay_level_module(cpu, board, PLAY_CANNON_MODULE_CLASS,
+                                                             PLAY_CANNON_MODULE_TYPE);
+    play->cannon_minigame = !play->seed_count && gameplay_native.cannon_module;
     gameplay_native.seed_count = play->seed_count;
     gameplay_native.seed_ready = play->seed_ready;
     gameplay_update_plant_shadow(cpu, board);
@@ -309,28 +341,30 @@ typedef struct {
 } gameplay_pointer;
 static_assert(offsetof(gameplay_pointer, action) == 0x30, "Guest pointer event layout");
 
-static bool gameplay_pointer_event(void *cpu, uint64_t entry, uint64_t object, unsigned action, int x, int y)
+static bool gameplay_pointer_event(void *cpu, uint64_t entry, uint64_t object, unsigned action, int x, int y,
+                                   uint64_t token = gameplay_drag_token)
 {
-    const gameplay_pointer pointer = {gameplay_drag_token, 0, x, y, x, y, {}, action};
+    const gameplay_pointer pointer = {token, 0, x, y, x, y, {}, action};
     const unsigned long long args[] = {object, startup_guest_ptr(cpu, &pointer)};
     return !startup_guest_callback_parallel(cpu, entry, args, 2);
 }
 
-static uint64_t gameplay_find_controller_cursor(void *cpu, uint64_t board, bool finished)
+static uint64_t gameplay_find_controller_cursor(void *cpu, uint64_t board, bool finished,
+                                                uint64_t token = gameplay_drag_token)
 {
     uint64_t first = 0;
     const unsigned count = map_vector_size(cpu, board + PLAY_BOARD_ACTIVE_CURSORS, 8, 64, &first);
     for (unsigned i = 0; i < count; ++i) {
         const uint64_t cursor = menu_read_pointer(cpu, first + i * 8);
-        if (cursor && menu_read_pointer(cpu, cursor + PLAY_CURSOR_TOKEN) == gameplay_drag_token &&
+        if (cursor && menu_read_pointer(cpu, cursor + PLAY_CURSOR_TOKEN) == token &&
             (menu_flag(cpu, cursor, PLAY_CURSOR_FINISHED) != 0) == finished) return cursor;
     }
     return 0;
 }
 
-static uint64_t gameplay_active_controller_cursor(void *cpu, uint64_t board)
+static uint64_t gameplay_active_controller_cursor(void *cpu, uint64_t board, uint64_t token = gameplay_drag_token)
 {
-    return gameplay_find_controller_cursor(cpu, board, false);
+    return gameplay_find_controller_cursor(cpu, board, false, token);
 }
 
 static bool gameplay_seed_placement_allowed(void *cpu, uint64_t cursor)
@@ -373,14 +407,20 @@ static void gameplay_restore_preview(void *cpu, uint64_t cursor)
     gameplay_native.preview = false;
 }
 
+static bool gameplay_cancel_native_cursor(void *cpu, uint64_t cursor)
+{
+    if (!cursor) return true;
+    const uint64_t entry = map_call_entry(PLAY_CURSOR_CANCEL);
+    const unsigned long long args[] = {cursor};
+    return entry && !startup_guest_callback_parallel(cpu, entry, args, 1);
+}
+
 static bool gameplay_cancel_controller_cursor(void *cpu, uint64_t board)
 {
     const uint64_t cursor = gameplay_active_controller_cursor(cpu, board);
     gameplay_restore_preview(cpu, cursor);
     gameplay_native.cursor = gameplay_native.packet = 0;
-    const uint64_t entry = map_call_entry(PLAY_CURSOR_CANCEL);
-    const unsigned long long args[] = {cursor};
-    return !cursor || !entry || !startup_guest_callback_parallel(cpu, entry, args, 1);
+    return gameplay_cancel_native_cursor(cpu, cursor);
 }
 
 struct gameplay_cell_position {
@@ -404,6 +444,45 @@ static uint64_t gameplay_plant_at_cell(void *cpu, unsigned column, unsigned row)
     return menu_query(cpu, PLAY_PLANT_AT_CELL, args, 2);
 }
 
+static bool gameplay_manual_plant_at_cell(void *cpu, int column, int row)
+{
+    const auto group = gameplay_plant_at_cell(cpu, column, row);
+    if (!group) return false;
+    uint64_t members;
+    const unsigned count = map_vector_size(cpu, group + PLAY_PLANT_GROUP_MEMBERS, sizeof(uint64_t), 32, &members);
+    const auto base = kGuestModules[2].base;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto plant = menu_reflected_object(cpu, members + i * sizeof(uint64_t));
+        if (!plant) continue;
+        const auto framework = menu_read_pointer(cpu, plant + PLAY_PLANT_FRAMEWORK);
+        switch (menu_read_pointer(cpu, framework) - base) {
+        case 0x2437fb0: // PlantBanana
+        case 0x243ae48: // PlantMagnifyingGrass
+        case 0x243fd70: // PlantMissileToe
+        case 0x245ce88: // PlantCoconutCannon
+        case 0x24668a8: // PlantStrawburst
+        case 0x2468708: // PlantJackOLantern
+        case 0x246a268: // PlantEscapeRoot
+        case 0x246fa58: // PlantHollyKnight
+        case 0x2481fa8: // PlantBoomFlower
+            return true;
+        }
+        // Check plant types as well as frameworks, which custom variants can replace or share.
+        const auto type = menu_reflected_object(cpu, plant + PLAY_PLANT_TYPE_HANDLE);
+        if (!type) continue;
+        const auto name = type + PLAY_PLANT_TYPE_NAME;
+        const auto tag = *static_cast<const uint8_t *>(startup_host_ptr(cpu, name));
+        const bool heap = tag & 1;
+        const auto length = heap ? menu_read_pointer(cpu, name + 8) : tag >> 1;
+        const auto chars = heap ? menu_read_pointer(cpu, name + 16) : name + 1;
+        if (!chars || length > 32 || (!heap && length > 22)) continue;
+        const std::string_view alias(static_cast<const char *>(startup_host_ptr(cpu, chars)), (size_t)length);
+        if (alias == "coconutcannon" || alias == "carnie_minigame_coconutcannon" ||
+            alias == "gatling" || alias == "greatzucchini") return true;
+    }
+    return false;
+}
+
 static bool gameplay_can_feed_cell(void *cpu, uint64_t board, int column, int row)
 {
     if (gameplay_native.board != board || column < 0 || row < 0 ||
@@ -421,7 +500,8 @@ static bool gameplay_feed_cell(void *cpu, unsigned column, unsigned row)
     return !startup_guest_callback_parallel(cpu, apply, args, 1);
 }
 
-static bool gameplay_shovel_cell(void *cpu, uint64_t board, unsigned column, unsigned row)
+static bool gameplay_shovel_cell(void *cpu, uint64_t board, unsigned column, unsigned row,
+                                 uint64_t token = gameplay_drag_token)
 {
     const uint64_t app = gameplay_lawn_app(cpu);
     if (gameplay_native.board != board || !app || menu_read_pointer(cpu, app + MENU_APP_BOARD) != board ||
@@ -435,18 +515,20 @@ static bool gameplay_shovel_cell(void *cpu, uint64_t board, unsigned column, uns
         if (!shovel || !map_hud_bounds(cpu, shovel, &bounds, 0x5c1788)) return true;
         const auto press = menu_read_pointer(cpu, menu_read_pointer(cpu, shovel) + PLAY_PACKET_EVENT);
         const auto &grid = gameplay_native.grid;
+        if (token != gameplay_drag_token && menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR))
+            return true;
         if (!startup_has_code(press) || !gameplay_pointer_event(cpu, press, shovel, GAME_TOUCH_DOWN,
             (int)(bounds.x + bounds.w * 0.5f - grid.board_x),
-            (int)(bounds.y + bounds.h * 0.5f - grid.board_y))) return false;
-        auto cursor = gameplay_active_controller_cursor(cpu, board);
+            (int)(bounds.y + bounds.h * 0.5f - grid.board_y), token)) return false;
+        auto cursor = gameplay_active_controller_cursor(cpu, board, token);
         const bool dragging = cursor != 0;
         if (!cursor) cursor = menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR);
         if (!menu_has_type(cpu, cursor, PLAY_CURSOR_SHOVEL)) return true;
         const auto position = gameplay_center_of_cell(column, row);
         const int x = (int)(position.x * grid.app_scale), y = (int)(position.y * grid.app_scale);
         const auto event = map_call_entry(PLAY_CURSOR_EVENT);
-        return event && gameplay_pointer_event(cpu, event, cursor, dragging ? GAME_TOUCH_MOVE : GAME_TOUCH_DOWN, x, y) &&
-               gameplay_pointer_event(cpu, event, cursor, GAME_TOUCH_UP, x, y);
+        return event && gameplay_pointer_event(cpu, event, cursor, dragging ? GAME_TOUCH_MOVE : GAME_TOUCH_DOWN, x, y, token) &&
+               gameplay_pointer_event(cpu, event, cursor, GAME_TOUCH_UP, x, y, token);
     }
     const uint64_t plant = map_call_entry(PLAY_SHOVEL_PLANT_AT_POSITION);
     if (!plant) return true;
@@ -469,7 +551,83 @@ static int gameplay_plant_y(void *cpu, uint64_t cursor, int row)
     return y;
 }
 
-static bool gameplay_apply_plant(void *cpu, uint64_t board, unsigned seed, int column, int row, unsigned action)
+static bool gameplay_press_packet(void *cpu, unsigned seed, uint64_t token)
+{
+    const auto packet = gameplay_native.seeds[seed];
+    const auto press = menu_read_pointer(cpu, menu_read_pointer(cpu, packet) + PLAY_PACKET_EVENT);
+    const auto &grid = gameplay_native.grid;
+    const auto &bounds = gameplay_native.bounds[seed];
+    const int x = (int)(bounds.x + bounds.w * 0.5f - grid.board_x);
+    const int y = (int)(bounds.y + bounds.h * 0.5f - grid.board_y);
+    return !startup_has_code(press) || gameplay_pointer_event(cpu, press, packet, GAME_TOUCH_DOWN, x, y, token);
+}
+
+enum class gameplay_seed_commit_result { skipped, released, fault };
+
+// Native creation rejects a second cursor of the same class before it examines
+// pointer identity. Keep co-op targeting in the host and borrow a native cursor
+// only for one complete commit on the guest thread. Never take an existing
+// native drag or a pending tool from the board.
+static inline gameplay_seed_commit_result gameplay_commit_seed(
+    void *cpu, uint64_t board, uint64_t token, uint64_t expected_packet, unsigned seed, int column, int row)
+{
+    using result = gameplay_seed_commit_result;
+    const auto &grid = gameplay_native.grid;
+    const auto app = gameplay_lawn_app(cpu);
+    if (!app || !board || gameplay_native.board != board || menu_read_pointer(cpu, app + MENU_APP_BOARD) != board ||
+        !token || !expected_packet || seed >= gameplay_native.seed_count || gameplay_native.seeds[seed] != expected_packet ||
+        column < 0 || (unsigned)column >= grid.columns || row < 0 || (unsigned)row >= grid.rows ||
+        menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR)) return result::skipped;
+
+    const int phase = menu_read_int(cpu, board + PLAY_BOARD_PHASE);
+    if ((phase != PLAY_PLAYING_LEVEL && phase != PLAY_CAMPAIGN_INTRO) || gameplay_board_paused(cpu, board))
+        return result::skipped;
+    const unsigned long long bank_args[] = {board};
+    const auto bank = menu_query(cpu, PLAY_GET_BANK, bank_args, 1);
+    if (!bank || bank != gameplay_native.bank) return result::skipped;
+    uint64_t children = 0;
+    const unsigned slots = map_vector_size(cpu, bank + PLAY_BANK_CHILDREN, 8, 64, &children);
+    bool packet_present = false;
+    for (unsigned i = 0; i < slots && !packet_present; ++i) {
+        const auto slot = children + i * 8;
+        packet_present = menu_read_pointer(cpu, slot) && menu_reflected_object(cpu, slot) == expected_packet;
+    }
+    if (!packet_present) return result::skipped;
+
+    const auto entry = map_call_entry(PLAY_CURSOR_EVENT);
+    const bool plant = menu_has_type(cpu, expected_packet, PLAY_PACKET_SEED);
+    if (!entry || !map_call_entry(PLAY_CURSOR_CANCEL)) return result::skipped;
+    uint64_t first = 0;
+    const unsigned count = map_vector_size(cpu, board + PLAY_BOARD_ACTIVE_CURSORS, 8, 64, &first);
+    if (!count && first != menu_read_pointer(cpu, board + PLAY_BOARD_ACTIVE_CURSORS + 8)) return result::skipped;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto cursor = menu_read_pointer(cpu, first + i * 8);
+        if (!cursor || !menu_flag(cpu, cursor, PLAY_CURSOR_FINISHED)) return result::skipped;
+    }
+    if (count) {
+        const auto cleanup = map_call_entry(PLAY_BOARD_CLEANUP);
+        const unsigned long long args[] = {board};
+        if (!cleanup) return result::skipped;
+        if (startup_guest_callback_parallel(cpu, cleanup, args, 1)) return result::fault;
+    }
+
+    if (!gameplay_packet_visible(cpu, expected_packet) || !gameplay_packet_ready(cpu, expected_packet))
+        return result::skipped;
+    if (!gameplay_press_packet(cpu, seed, token)) return result::fault;
+    const auto cursor = gameplay_active_controller_cursor(cpu, board, token);
+    if (!cursor) return menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR) ? result::released : result::skipped;
+    const int x = (int)(gameplay_center_of_cell(column, row).x * grid.app_scale);
+    const int y = (int)(gameplay_plant_y(cpu, cursor, row) * grid.app_scale);
+    if (plant && !gameplay_pointer_event(cpu, entry, cursor, GAME_TOUCH_MOVE, x, y, token)) return result::fault;
+    if (gameplay_active_controller_cursor(cpu, board, token) != cursor) return result::skipped;
+    const bool placeable = !plant || gameplay_seed_placement_allowed(cpu, cursor);
+    if (placeable && !gameplay_pointer_event(cpu, entry, cursor, GAME_TOUCH_UP, x, y, token)) return result::fault;
+    if (!gameplay_cancel_native_cursor(cpu, gameplay_active_controller_cursor(cpu, board, token))) return result::fault;
+    return placeable ? result::released : result::skipped;
+}
+
+static bool gameplay_apply_plant(void *cpu, uint64_t board, unsigned seed, int column, int row, unsigned action,
+                                 uint64_t token = gameplay_drag_token)
 {
     if (!board || gameplay_native.board != board) return true;
     const uint64_t app = gameplay_lawn_app(cpu);
@@ -486,9 +644,11 @@ static bool gameplay_apply_plant(void *cpu, uint64_t board, unsigned seed, int c
     const uint64_t pending = menu_read_pointer(cpu, board + PLAY_BOARD_PENDING_CURSOR);
     if (action == GAME_PLAY_USE_TOOL) {
         if (!pending) return true;
+        const auto native_token = menu_read_pointer(cpu, pending + PLAY_CURSOR_TOKEN);
+        if (native_token) token = native_token;
         const int y = (int)(gameplay_plant_y(cpu, pending, row) * grid.app_scale);
-        return gameplay_pointer_event(cpu, entry, pending, GAME_TOUCH_DOWN, x, y) &&
-               gameplay_pointer_event(cpu, entry, pending, GAME_TOUCH_UP, x, y);
+        return gameplay_pointer_event(cpu, entry, pending, GAME_TOUCH_DOWN, x, y, token) &&
+               gameplay_pointer_event(cpu, entry, pending, GAME_TOUCH_UP, x, y, token);
     }
     if (seed >= gameplay_native.seed_count || pending) return gameplay_cancel_controller_cursor(cpu, board);
     const uint64_t packet = gameplay_native.seeds[seed];
@@ -507,12 +667,7 @@ static bool gameplay_apply_plant(void *cpu, uint64_t board, unsigned seed, int c
             const unsigned long long args[] = {board};
             if (cleanup && startup_guest_callback_parallel(cpu, cleanup, args, 1)) return false;
         }
-        const uint64_t press = menu_read_pointer(cpu, type + PLAY_PACKET_EVENT);
-        if (!startup_has_code(press)) return true;
-        const game_menu_rect &bounds = gameplay_native.bounds[seed];
-        const int bx = (int)(bounds.x + bounds.w * 0.5f - grid.board_x);
-        const int by = (int)(bounds.y + bounds.h * 0.5f - grid.board_y);
-        if (!gameplay_pointer_event(cpu, press, packet, GAME_TOUCH_DOWN, bx, by)) return false;
+        if (!gameplay_press_packet(cpu, seed, gameplay_drag_token)) return false;
         cursor = gameplay_active_controller_cursor(cpu, board);
         if (!cursor) return true; /* The guest refused the packet or handled it immediately. */
         gameplay_native.cursor = cursor;

@@ -1,5 +1,5 @@
 /* AArch64 math calls use v0 and v1 for arguments, and v0 for floating-point results.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #ifndef GUEST_MATH_H
 #define GUEST_MATH_H
 

@@ -1,4 +1,4 @@
-/* Decode RGBA artwork from the host package. SPDX-License-Identifier: MIT */
+/* Decode RGBA artwork from the host package. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_PACKAGED_PNG_H
 #define PVZ2_PACKAGED_PNG_H
 

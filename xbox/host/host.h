@@ -1,5 +1,5 @@
 /* Shared Xbox host interfaces for game startup, rendering, input, and diagnostics.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_XBOX_HOST_H
 #define PVZ2_XBOX_HOST_H
 
@@ -34,9 +34,15 @@ typedef struct xbox_pad {
     uint32_t buttons;
     float lx, ly, rx, ry;
     float lt, rt;
-    uint64_t device;
-    unsigned count;
+    uint64_t device, stamp;
+    double time;
+    bool readable, active;
 } xbox_pad;
+
+typedef struct xbox_pad_roster {
+    const xbox_pad *pads;
+    unsigned count;
+} xbox_pad_roster;
 
 /* ---- results ------------------------------------------------------------ */
 typedef struct xbox_metrics {
@@ -204,7 +210,8 @@ void xbox_net_publish(const char* text, size_t len);
 int  xbox_load_probe_dll(xbox_metrics* m);          /* gate 1 */
 void xbox_memory_probe(xbox_metrics* m, bool measure_ceiling); /* gate 2 */
 void xbox_memory_numbers(unsigned long long *usage, unsigned long long *limit);
-int  xbox_pad_poll(xbox_pad* out);                  /* gate 4; 1 when a pad was read */
+xbox_pad_roster xbox_pad_poll(void);                /* valid until the next poll */
+int  xbox_pad_poll_diagnostic(xbox_pad* out);        /* gate 4; 1 when a pad was read */
 void xbox_identity(xbox_metrics* m);                /* package version and family */
 /* Which graphics modules this SystemOS has. Every one of them is delay-loaded,
  * so the app starts and reports even when one is missing. */
@@ -220,7 +227,8 @@ void xbox_guest_image_probe(xbox_metrics* m, HMODULE gles, void* context,
                               int (*present)(void*, unsigned, unsigned, const game_frame_timing*),
                               void (*progress)(void*, const char*, unsigned long long),
                               game_input_poll input, int (*web_link)(void*, const char*, int) = nullptr,
-                              game_menu_present menu_present = nullptr, unsigned inline_glyphs = 0);
+                              game_menu_present menu_present = nullptr, unsigned inline_glyphs = 0,
+                              game_inline_draw draw_inline = nullptr);
 
 /* ---- rendering ---------------------------------------------------------- */
 int  xbox_render_create(void* core_window, xbox_metrics* m);  /* IDXGI core window */

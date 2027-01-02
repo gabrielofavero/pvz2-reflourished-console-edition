@@ -1,0 +1,72 @@
+[
+  {
+    "id": "coop-session",
+    "profile": "day2",
+    "screen": "Title, Settings and Player's House Day 2",
+    "controller": "Verify ordinary menu ownership, independent movement and packet selection, automatic pause and a fresh Menu press to recover P2 without losing their place.",
+    "steps": "title:menu:settings,settings:ignore=pads=2/-/menu:settings,settings:b:title,title:a:gameplay/tutorial2?joined=0&seed=0,gameplay/tutorial2?joined=0&seed=0:pads=2/-/menu+a:gameplay/tutorial2?joined=1&p2-cursor=1,gameplay/tutorial2?joined=1&p2-cursor=1:pads=1/right/down+rb:gameplay/tutorial2?column=1&row=0&p2-column=0&p2-row=1&p2-seed=1,gameplay/tutorial2?column=1&row=0&p2-column=0&p2-row=1&p2-seed=1:pads=1/-/off:pause/drop-out?joined=1&pause-owner=1,pause/drop-out?joined=1&pause-owner=1:ignore=pads=8/b/off:pause/drop-out?joined=1&pause-owner=1,pause/drop-out?joined=1&pause-owner=1:pads=1/-/-:pause/drop-out?joined=1&pause-owner=1,pause/drop-out?joined=1&pause-owner=1:pads=1/-/menu:pause/resume?joined=1&pause-owner=1,pause/resume?joined=1&pause-owner=1:pads=1/b/-:gameplay/tutorial2?joined=1&p2-column=0&p2-row=1&p2-seed=1"
+  },
+  {
+    "id": "coop-pause",
+    "profile": "day2",
+    "screen": "Player's House Day 2 and Pause",
+    "controller": "P1 wins simultaneous pause, P2 owns its next pause, and Drop Out resumes the same lawn.",
+    "steps": "title:a:gameplay/tutorial2?joined=0,gameplay/tutorial2?joined=0:pads=1/-/menu:gameplay/tutorial2?joined=1,gameplay/tutorial2?joined=1:pads=1/menu/menu:pause/resume?pause-owner=1,pause/resume?pause-owner=1:pads=1/b/-:gameplay/tutorial2?joined=1&pause-owner=0,gameplay/tutorial2?joined=1&pause-owner=0:pads=1/-/menu:pause/resume?pause-owner=2,pause/resume?pause-owner=2:ignore=pads=1/left/-:pause/resume?pause-owner=2,pause/resume?pause-owner=2:pads=1/-/left:pause/restart?pause-owner=2,pause/restart?pause-owner=2:pads=1/-/left:pause/drop-out?pause-owner=2,pause/drop-out?pause-owner=2:pads=1/-/a:gameplay/tutorial2?joined=0&pause-owner=0"
+  },
+  {
+    "id": "coop-pause-disconnect",
+    "profile": "day2",
+    "screen": "Player's House Day 2 and Pause",
+    "controller": "Remove P2 while it owns Pause, then explicitly drop out P2 with P1.",
+    "steps": "title:a:gameplay/tutorial2?joined=0,gameplay/tutorial2?joined=0:pads=1/-/menu:gameplay/tutorial2?joined=1,gameplay/tutorial2?joined=1:pads=1/-/menu:pause/resume?pause-owner=2,pause/resume?pause-owner=2:pads=1/-/off:pause/drop-out?joined=1&pause-owner=2,pause/drop-out?joined=1&pause-owner=2:pads=1/a/off:gameplay/tutorial2?joined=0&pause-owner=0"
+  },
+  {
+    "id": "coop-draft",
+    "profile": "coop-chooser",
+    "screen": "Plant chooser with four selectable slots beyond P1's first choice",
+    "controller": "Start with an empty bank and at least five adjacent selectable plants. Join late, then alternate accepted picks despite simultaneous A presses.",
+    "steps": "title:a:plant-select?joined=0&bank=0,plant-select?joined=0&bank=0:a:plant-select?joined=0&bank=1,plant-select?joined=0&bank=1:pads=1/-/menu:plant-select?joined=1&turn=1&bank=1,plant-select?joined=1&turn=1&bank=1:ignore=pads=1/right/a:plant-select?joined=1&turn=1&bank=1,plant-select?joined=1&turn=1&bank=1:pads=1/a/a:plant-select?turn=2&bank=2,plant-select?turn=2&bank=2:ignore=pads=1/a/right:plant-select?turn=2&bank=2,plant-select?turn=2&bank=2:ignore=pads=1/-/right:plant-select?turn=2&bank=2,plant-select?turn=2&bank=2:pads=1/a/a:plant-select?turn=1&bank=3,plant-select?turn=1&bank=3:pads=1/-/off:pause/drop-out?joined=1&pause-owner=1,pause/drop-out?joined=1&pause-owner=1:pads=1/a/off:plant-select?joined=0&turn=1&bank=3"
+  },
+  {
+    "id": "coop-shared-plant",
+    "profile": "coop-shared-lawn",
+    "screen": "Empty ordinary lawn with a ready 100-sun packet in slot one",
+    "controller": "Place from the same packet at two targets in the same controller frame and verify the shared native cost and one plant.",
+    "steps": "title:a:gameplay?joined=0&plants=0,gameplay?joined=0&plants=0:pads=1/-/menu:gameplay?joined=1&plants=0,gameplay?joined=1&plants=0:pads=1/right/down:gameplay?column=1&p2-row=1&plants=0,gameplay?column=1&p2-row=1&plants=0:pads=1/a/a:gameplay?plants=1&spent-sun=100"
+  },
+  {
+    "id": "coop-parallel-shovel",
+    "profile": "coop-planted-lawn",
+    "screen": "Ordinary lawn with plants in the first two columns of the top row",
+    "controller": "Start both shovel holds together and require both targets to be removed.",
+    "steps": "title:a:gameplay?joined=0&plants=2,gameplay?joined=0&plants=2:pads=1/-/menu:gameplay?joined=1&plants=2,gameplay?joined=1&plants=2:pads=1/-/right:gameplay?column=0&p2-column=1&plants=2,gameplay?column=0&p2-column=1&plants=2:pads=90/b/b:gameplay?plants=0&joined=1"
+  },
+  {
+    "id": "coop-native-cursors",
+    "profile": "coop-lawn",
+    "screen": "Ordinary lawn with two ready packets and empty top-row cells 2 and 3",
+    "controller": "Exercise overlapping packet drags, token-scoped cancellation, and a single native spend on the shared packet.",
+    "steps": "title:a:gameplay,gameplay:coop=cursors:coop-cursors"
+  },
+  {
+    "id": "coop-native-shovel",
+    "profile": "coop-lawn",
+    "screen": "Ordinary lawn",
+    "controller": "Remove two distinct plants in one frame and preserve a third.",
+    "steps": "title:a:gameplay,gameplay:coop=shovel:coop-shovel"
+  },
+  {
+    "id": "coop-native-food",
+    "profile": "coop-lawn",
+    "screen": "Ordinary lawn",
+    "controller": "Use both units of the shared Plant Food stock on two native plant targets.",
+    "steps": "title:a:gameplay,gameplay:coop=food:coop-food"
+  },
+  {
+    "id": "coop-native-day3",
+    "profile": "tutorial3",
+    "screen": "Player's House Day 3 shovel lesson",
+    "controller": "Use the tutorial's actual shovel selection and release callbacks and require the lesson to advance.",
+    "steps": "title:a:gameplay/tutorial3?phase=4&plants=3,gameplay/tutorial3?phase=4&plants=3:coop=day3:coop-day3"
+  }
+]

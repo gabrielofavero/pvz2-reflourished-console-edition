@@ -1,7 +1,5 @@
 # Building on a new Windows PC
 
-The [platform optimization analysis](reference/platform-optimizations.md) describes how the Xbox and Windows builds differ and summarizes the available performance evidence.
-
 The supported build host is Windows 11 x64. The outputs are x64 UWP packages for
 Windows and Xbox Developer Mode. A checkout on another PC does not need the old
 PC's build cache, installed game, or save profile.
@@ -81,13 +79,13 @@ game or compiler release.
 
 | Input | Pin and source |
 | --- | --- |
-| Darwin | [v1.5.7](https://github.com/oenderg/Reflourished-Darwin/tree/v1.5.7), commit `c4a058fa6414325ec0407a1faab268645576205d` |
-| Game | Reflourished **1.5.0**, mod library **1.5.0-R02**, OBB `main.675.com.ea.game.pvz2_rfl.obb` |
-| APK and startup archive | [Darwin 1.5.7 Windows ARM64 portable ZIP](https://github.com/oenderg/Reflourished-Darwin/releases/tag/v1.5.7), SHA-256 locked in `build-lock.json` |
-| OBB | Darwin's pinned [`data/game-1.5.0.json`](https://github.com/oenderg/Reflourished-Darwin/blob/v1.5.7/data/game-1.5.0.json), with exact size and SHA-256 |
+| Darwin | [v1.5.8](https://github.com/oenderg/Reflourished-Darwin/tree/v1.5.8), commit `42b0ab02e56af00652ef0b14fda1541e1c87fe28` |
+| Game | Reflourished **1.5.0**, rebuilt mod library **1.5.0-R03** (timestamp **1797652291**), OBB `main.675.com.ea.game.pvz2_rfl.obb` |
+| APK and startup archive | [Darwin 1.5.8 Windows ARM64 portable ZIP](https://github.com/oenderg/Reflourished-Darwin/releases/tag/v1.5.8), SHA-256 locked in `build-lock.json` |
+| OBB | Darwin's pinned [`data/game-1.5.0.json`](https://github.com/oenderg/Reflourished-Darwin/blob/v1.5.8/data/game-1.5.0.json), with exact size and SHA-256 |
 | MSYS2 base | [2026-11-20](https://github.com/msys2/msys2-installer/releases/tag/2026-11-20), SHA-256 locked in `build-lock.json` |
-| CLANG64 | All package versions from Darwin's `runtime/win/x64/msys2-clang64.txt`; clang/LLVM **23.1.5-1**, installed with `pacman -U` and package signature checks |
-| ScarletNX | `f5c2fa84d52f75744739c3ad8edef79217f5a42c` plus Darwin's `runtime/win/x64/scarletnx/scarletnx.patch` |
+| CLANG64 | Package list from the separate Darwin v1.5.7 LLVM toolchain checkout; clang/LLVM **23.1.5-1**, installed with `pacman -U` and package signature checks |
+| ScarletNX | `f5c2fa84d52f75744739c3ad8edef79217f5a42c` plus the Darwin v1.5.7 patch for the portable UWP AOT backend |
 | ANGLE | `a9d273575638975f4f31aff9523c5194f36ecb61`, built for **winuwp/x64**, D3D11, CoreWindow, Store CRT |
 | depot_tools | Commit locked in `build-lock.json`; automatic self-update disabled |
 | zlib | **1.3.1**, official release archive with SHA-256 verification |
@@ -121,19 +119,16 @@ When iterating the local graphics configuration after a successful dependency
 sync, `scripts/build-uwp-angle.ps1 -SkipSync` reuses that checkout. Normal setup
 performs the sync automatically.
 
-The ARM64 ZIP is a small public container for the same Android APK and startup
-archive used by the other Darwin builds. Setup extracts **only** `Game/pvz2.apk`
-and `Game/1.5.0.main.tar`; it does not run or ship the ARM64 Windows application.
-This avoids Darwin's private `build-inputs` draft release, which a public clone
-cannot access. The APK in the public portable release already includes the
-pinned R02 library. The original Android APK's overall hash may therefore
-differ: all four extracted ARM64 library hashes must match Darwin's game pin.
+Setup uses the pinned ARM64 ZIP or matching local files. It extracts only the
+Android APK and startup data, including the Feastivus quest tables, into
+`<WorkRoot>/inputs/reflourished-1.5.0/darwin-v1.5.8/`. Existing APK and
+startup files stay at their original paths when the release pin changes.
 
-The historical console headers and one recorded coverage set used the original
-1.5.0-BASE mod library. The public bundle uses R02. Guest headers are regenerated
-from its verified libraries; coverage addresses are added only when their
-library hash matches. Do not carry BASE constructor or hook API addresses into
-an R02 build by hand.
+The R03 release adds three mod hook sites. Guest builds regenerate their
+headers and retain startup coverage whose recorded library hash still matches.
+A normal `build-pc-uwp` or `build-xbox` refreshes stale default guest inputs
+automatically. The existing LLVM compiler and UWP ANGLE pins keep the R03
+migration independent of the desktop compiler and graphics changes upstream.
 
 The OBB is downloaded from the versioned mirror URLs in the pinned game JSON,
 then checked against its **1,435,484,160-byte** size and SHA-256. The startup
@@ -150,9 +145,9 @@ To use existing canonical inputs without moving or duplicating them:
 
 Downloads use partial files and publish only after verification. Failed partial
 downloads are removed. A cached file with the wrong hash is rejected and left
-in place for inspection. A dependency checkout at another commit is rejected
-without resetting or deleting it. Restore the pinned source or select a fresh
-directory. If an upstream URL disappears, supply the same verified local file
+in place for inspection. Setup advances a clean Darwin v1.5.7 checkout to the
+v1.5.8 pin. Unexpected revisions and local changes are preserved. If an
+upstream URL disappears, supply the same verified local file
 or update the lock to a reviewed mirror; do not silently substitute newer data.
 
 ## Signing, identity and deployment
@@ -210,10 +205,11 @@ removed. Build without installation to retain a pending signed package:
 deploy-xbox -ConsoleIp xbox
 ```
 
-Dot-source `dev.ps1` and run `build-xbox` for AOT only or `build-xbox-jit` for
-AOT with the runtime fallback. Both accept the same options. These commands
-and `build-pc-uwp` install by default. Use `-PackageOnly` to build without
-deployment. `build-pc` is the separate portable desktop host.
+Dot-source `dev.ps1` and run `build-xbox` or `build-pc-uwp` for AOT with the
+JIT fallback. Use `build-xbox-aot` or `build-pc-uwp-aot` for AOT-only packages.
+`build-xbox-jit` is an alias for `build-xbox`. The dev commands install by
+default and accept `-PackageOnly` to skip deployment. `build.ps1` builds
+AOT-only packages. `build-pc` is the separate portable desktop host.
 
 Set these optional values in the checkout's `.env` to control build outputs.
 Relative paths start at the checkout. See [`.env.example`](../.env.example).
@@ -276,29 +272,116 @@ curl.exe -k -sS -o host.log "https://xbox:11443/api/filesystem/apps/file?knownfo
 ```
 
 `host.log` is recreated at each launch and flushed line by line, so it can be
-read while the app is running. `jit-translations.log` is appended only by
-`build-xbox-jit` builds.
+read while the app is running. JIT-enabled builds append to
+`jit-translations.log`.
 
 ## Detached compatibility audits
 
-The audit runner provides a Windows PowerShell 5.1-compatible entry point and requires
-Python 3.10 or later (already required by setup). It never builds or deploys
-missing prerequisites. Dot-source from any directory; custom work roots use
-the same build configuration as the other development commands:
+### Content smoke campaign
+
+The functional campaign uses the silent desktop audit probe. After refreshing
+the probe for your cached guest, dot-source `dev.ps1` and use a disposable
+checkpoint. A matching canonical v2 inventory avoids repeating discovery.
 
 ```powershell
-. 'D:\Gabriel\Documentos\Coding\games\pvz2-reflourished-xbox\dev.ps1' -WorkRoot D:\snx
-audit-game -Suite smoke -ProfileRoot <checkpoint-root> -Obb <canonical-obb> `
-  -StartupCdnArchive <canonical-startup-archive>
-audit-game -Action Status -RunId <id>
-audit-game -Action Report -RunId <id>
-audit-game -Action Cancel -RunId <id>
-audit-game -Action Resume -RunId <id>
+. .\dev.ps1
+run-audit
 ```
 
-The standalone `scripts/compatibility-audit.ps1` supports the same parameters
-and structured receipt/status/report objects; `Run` is its internal supervisor
-action. Start and Resume launch a hidden independent Python process, with a
+`run-audit` starts the entire content smoke campaign in the detached supervisor
+and follows it from the terminal. It displays the current case, percentage,
+pass, fail, timeout, and blocked counts, and a rough ETA once the inventory is
+ready. `Gaps` counts blocked obligations with inventory or fixture dependencies.
+It uses
+`out/tutorial-fixtures/day2` by default. Supply `-ProfileRoot` for a different
+checkpoint, `-InventoryFile` to reuse an inventory, or `-ZombieSeconds` to change
+the observation window.
+
+Press Ctrl+C to request a stop and return to PowerShell. When you run
+`run-audit` again, choose Resume to keep finished cases, or Restart for a fresh
+run with a new report. The interrupted case or batch can replay. Closing the
+terminal leaves the supervisor running, and Resume can reconnect to it.
+The terminal prints the run ID and report path.
+
+```powershell
+. .\dev.ps1
+.\scripts\build-audit-probe.ps1 -OutputName aotprobe-content-smoke.exe
+$fixture = 'out/tutorial-fixtures/day2'
+$inventory = '<inventory run path>/cases/inventory/1/inventory.json'
+
+./scripts/compatibility-audit.ps1 -Suite content-smoke -PlanOnly -ProfileRoot $fixture -InventoryFile $inventory
+./scripts/compatibility-audit.ps1 -Suite content-smoke -Case calibration -ProfileRoot $fixture -InventoryFile $inventory
+```
+
+For a few-hour session, pick one scope per run and reuse the same inventory
+and fixture for every part. The table gives a nine-run schedule for the
+December 27 inventory. Run each part once and advance after it finishes.
+
+| Focus | Scope arguments | Runs | Estimated time per run |
+|---|---|---:|---|
+| World levels | `-Focus worlds -Parts 3 -Part 1` through `-Part 3` | 3 | About 3½–4 hours for boots and observation |
+| Minigames | `-Focus minigames` | 1 | 10–30 minutes |
+| Plants and Plant Food | `-Focus plants` | 1 | 1½–2½ hours |
+| Zombies | `-Focus zombies -Parts 4 -Part 1` through `-Part 4` | 4 | 2–3 hours |
+
+The entity estimates assume three-second zombie windows and working batches.
+Native failures or mode setup timeouts can add time.
+
+```powershell
+./scripts/compatibility-audit.ps1 -Suite content-smoke -Focus worlds -Parts 3 -Part 1 `
+  -ProfileRoot $fixture -InventoryFile $inventory
+```
+
+Use `-PlanOnly` with the same scope arguments to see the case IDs, observation
+budget and planned boots for that part. Use the same `-Parts` value throughout
+a focus for a complete set of non-overlapping runs. Each part gets an independent
+report and run ID. Keep the scope arguments when rerunning a batch ID with
+`-Case`, or pass its exported rerun manifest. Omitting scope arguments runs the
+entire campaign in a single job.
+
+Omit `-InventoryFile` on an executable run to regenerate the frozen inventory
+inside that run. An unscoped `-Case calibration` selects one world load, one plant and Plant
+Food, one zombie, and one Arcade representative. Check that report before
+starting the campaign. Use `-Case <id>` with IDs from `coverage.json` to reproduce
+specific obligations in independent guest sessions. World and minigame cases
+observe ten seconds of active gameplay. The zombie window accepts 1–60 seconds.
+Plant placement earns its own result. The Plant Food result records a consumed
+activation, a confirmed lack of ability, or an unverified activation.
+The campaign starts each world level and minigame in its own guest session.
+It batches compatible plant and zombie cases on a shared board and retries
+unfinished obligations separately. The desktop executable is a development
+tool. The Xbox package contains no content smoke entry point.
+
+```powershell
+./scripts/compatibility-audit.ps1 -Action Status -RunId '<run-id>'
+./scripts/compatibility-audit.ps1 -Action Report -RunId '<run-id>'
+./scripts/compatibility-audit.ps1 -Action Cancel -RunId '<run-id>'
+./scripts/compatibility-audit.ps1 -Action Resume -RunId '<run-id>'
+```
+
+Return the run ID and `report.md` when the campaign finishes. `coverage.json`
+records the plant and zombie definitions, aliases, map sources, deduplicated
+minigame memberships, and evidence or present blocker for each obligation.
+See the [campaign scope and inventory](plans/in-progress/2026-12-20-automated-compatibility-audit.md#content-smoke-campaign).
+
+### Runner commands
+
+The audit runner provides a Windows PowerShell 5.1-compatible entry point and requires
+Python 3.10 or later (already required by setup). It never builds or deploys
+missing prerequisites. Pass `-WorkRoot` directly to the script to override
+the configured work root. Use the absolute script path from other directories.
+
+```powershell
+./scripts/compatibility-audit.ps1 -Suite smoke -WorkRoot D:\snx -ProfileRoot <checkpoint-root> -Obb <canonical-obb> `
+  -StartupCdnArchive <canonical-startup-archive>
+./scripts/compatibility-audit.ps1 -Action Status -RunId <id>
+./scripts/compatibility-audit.ps1 -Action Report -RunId <id>
+./scripts/compatibility-audit.ps1 -Action Cancel -RunId <id>
+./scripts/compatibility-audit.ps1 -Action Resume -RunId <id>
+```
+
+The script returns structured receipt, status, and report objects. `Run` is its
+internal supervisor action. Start and Resume launch a hidden independent Python process, with a
 startup handshake bounded to ten seconds. Closing the shell leaves the run
 active. The receipt always distinguishes confirmed, unconfirmed, and failed
 startup; launching successfully does not establish test success.
@@ -310,7 +393,7 @@ after its launch receipt; inspect status to distinguish launch from acceptance.
 An interruption before initial hashes finish requires a new run, because the
 original byte identities were not frozen yet.
 
-Every receipt contains absolute dot-source and standalone commands, the run
+Every receipt contains absolute PowerShell management commands, the run
 path under `out/compatibility-audit/<id>`, and a manual AI resume prompt.
 Read `status.json`, `report.md` and `ai-handoff.md` on the next turn. There is
 no configured automatic AI completion callback. Verify survival across an AI
@@ -368,7 +451,7 @@ On slow machines, run the complete integration pass detached rather than
 keeping a foreground shell or AI turn open:
 
 ```powershell
-audit-game -Suite self-test -Case integration -CaseTimeoutSeconds 1200 `
+./scripts/compatibility-audit.ps1 -Suite self-test -Case integration -CaseTimeoutSeconds 1200 `
   -StageTimeoutSeconds 1200 -TotalTimeoutSeconds 1500
 ```
 
@@ -397,7 +480,7 @@ in an ignored project directory:
 ```powershell
 python -m pip install --target out/content-inventory-deps -r tools/content-inventory-requirements.txt
 . ./dev.ps1
-audit-game -Suite inventory -Obb '<canonical OBB>' -StartupCdnArchive '<canonical startup tar>' `
+./scripts/compatibility-audit.ps1 -Suite inventory -Obb '<canonical OBB>' -StartupCdnArchive '<canonical startup tar>' `
   -CaseTimeoutSeconds 1200 -StageTimeoutSeconds 300 -TotalTimeoutSeconds 3600
 python tools/test-content-inventory.py
 ```
@@ -445,7 +528,7 @@ participate in reference resolution where their namespace is known.
 
 ### Desktop scenario setup (Phase 2)
 
-`audit-game -Suite scenario` uses `scripts/scenario-audit.json` and the
+`./scripts/compatibility-audit.ps1 -Suite scenario` uses `scripts/scenario-audit.json` and the
 versioned scenario/fixture contract `tools/scenario-audit.schema.json`.
 Use `-RoutesFile` for another scenario catalog. A scenario has a fixture and
 ordered stages with a source assertion, action, destination assertion and
@@ -456,7 +539,7 @@ probe's 32-step and 4,095-byte limits; invalid routes fail preflight.
 ```powershell
 . ./dev.ps1
 ./scripts/build-audit-probe.ps1
-audit-game -Suite scenario -InventoryFile '<inventory.json from a canonical run>' `
+./scripts/compatibility-audit.ps1 -Suite scenario -InventoryFile '<inventory.json from a canonical run>' `
   -ProfileRoot '<tutorial day-two checkpoint root>' -Obb '<canonical OBB>' `
   -StartupCdnArchive '<canonical startup tar>' -CaseTimeoutSeconds 180 `
   -StageTimeoutSeconds 120 -TotalTimeoutSeconds 3600 -ArtifactBudgetMB 4096
@@ -525,7 +608,7 @@ A crash or stage timeout does not prevent later independent cases.
 ```powershell
 . ./dev.ps1
 ./scripts/build-audit-probe.ps1
-audit-game -Suite all-level-load -ProfileRoot '<day-two checkpoint>' `
+./scripts/compatibility-audit.ps1 -Suite all-level-load -ProfileRoot '<day-two checkpoint>' `
   -Obb '<canonical OBB>' -StartupCdnArchive '<canonical startup tar>'
 ```
 
@@ -557,7 +640,7 @@ transition to another board records the observed successor ID. A successor's
 intended identity still requires authored evidence. No outcome is forced.
 
 ```powershell
-audit-game -Suite all-level-play -InventoryFile '<inventory.json>' `
+./scripts/compatibility-audit.ps1 -Suite all-level-play -InventoryFile '<inventory.json>' `
   -ProfileRoot '<day-two checkpoint>' -Obb '<canonical OBB>' `
   -StartupCdnArchive '<canonical startup tar>' -Case '<stable level case ID>' `
   -CaseTimeoutSeconds 900 -StageTimeoutSeconds 240 -GameplayIdleTimeoutSeconds 180
@@ -579,7 +662,7 @@ separate acceptance candidates.
 
 ### Mechanic, UI and interaction coverage (Phase 4)
 
-`audit-game -Suite mechanics` uses `scripts/mechanic-audit.json` and the
+`./scripts/compatibility-audit.ps1 -Suite mechanics` uses `scripts/mechanic-audit.json` and the
 versioned `tools/mechanic-audit.schema.json` contract. It imports the existing
 screen, tutorial, confirmation and structured scenario catalogs by route ID.
 The tutorial checkpoint root is the **parent** of `day2`, `tutorial3`,
@@ -604,7 +687,7 @@ until native telemetry or the applicable fixture is available.
 
 ```powershell
 . ./dev.ps1
-audit-game -Suite mechanics -InventoryFile '<canonical v2 inventory.json>' `
+./scripts/compatibility-audit.ps1 -Suite mechanics -InventoryFile '<canonical v2 inventory.json>' `
   -ProfileRoot out/tutorial-fixtures -Obb '<canonical OBB>' `
   -StartupCdnArchive '<canonical startup tar>' -ExplorationSeed 0
 ```
@@ -635,7 +718,7 @@ and resume work through the same durable receipt, and no automatic AI resumption
 is implied.
 
 ```powershell
-audit-game -Suite mechanics -InventoryFile '<canonical v2 inventory.json>' `
+./scripts/compatibility-audit.ps1 -Suite mechanics -InventoryFile '<canonical v2 inventory.json>' `
   -ProfileRoot out/tutorial-fixtures -Obb '<canonical OBB>' `
   -StartupCdnArchive '<canonical startup tar>' -AfterRunId '<active run-id>' `
   -GuestDir '<active run>/pinned/guest' -Probe '<active run>/pinned/probe/aotprobe.exe' `
@@ -708,18 +791,19 @@ gameplay regression audit. Deployment hashes and versions are recorded beside
 each retained APPX, and live Xbox reports are saved in `out/console/`.
 
 Guest rebuilds now run the switch-discovery regression suite. Normal package
-builds also execute the R02 sorting regression, even when reusing a cached
+builds also execute the R03 sorting regression, even when reusing a cached
 guest, and stop before packaging if any of its 99 sorting and layout cases fail. See
 [crash preflight](reference/crash-preflight.md) for the gameplay dispatch failure,
 the coverage checks, and saved-profile replay acceptance.
 
 ### AOT completeness and JIT discovery
 
-Only `build-xbox-jit` requests the `codeGeneration` capability. On startup it executes a
-small generated function to check the console's permission. Look for
+`build-xbox` and `build-pc-uwp` request the `codeGeneration` capability. On
+startup the host executes a small generated function to check permission. Look for
 `JIT: fallback enabled` in `host.log`. AOT dispatch misses in verified guest
 executable sections can then compile to x64 on demand. The fallback handles
-integer instructions, common loads and stores, and branches and calls. It
+integer instructions, common loads and stores, branches and calls, and signed
+32-bit integer to single-precision `SCVTF`. It
 keeps up to 2,048 blocks per launch. Unsupported instructions and failed
 allocations retain the guest stop and log the failing PC.
 
@@ -771,7 +855,7 @@ validation is recorded separately from a dispatch that actually executed.
 ./scripts/build-audit-jit.ps1
 python tools/aot_audit.py identity D:/snx/dev-xbox-guest out/guest-identity.json
 . ./dev.ps1
-audit-game -Suite scenario -Case menu-entry -Backend jit `
+./scripts/compatibility-audit.ps1 -Suite scenario -Case menu-entry -Backend jit `
   -ProfileRoot out/tutorial-fixtures -AotIdentity out/guest-identity.json `
   -CaseTimeoutSeconds 900 -StageTimeoutSeconds 600 -TotalTimeoutSeconds 3600
 ```
@@ -808,7 +892,7 @@ all reviewed offsets in the mandatory static dispatch-entry gate. Unmodified
 upstream JIT libraries and baked AOT variants can have different hashes. A
 reviewed hint must match the translation inputs. Historical raw hint files
 require the explicit `-AllowUnverifiedHints` switch. Re-run the original case
-through `audit-game -Backend aot` using the rebuilt guest and matched probe to
+through `./scripts/compatibility-audit.ps1 -Backend aot` using the rebuilt guest and matched probe to
 verify behavior. Keep structural scanner fixes and isolated native regressions
 for newly discovered patterns.
 
@@ -850,7 +934,7 @@ before using the experiment for a broader purpose.
 ./scripts/build-audit-probe.ps1 -OutputName aotprobe-phase6.exe
 . ./dev.ps1
 # Use matching fixture, inventory, archive, and probe paths for each run.
-audit-game -Suite scenario -Case ordinary,menu-board-entry,pause-resume `
+./scripts/compatibility-audit.ps1 -Suite scenario -Case ordinary,menu-board-entry,pause-resume `
   -Surface 640x360 -Pacing normal -CaseMemoryBudgetMB 4096 `
   -Probe '<work-root>/dev-xbox-probe/aotprobe-phase6.exe' `
   -ProfileRoot '<checkpoint>' -InventoryFile '<inventory.json>' `
@@ -882,8 +966,8 @@ unsupported special policy or missing checkpoint remains a reported gap.
 
 ```powershell
 . ./dev.ps1
-audit-game -Suite full -PlanOnly -InventoryFile '<inventory.json>' -ProfileRoot out/tutorial-fixtures
-audit-game -Suite full -InventoryFile '<inventory.json>' -ProfileRoot out/tutorial-fixtures `
+./scripts/compatibility-audit.ps1 -Suite full -PlanOnly -InventoryFile '<inventory.json>' -ProfileRoot out/tutorial-fixtures
+./scripts/compatibility-audit.ps1 -Suite full -InventoryFile '<inventory.json>' -ProfileRoot out/tutorial-fixtures `
   -Probe '<matching desktop probe>' -GuestDir '<matching guest>' `
   -AotIdentity '<guest identity.json>' -StartupCdnArchive '<canonical startup tar>' `
   -CaseMemoryBudgetMB 4096 -ArtifactBudgetMB 16384 -TotalTimeoutSeconds 604800
@@ -915,10 +999,10 @@ export `triage/<finding-id>/rerun.json` with up to five reproducible samples
 and `hint-candidates.json` for explicit review through `tools/aot_audit.py`.
 
 ```powershell
-audit-game -Action Triage -RunId '<terminal-run-id>'
-audit-game -RerunManifest 'out/compatibility-audit/<run-id>/triage/<finding-id>/rerun.json' `
+./scripts/compatibility-audit.ps1 -Action Triage -RunId '<terminal-run-id>'
+./scripts/compatibility-audit.ps1 -RerunManifest 'out/compatibility-audit/<run-id>/triage/<finding-id>/rerun.json' `
   -GuestDir '<rebuilt guest dir>' -Probe '<matching probe>' -AotIdentity '<matching identity>'
-audit-game -Action Triage -RunId '<new-run-id>' -BaselineRunId '<previous-terminal-run-id>'
+./scripts/compatibility-audit.ps1 -Action Triage -RunId '<new-run-id>' -BaselineRunId '<previous-terminal-run-id>'
 ```
 
 A rerun freezes a fresh attempt, retains the original selected case definitions
@@ -939,9 +1023,9 @@ on a reliable, uninterrupted normal-rate AOT smoke run. Use the same source,
 probe, guest binaries and archive inputs for the gate.
 
 ```powershell
-audit-game -Suite smoke -ProfileRoot out/tutorial-fixtures/day2 -InventoryFile '<inventory.json>' `
+./scripts/compatibility-audit.ps1 -Suite smoke -ProfileRoot out/tutorial-fixtures/day2 -InventoryFile '<inventory.json>' `
   -Probe '<matching probe>' -GuestDir '<guest dir>' -StartupCdnArchive '<canonical startup tar>'
-audit-game -Action Gate -RunId '<passed smoke run>' -GateMaxSeconds <measured-ceiling>
+./scripts/compatibility-audit.ps1 -Action Gate -RunId '<passed smoke run>' -GateMaxSeconds <measured-ceiling>
 build-xbox -SmokeRunId '<passed smoke run>' -SmokeMaxSeconds <measured-ceiling>
 ```
 
@@ -959,7 +1043,7 @@ family and version through Device Portal, and reads live telemetry using
 undisturbed. Run it with the retained package and configured console reachable:
 
 ```powershell
-audit-game -Suite xbox -XboxPackage '<signed Xbox APPX>' -ConsoleIp xbox
+./scripts/compatibility-audit.ps1 -Suite xbox -XboxPackage '<signed Xbox APPX>' -ConsoleIp xbox
 ```
 
 The captured `console-assessment.json` and `console-live.json` link observed
@@ -997,3 +1081,20 @@ Task Scheduler with the workspace's absolute script path and the desired
 schedule; no recurring task is registered by default. Missing assets, graphics
 or fixture prerequisites remain explicit blocked results. The manual handoff
 prompt remains available until a verified local AI completion integration exists.
+
+## Completion notifications
+
+Set `NTFY_URL=/your-topic` in the ignored repository-root `.env` to receive
+ntfy notifications. A slash-prefixed topic uses ntfy.sh. You can also use a full
+HTTP or HTTPS topic URL. The process environment overrides the file. Omit the
+setting or leave it empty to disable notifications.
+
+Standalone build scripts report completion or failure. Development UWP builds
+report once per target, and Xbox deployment and Windows UWP installation report
+separately after version verification. Notification failures are warnings and
+preserve the build or deployment result.
+
+To send a handoff manually, run
+`./scripts/send-ntfy.ps1 -Title 'Short outcome' -Message 'Handoff details'`.
+ntfy accepts up to 4,096 UTF-8 bytes in the body and 1 KB in the title.
+See the [ntfy publishing limits](https://docs.ntfy.sh/publish/#limitations).

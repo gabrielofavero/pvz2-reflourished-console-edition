@@ -1,5 +1,5 @@
 /* Xbox platform services for storage, memory, input, and diagnostic reporting.
- * SPDX-License-Identifier: MIT */
+ * SPDX-License-Identifier: GPL-2.0-only */
 #include "host.h"
 #ifdef PVZ2_GUEST_AUDIO
 #include "guest_audio.h"
@@ -271,7 +271,8 @@ using namespace ABI::Windows::Gaming::Input;
 
 struct ConnectedGamepad {
     ComPtr<IGamepad> handle;
-    bool armed;
+    ComPtr<IUnknown> identity;
+    uint64_t generation;
 };
 
 void refresh_gamepads(std::vector<ConnectedGamepad> &pads)
@@ -291,14 +292,17 @@ void refresh_gamepads(std::vector<ConnectedGamepad> &pads)
     if (FAILED(list->get_Size(&count))) return;
 
     std::vector<ConnectedGamepad> updated;
+    static uint64_t generation;
     updated.reserve(count);
     for (UINT32 i = 0; i < count; ++i) {
         ComPtr<IGamepad> handle;
         if (FAILED(list->GetAt(i, handle.GetAddressOf())) || !handle) return;
+        ComPtr<IUnknown> identity;
+        if (FAILED(handle.As(&identity))) return;
         const auto previous = std::find_if(pads.begin(), pads.end(), [&](const ConnectedGamepad &pad) {
-            return pad.handle.Get() == handle.Get();
+            return pad.identity.Get() == identity.Get();
         });
-        updated.push_back({handle, previous != pads.end() && previous->armed});
+        updated.push_back({handle, identity, previous != pads.end() ? previous->generation : ++generation});
     }
     pads.swap(updated);
 }
@@ -312,57 +316,16 @@ bool has_gamepad_input(const GamepadReading &reading)
            reading.RightThumbstickX * reading.RightThumbstickX +
                reading.RightThumbstickY * reading.RightThumbstickY > stick_deadzone_squared;
 }
-} // namespace
-
-int xbox_pad_poll(xbox_pad *out)
+xbox_pad read_gamepad(const ConnectedGamepad &pad, double time)
 {
-    static std::vector<ConnectedGamepad> pads;
-    static ComPtr<IGamepad> selected;
-    static unsigned long long next_refresh;
-    static uint64_t device;
-    static bool connected, was_active;
-    memset(out, 0, sizeof *out);
-    const auto now = xbox_now_us();
-    if (!next_refresh || now >= next_refresh) {
-        refresh_gamepads(pads);
-        next_refresh = now + 250000;
-    }
-
-    // Keep one controller's complete reading. An idle controller yields to a pad in use.
-    ComPtr<IGamepad> active, idle;
-    GamepadReading active_reading{}, idle_reading{};
-    for (auto &pad : pads) {
-        GamepadReading reading{};
-        if (FAILED(pad.handle->GetCurrentReading(&reading))) {
-            pad.armed = false;
-            continue;
-        }
-        const bool has_input = has_gamepad_input(reading);
-        if (!has_input) pad.armed = true;
-        const bool is_selected = pad.handle.Get() == selected.Get();
-        if (pad.armed && has_input && (!active || is_selected)) {
-            active = pad.handle;
-            active_reading = reading;
-        }
-        if (!idle || is_selected) {
-            idle = pad.handle;
-            idle_reading = pad.armed && !has_input ? reading : GamepadReading{};
-        }
-    }
-    out->count = static_cast<unsigned>(pads.size());
-    if (!idle) {
-        selected.Reset();
-        connected = was_active = false;
-        return 0;
-    }
-
-    // Release held input for a frame before handing control to a different pad.
-    if (was_active && active.Get() != selected.Get()) active.Reset();
-    selected = active ? active : idle;
-    was_active = active.Get() != nullptr;
-    if (!connected) ++device;
-    connected = true;
-    const auto &r = active ? active_reading : idle_reading;
+    xbox_pad result{};
+    result.device = pad.generation;
+    result.time = time;
+    GamepadReading r{};
+    if (FAILED(pad.handle->GetCurrentReading(&r))) return result;
+    result.stamp = r.Timestamp;
+    result.readable = true;
+    result.active = has_gamepad_input(r);
     uint32_t b = 0;
     if (r.Buttons & GamepadButtons_Menu) b |= XBOX_PAD_MENU;
     if (r.Buttons & GamepadButtons_View) b |= XBOX_PAD_VIEW;
@@ -379,15 +342,45 @@ int xbox_pad_poll(xbox_pad *out)
     if (r.Buttons & GamepadButtons_LeftThumbstick) b |= XBOX_PAD_LS;
     if (r.Buttons & GamepadButtons_RightThumbstick) b |= XBOX_PAD_RS;
 
-    out->buttons = b;
-    out->lx = (float)r.LeftThumbstickX;
-    out->ly = (float)r.LeftThumbstickY;
-    out->rx = (float)r.RightThumbstickX;
-    out->ry = (float)r.RightThumbstickY;
-    out->lt = (float)r.LeftTrigger;
-    out->rt = (float)r.RightTrigger;
-    out->device = device;
-    return 1;
+    result.buttons = b;
+    result.lx = (float)r.LeftThumbstickX;
+    result.ly = (float)r.LeftThumbstickY;
+    result.rx = (float)r.RightThumbstickX;
+    result.ry = (float)r.RightThumbstickY;
+    result.lt = (float)r.LeftTrigger;
+    result.rt = (float)r.RightTrigger;
+    return result;
+}
+} // namespace
+
+xbox_pad_roster xbox_pad_poll(void)
+{
+    static std::vector<ConnectedGamepad> pads;
+    static std::vector<xbox_pad> readings;
+    static unsigned long long next_refresh;
+    const auto now = xbox_now_us();
+    if (now >= next_refresh) {
+        refresh_gamepads(pads);
+        next_refresh = now + 250000;
+    }
+
+    // A failed reading disables input temporarily. Only enumeration removes a pad.
+    readings.clear();
+    for (const auto &pad : pads) readings.push_back(read_gamepad(pad, now / 1000000.0));
+    return {readings.data(), static_cast<unsigned>(readings.size())};
+}
+
+int xbox_pad_poll_diagnostic(xbox_pad *out)
+{
+    const auto roster = xbox_pad_poll();
+    *out = {};
+    for (unsigned i = 0; i < roster.count; ++i) {
+        const auto &pad = roster.pads[i];
+        if (!pad.readable) continue;
+        *out = pad;
+        if (pad.active) break;
+    }
+    return out->readable;
 }
 
 void xbox_report(const xbox_metrics *m)

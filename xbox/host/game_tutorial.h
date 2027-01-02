@@ -1,4 +1,4 @@
-/* Rendering recovery for the first tutorial in Reflourished 1.5.0. SPDX-License-Identifier: MIT */
+/* Rendering recovery for the first tutorial in Reflourished 1.5.0. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GAME_TUTORIAL_H
 #define PVZ2_GAME_TUTORIAL_H
 

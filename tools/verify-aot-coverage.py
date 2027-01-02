@@ -1,5 +1,5 @@
 """Check that a translated Xbox guest has dispatch code for every build seed."""
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 import argparse
 import ctypes
 import json

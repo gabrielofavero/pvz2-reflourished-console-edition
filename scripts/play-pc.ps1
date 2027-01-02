@@ -1,5 +1,5 @@
 # Launch the Xbox port's exact build as a local Windows development app.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-2.0-only
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Package,
@@ -29,6 +29,7 @@ try {
     $identity = $manifest.Package.Identity
     Assert-XboxPackageIdentity $manifest $source.FullName
     foreach ($path in @('pvz2_native.dll', 'pvz2_guest.img', 'libEGL.dll', 'libGLESv2.dll',
+            'Assets/SelectionCornerP2.png', 'Assets/LawnArrowP2.png',
             'Android/obb/com.ea.game.pvz2_rfl/main.675.com.ea.game.pvz2_rfl.obb')) {
         $entry = $archive.GetEntry($path)
         if (-not $entry -or -not $entry.Length) { throw "Xbox APPX is missing playable game data: $path" }

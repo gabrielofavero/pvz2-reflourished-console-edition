@@ -1,4 +1,4 @@
-/* Controller adapter for the native Zen Garden and its Sprouts shop. SPDX-License-Identifier: MIT */
+/* Controller adapter for the native Zen Garden and its Sprouts shop. SPDX-License-Identifier: GPL-2.0-only */
 #ifndef PVZ2_GUEST_ZEN_GARDEN_H
 #define PVZ2_GUEST_ZEN_GARDEN_H
 
@@ -44,13 +44,45 @@ static void zen_capture_sprout_bank(void *cpu, game_menu_view *view,
     const uint64_t bank = map_hud_widget(cpu, "UISproutBank");
     game_menu_rect bounds;
     if (!menu_has_type(cpu, bank, ZEN_BANK_TYPE) || !map_hud_bounds(cpu, bank, &bounds)) return;
-    // The SproutBank hit area covers the counter. Put the glyph and tap on its plus.
+    // Use the plus center for the native tap, including input capture before drawing.
     const float size = bounds.h * 0.52f;
     const game_menu_rect plus = {bounds.x + bounds.w - size - bounds.h * 0.04f,
                                  bounds.y + (bounds.h - size) * 0.5f, size, size};
     const unsigned long long args[] = {bank, (uint32_t)(plus.x + plus.w * 0.5f), (uint32_t)(plus.y + plus.h * 0.5f)};
-    if (menu_query(cpu, MENU_UI_HIT_TEST, args, 3) & 1)
-        map_register_hud(view, bank, GAME_MENU_Y, plus, source, dest, GAME_MENU_INLINE_NONE);
+    if (!(menu_query(cpu, MENU_UI_HIT_TEST, args, 3) & 1)) return;
+    game_menu_target target{};
+    target.widget = bank;
+    target.bounds = menu_surface_bounds(plus, source, dest);
+    target.button = GAME_MENU_Y;
+    target.enabled = 1;
+    target.anchor = GAME_MENU_REPLACE_ICON;
+    const auto &glyph = startup.zen_sprout_glyph;
+    target.hide_prompt = startup.zen_sprout_bank_draw != bank || glyph.w <= 0;
+    if (!target.hide_prompt)
+        target.bounds = menu_surface_bounds(glyph, source, dest);
+    const unsigned count = view->target_count;
+    menu_register_control(view, target, view->surface);
+    if (view->collect_info_art && view->target_count > count &&
+        startup.video && (startup.video->inline_glyphs & (1u << GAME_MENU_Y)) && !startup.keyboard)
+        startup.zen_sprout_bank_draw = bank;
+}
+
+static void zen_capture_sprout_art_bounds(void *cpu)
+{
+    auto *x = cpu_x(cpu);
+    x[4] = (uint32_t)x[21];
+    if (!startup.zen_sprout_bank_draw || startup_current_thread(cpu) != &startup.main_thread ||
+        !x[1] || (int32_t)x[4] <= 0 || (int32_t)x[5] <= 0) return;
+
+    // The plus-free sprite shares the original dimensions. Project the circle
+    // from the 768 or 1536 atlas through the same rectangle as the native draw.
+    const bool hd = menu_read_int(cpu, x[1] + DIALOG_IMAGE_WIDTH) == 299;
+    const float sx = (int32_t)x[4] / (hd ? 299.0f : 150.0f);
+    const float sy = (int32_t)x[5] / (hd ? 137.0f : 69.0f);
+    const float left = truncf(menu_read_float(cpu, x[0] + MENU_GRAPHICS_OFFSET));
+    const float top = truncf(menu_read_float(cpu, x[0] + MENU_GRAPHICS_OFFSET + 4));
+    startup.zen_sprout_glyph = {left + (hd ? 220 : 110) * sx, top + (hd ? 32 : 16) * sy,
+                              (hd ? 70 : 35) * sx, (hd ? 70 : 35) * sy};
 }
 
 static uint64_t zen_shovel(void *cpu, uint64_t hud)
@@ -256,7 +288,7 @@ static bool menu_capture_zen(void *cpu, game_menu_view *view, uint64_t app, uint
 
     view->screen = "zen-garden";
     view->owner = view->input_owner = scene;
-    constexpr unsigned shortcuts = (1u << GAME_MENU_B) | (1u << GAME_MENU_RB) |
+    constexpr unsigned shortcuts = (1u << GAME_MENU_B) | (1u << GAME_MENU_LB) |
                                    (1u << GAME_MENU_VIEW) | (1u << GAME_MENU_LT);
     map_capture_hud(cpu, view, source, dest, GAME_MENU_OVERLAP, shortcuts);
     zen_capture_sprout_bank(cpu, view, source, dest);
