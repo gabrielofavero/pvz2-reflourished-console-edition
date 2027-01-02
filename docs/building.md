@@ -1,5 +1,7 @@
 # Building on a new Windows PC
 
+The [platform optimization analysis](reference/platform-optimizations.md) describes how the Xbox and Windows builds differ and summarizes the available performance evidence.
+
 The supported build host is Windows 11 x64. The outputs are x64 UWP packages for
 Windows and Xbox Developer Mode. A checkout on another PC does not need the old
 PC's build cache, installed game, or save profile.
@@ -212,6 +214,43 @@ Dot-source `dev.ps1` and run `build-xbox` for AOT only or `build-xbox-jit` for
 AOT with the runtime fallback. Both accept the same options. These commands
 and `build-pc-uwp` install by default. Use `-PackageOnly` to build without
 deployment. `build-pc` is the separate portable desktop host.
+
+Set these optional values in the checkout's `.env` to control build outputs.
+Relative paths start at the checkout. See [`.env.example`](../.env.example).
+
+| Setting | Purpose |
+| --- | --- |
+| `XBOX_BUILD_PATH` | Folder for a copy of the versioned APPX and its public `.cer`. |
+| `WINDOWS_UWP_PATH` | Folder for a copy of the Windows `PvZ2Reflourished.appx`. |
+| `BUILD_WINDOWS_PORTABLE_ZIP` | Set to `true` to zip the output of `build-pc`. Defaults to `false`. |
+| `WINDOWS_PORTABLE_ZIP_PATH` | ZIP filename or destination folder. Defaults to `PvZ2Reflourished-x64-portable.zip` in the portable build folder. |
+
+Package output settings leave the managed build directories available for
+installation and deployment. Blank settings use the existing package paths.
+The portable ZIP contains the built executable, runtime DLLs, and the staged
+`Game/pvz2.apk` when available. Run `build-pc -Apk <path>` to stage an APK.
+
+### Xbox saves
+
+Quit Reflourished on the Xbox, then run these commands from PowerShell.
+
+```powershell
+. .\dev.ps1
+export-xbox-save 'D:\Saves\Xbox Backup'
+import-xbox-save 'D:\Saves\Xbox Backup'
+```
+
+Both commands take a folder and use `pp.dat` inside it. They transfer
+`LocalState\No_Backup\pp.dat` through Device Portal.
+Import asks for confirmation before replacing the Xbox save. It backs up the
+existing file under `out/xbox-saves/backups/` and verifies the upload by reading
+it back. Use `export-xbox-save -Path <folder> -Force` to
+replace an existing local export. Both commands accept `-ConsoleIp` and `-Port`.
+
+To run either command without a path, copy `.env.example` to `.env` in the
+checkout and set `XBOX_SAVE_IMPORT_PATH` and `XBOX_SAVE_EXPORT_PATH` to your folders.
+Relative paths in `.env` start at the checkout. Explicit paths take
+precedence and resolve relative to your current PowerShell directory.
 
 ### Xbox logs
 

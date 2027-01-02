@@ -6,6 +6,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'scripts\build-environment.ps1')
+. (Join-Path $PSScriptRoot 'scripts\dev-env.ps1')
 $buildConfiguration = Get-BuildConfiguration $WorkRoot $Msys2Root
 $pvz2Dev = @{
     Root = $PSScriptRoot
@@ -101,7 +102,24 @@ function build-pc {
     param([string]$Apk)
 
     $ErrorActionPreference = 'Stop'
-    $stagedApk = Join-Path (Split-Path -Parent $pvz2Dev.PcExe) 'Game\pvz2.apk'
+    $settings = Get-DevEnv $pvz2Dev.Root
+    $zipEnabled = $false
+    if ($settings.BUILD_WINDOWS_PORTABLE_ZIP -and
+        -not [bool]::TryParse($settings.BUILD_WINDOWS_PORTABLE_ZIP, [ref]$zipEnabled)) {
+        throw 'Set BUILD_WINDOWS_PORTABLE_ZIP to true or false in .env.'
+    }
+    $portableDir = Split-Path -Parent $pvz2Dev.PcExe
+    $zipPath = $null
+    if ($zipEnabled) {
+        $zipPath = $portableDir
+        if ($settings.WINDOWS_PORTABLE_ZIP_PATH) {
+            $zipPath = Resolve-DevEnvPath $pvz2Dev.Root $settings.WINDOWS_PORTABLE_ZIP_PATH
+        }
+        if ([IO.Path]::GetExtension($zipPath) -ine '.zip' -or [IO.Directory]::Exists($zipPath)) {
+            $zipPath = [IO.Path]::Combine($zipPath, 'PvZ2Reflourished-x64-portable.zip')
+        }
+    }
+    $stagedApk = Join-Path $portableDir 'Game\pvz2.apk'
     if ($Apk) {
         $apkFile = Get-Item -LiteralPath $Apk
         if ($apkFile.PSIsContainer) { throw "Supply an APK file: $Apk" }
@@ -115,6 +133,68 @@ function build-pc {
         -Msys2Root $pvz2Dev.Msys2Root -WorkRoot $pvz2Dev.WorkRoot -Apk $Apk
     $exe = Get-Item -LiteralPath $pvz2Dev.PcExe
     Write-Host "PC executable: $($exe.FullName)"
+    if ($zipPath) { Write-DevPortableZip $exe $zipPath }
+}
+
+function Write-DevPortableZip([IO.FileInfo]$Executable, [string]$Destination) {
+    $dlls = @(Get-ChildItem -LiteralPath $Executable.DirectoryName -Filter '*.dll' -File)
+    $apkPath = Join-Path $Executable.DirectoryName 'Game\pvz2.apk'
+    $apk = Get-Item -LiteralPath $apkPath -ErrorAction SilentlyContinue
+    $files = @($Executable) + $dlls
+    if ($apk -and -not $apk.PSIsContainer) { $files += $apk }
+
+    $bytes = ($files | Measure-Object -Property Length -Sum).Sum
+    Assert-BuildSpace @(
+        @{ Path = $pvz2Dev.Root; Bytes = 0 },
+        @{ Path = $pvz2Dev.WorkRoot; Bytes = 0 },
+        @{ Path = $env:TEMP; Bytes = 0 },
+        @{ Path = $Destination; Bytes = [long]($bytes * 1.01) + 1MB }
+    )
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Destination)) | Out-Null
+    $temporary = "$Destination.$([guid]::NewGuid().ToString('N')).partial"
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    try {
+        $archive = [IO.Compression.ZipFile]::Open($temporary, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($file in $files) {
+                $entry = if ($file.FullName -eq $apkPath) { 'Game/pvz2.apk' } else { $file.Name }
+                [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                    $archive, $file.FullName, $entry, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+            }
+        } finally {
+            $archive.Dispose()
+        }
+        Publish-DevArtifact $temporary $Destination
+        Write-Host "Portable ZIP: $Destination"
+    } finally {
+        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+    }
+}
+
+function Publish-DevArtifact([string]$Temporary, [string]$Destination) {
+    if ([IO.File]::Exists($Destination)) {
+        [IO.File]::Replace($Temporary, $Destination, [NullString]::Value)
+    } else {
+        [IO.File]::Move($Temporary, $Destination)
+    }
+}
+
+function Copy-DevPackageOutput([string]$Package, [string]$Certificate, [string]$Directory) {
+    [IO.Directory]::CreateDirectory($Directory) | Out-Null
+    foreach ($source in @($Certificate, $Package)) {
+        if (-not $source) { continue }
+        $destination = [IO.Path]::Combine($Directory, [IO.Path]::GetFileName($source))
+        if ($source -eq $destination) { continue }
+        $temporary = "$destination.$([guid]::NewGuid().ToString('N')).partial"
+        try {
+            [IO.File]::Copy($source, $temporary)
+            Publish-DevArtifact $temporary $destination
+            Write-Host "Saved $destination"
+        } finally {
+            if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+        }
+    }
 }
 
 function Get-DevXboxPackages([string]$Directory) {
@@ -226,6 +306,29 @@ function import-xbox {
 
 Set-Alias -Name deploy-xbox -Value import-xbox
 
+function import-xbox-save {
+    [CmdletBinding()]
+    param(
+        [Parameter(Position = 0)][string]$Path,
+        [string]$ConsoleIp = 'xbox',
+        [ValidateRange(1,65535)][int]$Port = 11443
+    )
+
+    & (Join-Path $pvz2Dev.Root 'scripts\xbox-save.ps1') -Action Import @PSBoundParameters
+}
+
+function export-xbox-save {
+    [CmdletBinding()]
+    param(
+        [Parameter(Position = 0)][string]$Path,
+        [string]$ConsoleIp = 'xbox',
+        [ValidateRange(1,65535)][int]$Port = 11443,
+        [switch]$Force
+    )
+
+    & (Join-Path $pvz2Dev.Root 'scripts\xbox-save.ps1') -Action Export @PSBoundParameters
+}
+
 function extract-logs-xbox {
     [CmdletBinding()]
     param(
@@ -308,6 +411,17 @@ function Build-DevUwp {
 
     $ErrorActionPreference = 'Stop'
     if ([bool]$SmokeRunId -ne [bool]$SmokeMaxSeconds) { throw 'Supply both SmokeRunId and SmokeMaxSeconds to enable the measured smoke gate.' }
+    $settings = Get-DevEnv $pvz2Dev.Root
+    $outDir = if ($PcUwp) { $pvz2Dev.PcUwpOut } else { $pvz2Dev.XboxOut }
+    $outputSetting = if ($PcUwp) { $settings.WINDOWS_UWP_PATH } else { $settings.XBOX_BUILD_PATH }
+    $deliveryDir = $null
+    if ($outputSetting) {
+        $deliveryDir = Resolve-DevEnvPath $pvz2Dev.Root $outputSetting
+        if ($deliveryDir.TrimEnd('\', '/') -eq $outDir) { $deliveryDir = $null }
+        elseif ($deliveryDir.StartsWith("$outDir\", [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Choose an output folder outside the managed build directory $outDir."
+        }
+    }
     $scripts = Join-Path $pvz2Dev.Root 'scripts'
     $setupArgs = @{ Mode = 'Full'; WorkRoot = $pvz2Dev.WorkRoot; Msys2Root = $pvz2Dev.Msys2Root }
     if ($Obb) { $setupArgs.Obb = $Obb }
@@ -327,7 +441,6 @@ function Build-DevUwp {
         if (-not $Obb) { $Obb = $saved.Obb }
         if (-not $StartupCdnArchive) { $StartupCdnArchive = $saved.StartupCdnArchive }
     }
-    $outDir = if ($PcUwp) { $pvz2Dev.PcUwpOut } else { $pvz2Dev.XboxOut }
     $zlib = Join-Path $pvz2Dev.WorkRoot 'zdeps\zlib-1.3.1'
     $hooks = Join-Path $pvz2Dev.Root 'deps\reflourished-darwin\data\hooks-1.5.0.json'
     $pcData = Join-Path $env:LOCALAPPDATA 'PvZ2 Reflourished'
@@ -365,6 +478,7 @@ function Build-DevUwp {
             @{ Path = $pvz2Dev.WorkRoot; Bytes = 4GB },
             @{ Path = $env:TEMP; Bytes = $expandedBytes })
         if ($PcUwp) { $locations += @{ Path = (Get-AppxDefaultVolume).PackageStorePath; Bytes = $expandedBytes } }
+        if ($deliveryDir) { $locations += @{ Path = $deliveryDir; Bytes = $expandedBytes } }
         foreach ($location in $locations) {
             $driveRoot = [IO.Path]::GetPathRoot($location.Path)
             $requiredByDrive[$driveRoot] += $location.Bytes
@@ -374,7 +488,7 @@ function Build-DevUwp {
                 throw ('Need {0:N1} GB free on {1} for the UWP build.' -f ($requiredByDrive[$driveRoot] / 1GB), $driveRoot)
             }
         }
-        Build-DevUwpPackage -Scripts $scripts -OutDir $outDir -ConsoleIp $ConsoleIp -Version $Version `
+        Build-DevUwpPackage -Scripts $scripts -OutDir $outDir -DeliveryDir $deliveryDir -ConsoleIp $ConsoleIp -Version $Version `
             -Layout $Layout -Hooks $hooks -Zlib $zlib -Obb $Obb -StartupCdnArchive $StartupCdnArchive -AngleDir $AngleDir `
             -SmokeRunId $SmokeRunId -SmokeMaxSeconds $SmokeMaxSeconds -PcUwp:$PcUwp -Jit:$Jit -PackageOnly:$PackageOnly
     } finally {
@@ -383,7 +497,7 @@ function Build-DevUwp {
 }
 
 function Build-DevUwpPackage {
-    param($Scripts, $OutDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir,
+    param($Scripts, $OutDir, $DeliveryDir, $ConsoleIp, [version]$Version, $Layout, $Hooks, $Zlib, $Obb, $StartupCdnArchive, $AngleDir,
         [string]$SmokeRunId, [int]$SmokeMaxSeconds, [switch]$PcUwp, [switch]$Jit, [switch]$PackageOnly)
 
     $pendingDir = Join-Path $outDir 'pending'
@@ -449,7 +563,17 @@ function Build-DevUwpPackage {
             }
         }
     }
+    $deliveryError = $null
+    if ($DeliveryDir) {
+        $certificate = if (-not $PcUwp) { Join-Path $outDir 'PvZ2Reflourished.cer' }
+        try { Copy-DevPackageOutput $package $certificate $DeliveryDir }
+        catch {
+            $deliveryError = $_
+            Write-Warning "Could not copy package $Version to $DeliveryDir. $($_.Exception.Message)"
+        }
+    }
     if ($PackageOnly) {
+        if ($deliveryError) { throw $deliveryError }
         Write-Host "Built package $Version (installation skipped): $package"
         return
     }
@@ -474,4 +598,5 @@ function Build-DevUwpPackage {
     } else {
         Complete-DevXboxBuild $package $ConsoleIp
     }
+    if ($deliveryError) { throw $deliveryError }
 }

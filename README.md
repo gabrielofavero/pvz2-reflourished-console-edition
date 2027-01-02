@@ -24,13 +24,15 @@ And in case you are wondering how this is being done, it's an adaptation of [Ref
 - **Multilingual support:** I really wanted to have the same supported languages as the base PvZ2, but the Reflourished mod itself only supports EN-US. And it's not as easy as picking the translations from the base game, as from what I could gather there are more than 20,000 new dialogues just for this mod! As a non-native speaker, believe me when I say I'm sorry for that, but it's basically a project on its own and I just cannot commit to it. And yes, I considered porting the base PvZ2 instead just due to this, but Reflourished is, at the end of the day, the best offline experience.
 - **New gameplay modes:** Reflourished already expands the game quite a lot, so I won't be making anything extra in terms of content (sorry, no versus).
 - **Keyboard support:** The goal here is to create a console experience. Keyboard and mouse are already supported by many other solutions; the Darwin project supports them by default, as does [Gardenless](https://pvzge.com/en/). I understand that some PC players would like to use both keyboard and controller and switch between them on the fly, but supporting both would take too much work: I'd need to prevent the control schemes from conflicting, update interface prompts on the fly, and account for co-op.
-- **4K rendering or upscaled textures:** The game's original textures are closer to 2K, and rendering at 4K would add little to no detail to them. I'd rather leave this as is than do some weird AI upscale that might or might not please people.
+- **Upscaled textures:** The game's original textures are closer to 2K. The port uses those textures at every output resolution.
 
 ## How to Install
 
 Once the game is released, three builds will be available: Xbox UWP, Windows UWP and Windows Portable .zip. For Xbox, you simply open Dev Mode, open the Developer Portal in your browser and install the file. Windows is even simpler: if UWP, just run it. If zip, extract it first.
 
 To build on a new Windows PC, follow the [build guide](docs/building.md). `setup.ps1` restores the pinned dependencies and game inputs from public downloads; `build.ps1` builds the Windows and Xbox UWP packages and can install them. Development builds are still unstable.
+
+See the [platform optimization analysis](docs/reference/platform-optimizations.md) for Xbox and Windows runtime behavior, build and replay optimizations, and recorded frame timings.
 
 ## Current status
 

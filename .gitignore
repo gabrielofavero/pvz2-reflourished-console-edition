@@ -1,5 +1,6 @@
 # build output
 out/
+/.env
 
 # bootstrapped dependencies (large upstream clones, see deps/README.md);
 # recreate with scripts/bootstrap-deps.ps1
