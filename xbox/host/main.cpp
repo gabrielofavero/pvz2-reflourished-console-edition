@@ -318,6 +318,20 @@ public:
                    xbox_utf8(m.app_version[0] ? m.app_version : L"?"),
                    xbox_utf8(m.family[0] ? m.family : L"-"));
 
+        using winrt::Windows::ApplicationModel::Core::CoreApplication;
+        CoreApplication::Suspending_revoker suspending;
+        CoreApplication::Resuming_revoker resuming;
+        try {
+            suspending = CoreApplication::Suspending(winrt::auto_revoke, [](auto const &, auto const &) {
+                xbox_log("Xbox application: suspending");
+            });
+            resuming = CoreApplication::Resuming(winrt::auto_revoke, [](auto const &, auto const &) {
+                xbox_log("Xbox application: resumed");
+            });
+        } catch (const winrt::hresult_error &error) {
+            xbox_log("Xbox application lifecycle events: 0x%08x", static_cast<unsigned>(error.code().value));
+        }
+
         ComPtr<ICoreDispatcher> dispatcher;
         winrt::Windows::UI::Core::CoreWindow::Closed_revoker closed;
         if (window_) {

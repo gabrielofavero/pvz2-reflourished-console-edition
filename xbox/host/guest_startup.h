@@ -3158,7 +3158,8 @@ typedef int (*startup_call)(void **disp, unsigned long long lo, void *cpu,
                             int nargs, int *fault);
 
 static int startup_launch_native(void *cpu, startup_call call, unsigned native,
-                                 uint64_t arg1, uint64_t arg2, int extra_args)
+                                 uint64_t arg1, uint64_t arg2, int extra_args,
+                                 game_frame_timing *timing = nullptr)
 {
     guest_startup_result *result = startup.result;
     result->launch_step = kStartupNatives[native].name;
@@ -3179,11 +3180,17 @@ static int startup_launch_native(void *cpu, startup_call call, unsigned native,
         startup.main_thread.running_unlocked = 1;
         LeaveCriticalSection(&startup.execution);
     }
+    const auto call_started = timing ? startup_timing_now() : 0;
     call(startup.dispatch, startup.code_lo, cpu, result->entry, args, 2 + extra_args, &result->fault);
+    const auto call_finished = timing ? startup_timing_now() : 0;
     if (parallel) {
         EnterCriticalSection(&startup.execution);
         startup.main_thread.running_unlocked = 0;
         if (startup.worker_fault) result->fault = 1;
+    }
+    if (timing) {
+        timing->native_draw_us = call_finished - call_started;
+        timing->draw_lock_us = startup_timing_now() - call_finished;
     }
     if (result->fault) return 0;
     result->entry = 0;
@@ -3479,7 +3486,8 @@ static guest_startup_result startup_run(void **disp, unsigned long long lo, void
             for (unsigned i = 0; i < view.hidden_info_count; ++i)
                 hidden_widgets.hide((uint8_t *)startup_host_ptr(cpu, view.hidden_info[i] + MENU_WIDGET_VISIBLE), 1);
             PVZ2_AUDIT_FRAME_STAGE("native drawing");
-            const int drew = startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0);
+            const int drew = startup_launch_native(cpu, call, NATIVE_DRAW_FRAME, 0, 0, 0,
+                                                   startup.frame_telemetry ? &timing : nullptr);
             startup.menu_hidden_title_quest = 0;
             hidden_widgets.restore();
             if (draw_flag) *draw_flag = previous_draw_flag;

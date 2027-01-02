@@ -115,7 +115,8 @@ void log_frame_performance(GameSurface &state)
              "surface=%dx%d memory_mb=%llu/%llu obb_kib=%.1f obb_read_ms=%.1f decompress_ms=%.1f "
              "worst_frame=%u screen=%s frame_ms=%.2f interframe_ms=%.2f input_ms=%.2f queue_ms=%.2f draw_ms=%.2f "
              "capture_ms=%.2f overlay_ms=%.2f swap_ms=%.2f report_ms=%.2f window_pump_ms=%.2f "
-             "worst_obb_kib=%.1f worst_obb_read_ms=%.2f worst_decompress_ms=%.2f",
+             "worst_obb_kib=%.1f worst_obb_read_ms=%.2f worst_decompress_ms=%.2f "
+             "native_draw_ms=%.2f draw_lock_ms=%.2f",
              state.target_fps, stats.frames * 1000000.0 / duration, stats.frames, stats.late, duration / 1000.0,
              state.egl.width, state.egl.height, state.metrics->mem_usage / (1024 * 1024),
              state.metrics->mem_limit / (1024 * 1024),
@@ -125,7 +126,8 @@ void log_frame_performance(GameSurface &state)
              worst.frame, worst.screen, worst.frame_us / 1000.0, worst.interframe_us / 1000.0, guest.input_us / 1000.0,
              guest.queue_us / 1000.0, guest.draw_us / 1000.0, guest.capture_us / 1000.0,
              worst.overlay_us / 1000.0, worst.swap_us / 1000.0, worst.report_us / 1000.0, worst.window_us / 1000.0,
-             guest.obb_bytes_read / 1024.0, guest.obb_read_us / 1000.0, guest.decompress_us / 1000.0);
+             guest.obb_bytes_read / 1024.0, guest.obb_read_us / 1000.0, guest.decompress_us / 1000.0,
+             guest.native_draw_us / 1000.0, guest.draw_lock_us / 1000.0);
     stats = {};
 }
 
@@ -308,6 +310,8 @@ void xbox_angle_run(void *window, xbox_metrics *m, int (*pump_window)(void *), v
             activation = core_window.Activated(winrt::auto_revoke,
                 [&state](auto const &, auto const &args) {
                     const bool active = args.WindowActivationState() != CoreWindowActivationState::Deactivated;
+                    if (state.window_active != active)
+                        xbox_log("game window: %s", active ? "activated" : "deactivated");
                     if (state.window_active && !active) {
                         state.pause_requested = !state.metrics->game_keyboard && !state.keyboard.visible();
                         state.input_reset = true;
